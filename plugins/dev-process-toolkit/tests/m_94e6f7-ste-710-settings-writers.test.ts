@@ -1186,7 +1186,10 @@ describe("AC-STE-710.16 a fresh /setup writes only the keys its v2.101.4 steps w
       const body = read(PLUGIN, rel).split(RETRO_PRIORITY_SEED).join("");
       for (const k of PS.NEW_KEYS) {
         const leaf = k.split(".").pop()!;
-        if (body.includes(k) || new RegExp(`\\b${leaf}\\b`).test(body)) hits.push(`${rel}: ${k}`);
+        // Amended by AC-STE-883.1 (M_6802bc): `release.mode`'s leaf is the word every tracker-mode sentence
+        // uses, so that one key is matched by its dotted path alone; every other key keeps the leaf match.
+        const byLeaf = k !== "release.mode" && new RegExp(`\\b${leaf}\\b`).test(body);
+        if (body.includes(k) || byLeaf) hits.push(`${rel}: ${k}`);
       }
     }
     expect(hits).toEqual([]);

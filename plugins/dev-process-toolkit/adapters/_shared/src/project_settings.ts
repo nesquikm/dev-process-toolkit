@@ -42,7 +42,7 @@ export const SETTINGS_FILE = "specs/settings.yaml";
 const MODE_DEFAULTED = new WeakSet<object>();
 
 /** Dotted paths of the keys with no v2.101.4 reader (the AC-STE-706.12 `new` rows). */
-export const NEW_KEYS: readonly string[] = ["close_out.upgrade_offer", "tracking.gate_outcomes", "tracking.tool_calls", "tracking.review_findings", "retro", "optimizations.gate_commands", "verification.test_commands"];
+export const NEW_KEYS: readonly string[] = ["close_out.upgrade_offer", "tracking.gate_outcomes", "tracking.tool_calls", "tracking.review_findings", "retro", "optimizations.gate_commands", "verification.test_commands", "release.mode"];
 
 /** STE-775: the three retro metrics `retro.priority` orders, and their default order. */
 export const RETRO_METRICS = ["waste", "tokens", "time"] as const;
@@ -66,10 +66,14 @@ export interface ProjectSettings {
   } & Record<string, unknown>;
   close_out: { upgrade_offer: { enabled: boolean } };
   retro: { enabled: boolean; priority: RetroMetric[] };
-  release: { files: unknown[] };
+  release: { files: unknown[]; mode?: ReleaseMode };
   video: { config: VideoConfig | null; style: VideoStyle | null };
   optimizations: Record<string, unknown>;
 }
+
+/** STE-883 — `release.mode`: who writes the version files; absent ⇒ `files`. */
+export const RELEASE_MODES = ["files", "external"] as const;
+export type ReleaseMode = (typeof RELEASE_MODES)[number];
 
 /** NFR-10 refusal shape: Refusing / Remedy / Context. */
 export class SettingsShapeError extends Error {
@@ -328,7 +332,7 @@ export function settingsKeyOrder(path: string): readonly string[] {
     close_out: ["upgrade_offer"],
     "close_out.upgrade_offer": ["enabled"],
     retro: ["enabled", "priority"],
-    release: ["files"],
+    release: ["mode", "files"],
     "release.files[]": RELEASE_ENTRY_KEYS,
     video: ["config", "style"],
     optimizations: OPTIMIZATION_KEYS,
@@ -432,8 +436,12 @@ function validateTaskTracking(v: unknown): void {
 function validateRelease(v: unknown): void {
   const rel = requireMap(v, "release");
   closeKeys(rel, "release", settingsKeyOrder("release"));
+  checkEnum(rel, "release", "mode", RELEASE_MODES);
   if (!("files" in rel)) return;
   if (!Array.isArray(rel.files)) throw shapeError("release.files", "must be a list of release file entries");
+  if (rel.mode === "external" && rel.files.length > 0) {
+    throw shapeError("release.mode", "is `external`, so `release.files` must be empty or absent — the outside releaser owns the version files");
+  }
   rel.files.forEach((entry, i) => {
     const path = `release.files.${i}`;
     const e = requireMap(entry, path);
@@ -548,6 +556,10 @@ export function validateSettingsShape(parsed: Record<string, unknown>): void {
   validateHeader(parsed);
   for (const section of Object.keys(SECTION_VALIDATORS) as SectionKey[]) {
     if (section in parsed) SECTION_VALIDATORS[section](parsed[section]);
+  }
+  // STE-883: the one cross-section rule — an outside releaser owns the CHANGELOG's version headings.
+  if (isObj(parsed.release) && parsed.release.mode === "external" && isObj(parsed.docs) && parsed.docs.changelog_unversioned === true) {
+    throw shapeError("release.mode", "is `external`, which cannot be combined with `docs.changelog_unversioned: true`");
   }
 }
 

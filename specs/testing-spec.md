@@ -107,6 +107,8 @@ Determinism helpers: `DPT_TEST_ULID_SEED` (deterministic ULID sequence for migra
 - Cross-cutting schemas (A–W) are verified at every skill that produces or consumes them.
 - Regressions cover the core workflow: setup → spec-write → implement → gate-check → spec-archive → migration.
 - Tracker-mode FRs are exercised against MCP fixtures, never live trackers (Tier 4/5 boundary).
+- An opt-out mode such as `release.mode: external` is tested at every reader that grades the surface it opts out of, not only at its writer: the release-surface agreement check, the plan-ship coherence probe's CHANGELOG lookup and the writer without a CLAUDE.md each get an external fixture plus a key-absent control, and an unreadable settings file keeps the old grading.
+- A type-level check runs in process through the compiler bundled with `ts-morph`, never a `tsc` found on PATH, so it cannot turn into an environment-dependent skip.
 
 ### What NOT to Test
 
