@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.14.0] — 2026-11-30 — "Full Service"
+
+### Added
+
+- `/ship-milestone` runs the external release end to end, and every release commit message comes from one front door (STE-887). `release_commit_message.ts <projectRoot> <planPath> <version> --codename <name> --summary <text> [--spans-file <file>]` prints what `releaseCommitMessage` builds from the FRs bound to the plan's milestone, archived ones included, so a `breaking: true` FR now earns its `BREAKING CHANGE:` footer; bad input refuses in the NFR-10 shape with exit 1. The skill gains an External run paragraph and two step-7 bullets, admitted by name in the AC-STE-618.8 freeze under the operator's 2026-11-29 ruling. A non-breaking files-mode message stays byte-identical to the old template, and it reproduces the v3.13.0 release commit.
+- Count parsers for mocha, ava, jasmine, tap, uvu and `node --test` (STE-889). Each is a declarable `verification.test_commands` stack that reads its runner's final summary, counting pending and todo as skips; `tap` and `node-test` share one TAP-comment reader, and `node-test` also reads the spec reporter's `ℹ pass N` lines. The refusal now names the runner `scripts.test` calls before one listed only in dependencies, and its remedy names a ready `{ stack, command }` entry for every runner.
+
+### Changed
+
+- Tidy-ups left after v3.13.0 (STE-890). Every archived plan's FR link resolves again, and a directory-walk test keeps it so; `packageJsonListsVitest` is renamed `packageJsonNamesNonBunRunner`, the unread `TEST_COMMAND_STACKS` export is gone, and `AcPrefixInput` keeps its base type on purpose, with a comment saying why.
+
+Milestone M_569e22, the outside releaser and every runner are fully served.
+
+Total test count at release: 29140 tests, 0 failures, 0 errors.
+
 ## [3.13.0] — 2026-11-29 — "House Tools"
 
 ### Added

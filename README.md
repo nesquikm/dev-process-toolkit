@@ -199,7 +199,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.13.0 — "House Tools"** (M_6802bc, a consumer repo keeps its own runner and releaser. The gate capture refuses bun test when package.json names another runner and counts a declared Jest run; release.mode: external lets an outside releaser own the version files; and the traceability row, relative worker roots and acPrefix inputs stop tripping over the house layout)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.14.0 — "Full Service"** (M_569e22, the outside releaser and every runner are fully served. /ship-milestone runs the external release end to end and every release commit message comes from one front door, with a BREAKING CHANGE footer when a breaking FR ships; mocha, ava, jasmine, tap, uvu and node --test get count parsers; and the archived plans' FR links resolve again)
 
 ## Core Philosophy
 
