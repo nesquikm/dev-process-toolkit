@@ -30,6 +30,7 @@
 // spellings of one milestone disagree there. This derivation owes nothing to
 // that shape and deliberately shares no code with it.
 
+import { resolve } from "node:path";
 import type { DeliverRouting } from "./deliver_argument";
 
 /** The spawning skill's cap on an agent name. */
@@ -161,10 +162,14 @@ function sanitizeSegment(raw: string): string {
 
 /** The repository segment: the basename of `repoRoot`, sanitized. */
 function repositorySegment(repoRoot: string): string {
-  // Trailing separators first, so `/a/b/` yields `b` rather than an empty last
-  // component. Both separators are honoured rather than deferring to
-  // `node:path`, whose basename is platform-flavoured.
-  const trimmed = repoRoot.replace(/[/\\]+$/, "");
+  // A relative root (`.`, `..`, `./sub`) resolves against the working
+  // directory first, so its basename is the directory it names. Only the
+  // resolution is `node:path`'s: the last component is still split out by
+  // hand, honouring both separators, rather than through `basename`, which is
+  // platform-flavoured. Trailing separators go before the split, so `/a/b/`
+  // yields `b` rather than an empty last component.
+  // An empty root names nothing: `resolve("")` would be the working directory.
+  const trimmed = (repoRoot === "" ? "" : resolve(repoRoot)).replace(/[/\\]+$/, "");
   return sanitizeSegment(trimmed.split(/[/\\]/).pop() ?? "");
 }
 
