@@ -51,7 +51,7 @@ import { detectSettingsSource, SETTINGS_FILE } from "./project_settings";
 import { UNRELEASED_STAMP, changelogUnversionedAt } from "./active_plan_ship_ready";
 // STE-874: the declared release files come from the one release-config reader;
 // this module never parses the declaration itself.
-import { readDeclaredReleaseFiles } from "./release_config";
+import { readDeclaredReleaseFiles, readReleaseMode } from "./release_config";
 
 const PROBE = "plan_ship_coherence";
 
@@ -182,9 +182,17 @@ async function readChangelogVersions(projectRoot: string): Promise<Set<string>> 
  * STE-874 — whether a `v<X.Y.Z>` stamp is held to a CHANGELOG.md heading.
  * False only when the declared release files are readable and none is of kind
  * `changelog`; a missing or unreadable declaration (the reader throws) keeps
- * the lookup.
+ * the lookup. Also false under `release.mode: external`.
  */
 function headingLookupApplies(projectRoot: string): boolean {
+  // STE-883 — under `release.mode: external` an outside releaser writes the
+  // CHANGELOG heading after the merge, maybe at another version, so the stamp
+  // is not held to one. A settings file the loader refuses keeps the lookup.
+  try {
+    if (readReleaseMode(projectRoot) === "external") return false;
+  } catch {
+    return true;
+  }
   try {
     return readDeclaredReleaseFiles(projectRoot).some((entry) => entry.kind === "changelog");
   } catch {

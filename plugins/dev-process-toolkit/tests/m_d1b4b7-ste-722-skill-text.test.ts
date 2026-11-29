@@ -39,7 +39,8 @@ import {
 // and 280 carry the /implement --resume-at admissions; each is undone before the hash.
 // Amended by AC-STE-788.1 (M_870603): line 102's step-11 gate-check line is undone by undoSte788 before the hash.
 // Amended by AC-STE-878.5 (M_43bc84): line 125's lens-read bullet is undone by undoSte878 before the hash.
-import { ADMITTED_INDEXES, LENS_READ_INDEX, STEP_11_INDEX, STEP_14_APPEND, STEP_8_APPEND, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, currentIndex } from "./_m_5f3c43_ste738_implement_admissions";
+// Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): lines 270 and 282's matrix wording is undone by undoSte884 first.
+import { ADMITTED_INDEXES, LENS_READ_INDEX, STEP_11_INDEX, STEP_14_APPEND, STEP_8_APPEND, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, currentIndex } from "./_m_5f3c43_ste738_implement_admissions";
 
 afterAll(cleanupTemps);
 
@@ -71,7 +72,10 @@ const DELIVER_DECLINE = "Decline: print `Run: /dev-process-toolkit:retro <milest
 function appendedToLine297(body: string): { appended: string } | { error: string } {
   // Amended by AC-STE-835.1 (M_d1e7b1): the STE-835 paragraph and Architecture Note move are undone first.
   // Amended by AC-STE-745.1 (M_d1e7b1): the STE-745 step-14 append is undone before everything.
-  const s745 = undoSte745(body.split("\n"));
+  // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): the matrix-wording edits are undone first of all.
+  const s884 = undoSte884(body.split("\n"));
+  if ("error" in s884) return s884;
+  const s745 = undoSte745(s884.lines);
   if ("error" in s745) return s745;
   const s835 = undoSte835(s745.lines);
   if ("error" in s835) return s835;

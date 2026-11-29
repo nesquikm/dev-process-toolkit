@@ -105,11 +105,12 @@ describe("AC-STE-732.1 — the three stacks join the vocabulary, the settings lo
     expect(S.loadProjectSettings(root).settings.verification.test_commands).toEqual(list);
   });
 
+  // Amended by AC-STE-882.6 (M_6802bc): `jest` is now a known stack, so the unknown-stack example is an invented name.
   test("an unknown stack is still refused (the vocabulary grew by exactly three)", () => {
     const root = mkdtempSync(join(tmpdir(), "ste732-settings-"));
     ROOTS.push(root);
     mkdirSync(join(root, "specs"), { recursive: true });
-    writeFileSync(join(root, "specs", "settings.yaml"), settingsYaml([{ stack: "jest", command: ["npx", "jest"] }]));
+    writeFileSync(join(root, "specs", "settings.yaml"), settingsYaml([{ stack: "nonesuch", command: ["npx", "nonesuch"] }]));
     expect(() => S.loadProjectSection(root, "verification")).toThrow(/verification\.test_commands\[0\]\.stack/);
   });
 

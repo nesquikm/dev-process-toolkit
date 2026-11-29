@@ -34,6 +34,7 @@ import { readDocsConfig } from "./docs_config";
 // violation and exit 1, which aborts /ship-milestone before `git add`.
 import { MILESTONE_TOKEN_SOURCE, parseMilestoneToken } from "./milestone_token";
 import { changelogUnversionedAt } from "./active_plan_ship_ready";
+import { readReleaseMode } from "./release_config";
 
 export interface PlanText {
   /** Path on disk, used only for diagnostics. */
@@ -427,6 +428,15 @@ async function readPlanTexts(projectRoot: string): Promise<PlanText[]> {
   return out;
 }
 
+/** True only when the settings file is readable and declares `release.mode: external`. */
+function releaseModeIsExternal(projectRoot: string): boolean {
+  try {
+    return readReleaseMode(projectRoot) === "external";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Grade the two release surfaces of a project on disk.
  *
@@ -450,6 +460,11 @@ export async function runReleaseSurfaceAgreement(
   // CHANGELOG heading and stamps plans `unreleased`, so there is no release
   // version for the two surfaces to agree on: vacuous, as under ci-owned.
   if (changelogIsCiOwned(projectRoot) || changelogUnversionedAt(projectRoot)) return [];
+  // STE-883 AC-STE-883.6 — an outside releaser owns the version surfaces, so
+  // there is nothing for this check to grade: vacuous. A settings file the
+  // loader refuses is not a declaration of `external`, so the check grades it
+  // exactly as it did before the key existed.
+  if (releaseModeIsExternal(projectRoot)) return [];
   const readOrEmpty = async (name: string): Promise<string> => {
     try {
       return await readFile(join(projectRoot, name), "utf-8");

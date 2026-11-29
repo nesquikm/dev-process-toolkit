@@ -3,7 +3,7 @@
 //
 // Tracker mode: returns the first non-null tracker ID from the FR's
 // `tracker:` block (AC-73.1).
-// mode: none: returns `spec.id.slice(23, 29)` — the last 6 chars of the
+// mode: none: returns `frontmatter.id.slice(23, 29)` — the last 6 chars of the
 // ULID's random portion. Head-of-random (slice(13, 19)) is NOT used
 // because `ulid.ts` implements monotonic ULIDs: within the same ms,
 // randomness increments at the least-significant end, so same-burst
@@ -50,19 +50,38 @@ export class ShortUlidCollisionError extends Error {
 }
 
 /**
+ * What `acPrefix` reads: the frontmatter's `tracker` block and `id`, nothing
+ * else. Every other `FRSpec` field is optional — a whole `FRSpec` still fits,
+ * and a caller need not invent an empty body.
+ */
+export interface AcPrefixInput extends Partial<Omit<FRSpec, "frontmatter">> {
+  frontmatter: { tracker?: unknown; id?: unknown; [key: string]: unknown };
+}
+
+/**
  * Derive the AC prefix segment for `spec`.
  *
  * Rules:
  *   - If `spec.frontmatter.tracker` has any non-null string value, return
  *     the first such value (iteration order of `Object.entries`).
- *   - Otherwise return `spec.id.slice(23, 29)` (last 6 chars of random
- *     portion). See module header for why the tail is used rather than
- *     the head.
+ *   - Otherwise return `spec.frontmatter.id.slice(23, 29)` (last 6 chars
+ *     of random portion). See module header for why the tail is used
+ *     rather than the head.
+ *   - A value with no `frontmatter` object, or a `mode: none` value whose
+ *     `id` is not a string, throws a `TypeError` naming the expected shape.
  *
  * Deterministic; no I/O.
  */
-export function acPrefix(spec: FRSpec): string {
-  const tracker = spec.frontmatter["tracker"];
+export function acPrefix(spec: AcPrefixInput): string {
+  const frontmatter: unknown = (spec as { frontmatter?: unknown } | null | undefined)?.frontmatter;
+  if (!frontmatter || typeof frontmatter !== "object") {
+    throw new TypeError(
+      "acPrefix: expected a value shaped { frontmatter: { id } } (or { frontmatter: { tracker } }), " +
+        `got no frontmatter object (${frontmatter === null ? "null" : typeof frontmatter})`,
+    );
+  }
+  const fields = frontmatter as Record<string, unknown>;
+  const tracker = fields["tracker"];
   if (tracker && typeof tracker === "object" && !Array.isArray(tracker)) {
     for (const value of Object.values(tracker as Record<string, unknown>)) {
       if (typeof value === "string" && value.length > 0) {
@@ -70,7 +89,7 @@ export function acPrefix(spec: FRSpec): string {
       }
     }
   }
-  const id = spec.frontmatter["id"];
+  const id = fields["id"];
   if (typeof id !== "string") {
     throw new TypeError(`acPrefix: spec.frontmatter.id must be a string, got ${typeof id}`);
   }

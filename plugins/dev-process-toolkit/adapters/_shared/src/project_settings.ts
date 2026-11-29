@@ -30,6 +30,7 @@ import {
 import { SETTINGS_COMMENT_POINTER } from "./migrations/legacy_paths";
 import { VALID_KINDS } from "./release_config";
 import { CANONICAL_KEYS } from "./task_tracking_canonical_keys";
+import { STACKS } from "./test_count_parser";
 import { type TrackerConfig, validateTrackerConfig } from "./tracker_config";
 import { parseVideoConfig, type VideoConfig } from "./video/config";
 import { parseVideoStyle, type VideoStyle } from "./video/style";
@@ -41,7 +42,7 @@ export const SETTINGS_FILE = "specs/settings.yaml";
 const MODE_DEFAULTED = new WeakSet<object>();
 
 /** Dotted paths of the keys with no v2.101.4 reader (the AC-STE-706.12 `new` rows). */
-export const NEW_KEYS: readonly string[] = ["close_out.upgrade_offer", "tracking.gate_outcomes", "tracking.tool_calls", "tracking.review_findings", "retro", "optimizations.gate_commands", "verification.test_commands"];
+export const NEW_KEYS: readonly string[] = ["close_out.upgrade_offer", "tracking.gate_outcomes", "tracking.tool_calls", "tracking.review_findings", "retro", "optimizations.gate_commands", "verification.test_commands", "release.mode"];
 
 /** STE-775: the three retro metrics `retro.priority` orders, and their default order. */
 export const RETRO_METRICS = ["waste", "tokens", "time"] as const;
@@ -65,10 +66,14 @@ export interface ProjectSettings {
   } & Record<string, unknown>;
   close_out: { upgrade_offer: { enabled: boolean } };
   retro: { enabled: boolean; priority: RetroMetric[] };
-  release: { files: unknown[] };
+  release: { files: unknown[]; mode?: ReleaseMode };
   video: { config: VideoConfig | null; style: VideoStyle | null };
   optimizations: Record<string, unknown>;
 }
+
+/** STE-883 — `release.mode`: who writes the version files; absent ⇒ `files`. */
+export const RELEASE_MODES = ["files", "external"] as const;
+export type ReleaseMode = (typeof RELEASE_MODES)[number];
 
 /** NFR-10 refusal shape: Refusing / Remedy / Context. */
 export class SettingsShapeError extends Error {
@@ -278,8 +283,13 @@ const RELEASE_ENTRY_KEYS = ["path", "kind", "field", "pattern", "replace", "opti
  * module, so the list stays local here rather than closing an import cycle.
  */
 const OPTIMIZATION_KEYS = ["gate_commands"];
-/** STE-730 — the stacks a `verification.test_commands` entry may name (each picks a count parser). */
+/**
+ * STE-730 — the six stacks that release added to the vocabulary. Kept as a historical record only:
+ * the loader no longer reads it, since STE-882 the declarable set is `DECLARABLE_STACKS` below.
+ */
 export const TEST_COMMAND_STACKS = ["bun", "pytest", "flutter", "vitest", "cargo", "playwright"] as const;
+/** STE-882 — the stacks a `verification.test_commands` entry may name: the `Stack` union less its `unknown` fallback. */
+const DECLARABLE_STACKS: readonly string[] = STACKS.filter((s) => s !== "unknown");
 const TEST_COMMAND_ENTRY_KEYS = ["stack", "command"];
 
 /** The moved CLAUDE.md headings (stub slot excluded) and the keys that make each a second home. */
@@ -322,7 +332,7 @@ export function settingsKeyOrder(path: string): readonly string[] {
     close_out: ["upgrade_offer"],
     "close_out.upgrade_offer": ["enabled"],
     retro: ["enabled", "priority"],
-    release: ["files"],
+    release: ["mode", "files"],
     "release.files[]": RELEASE_ENTRY_KEYS,
     video: ["config", "style"],
     optimizations: OPTIMIZATION_KEYS,
@@ -426,8 +436,12 @@ function validateTaskTracking(v: unknown): void {
 function validateRelease(v: unknown): void {
   const rel = requireMap(v, "release");
   closeKeys(rel, "release", settingsKeyOrder("release"));
+  checkEnum(rel, "release", "mode", RELEASE_MODES);
   if (!("files" in rel)) return;
   if (!Array.isArray(rel.files)) throw shapeError("release.files", "must be a list of release file entries");
+  if (rel.mode === "external" && rel.files.length > 0) {
+    throw shapeError("release.mode", "is `external`, so `release.files` must be empty or absent — the outside releaser owns the version files");
+  }
   rel.files.forEach((entry, i) => {
     const path = `release.files.${i}`;
     const e = requireMap(entry, path);
@@ -453,7 +467,7 @@ function validateTestCommands(ver: Record<string, unknown>): void {
     const e = requireMap(entry, path);
     closeKeys(e, path, settingsKeyOrder("verification.test_commands[]"));
     if (!("stack" in e)) throw shapeError(at(path, "stack"), "is required");
-    checkEnum(e, path, "stack", TEST_COMMAND_STACKS);
+    checkEnum(e, path, "stack", DECLARABLE_STACKS);
     if (!("command" in e)) throw shapeError(at(path, "command"), "is required");
     const cmd = e.command;
     if (!Array.isArray(cmd) || cmd.length === 0 || cmd.some((w) => typeof w !== "string" || w === "")) {
@@ -542,6 +556,10 @@ export function validateSettingsShape(parsed: Record<string, unknown>): void {
   validateHeader(parsed);
   for (const section of Object.keys(SECTION_VALIDATORS) as SectionKey[]) {
     if (section in parsed) SECTION_VALIDATORS[section](parsed[section]);
+  }
+  // STE-883: the one cross-section rule — an outside releaser owns the CHANGELOG's version headings.
+  if (isObj(parsed.release) && parsed.release.mode === "external" && isObj(parsed.docs) && parsed.docs.changelog_unversioned === true) {
+    throw shapeError("release.mode", "is `external`, which cannot be combined with `docs.changelog_unversioned: true`");
   }
 }
 

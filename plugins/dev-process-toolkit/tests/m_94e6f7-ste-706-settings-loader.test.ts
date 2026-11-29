@@ -1011,6 +1011,8 @@ const MAPPING: Record<string, Row> = {
   // Amended by AC-STE-723.8 (M_fd9a03): the reuse knob is a new key with no legacy home.
   "optimizations.gate_commands": { kind: "new", fr: "STE-723", note: "no legacy home" },
   "release.files": { kind: "legacy", replaces: "## Release Files (parseReleaseFiles)" },
+  // Amended by AC-STE-883.1 (M_6802bc): the release mode is a new key with no legacy home.
+  "release.mode": { kind: "new", fr: "STE-883", note: "no legacy home" },
   "video.config": { kind: "legacy", replaces: ".dpt/video/config.yaml (parseVideoConfig)" },
   "video.style": { kind: "legacy", replaces: ".dpt/video/style.yaml (parseVideoStyle)" },
 };

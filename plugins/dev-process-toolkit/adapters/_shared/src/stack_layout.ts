@@ -23,7 +23,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import type { Stack } from "./test_count_parser";
+import { STACKS, type Stack } from "./test_count_parser";
 
 /** The gate to run for a stack, and how to read its output. */
 export interface GateInvocation {
@@ -262,35 +262,88 @@ export function buildLayoutPredicates(
   return { isSource, isTest };
 }
 
+/** The non-bun JavaScript test runners whose presence in package.json voids the table's `bun test` (STE-882). */
+export const NON_BUN_RUNNERS: readonly string[] = ["jest", "vitest", "mocha", "ava", "jasmine", "tap", "uvu"];
+
 /**
- * True when `projectRoot`'s own `package.json` lists `vitest` in `dependencies`
- * or `devDependencies` (STE-732). Such a project gets NO table gate: the table's
- * `bun test` would run the wrong runner, so the front doors refuse instead.
+ * The non-bun runner `projectRoot`'s own `package.json` points at, else null:
+ * null when `scripts.test` invokes `bun test`; otherwise the first runner of
+ * NON_BUN_RUNNERS listed in `dependencies` or `devDependencies`, then one that
+ * `scripts.test` names as a word, or `node --test`.
  */
-export function packageJsonListsVitest(projectRoot: string): boolean {
+export function packageJsonTestRunner(projectRoot: string): string | null {
+  return packageJsonTestRunnerSource(projectRoot)?.runner ?? null;
+}
+
+/** A runner name standing as a whole word in a script (not part of `tapestry` or `mochaccino`). */
+const scriptWordRe = (w: string): RegExp => new RegExp(`(^|[^A-Za-z0-9_-])${w}($|[^A-Za-z0-9_-])`);
+
+/**
+ * The non-bun runner `projectRoot`'s own `package.json` names, and where: a
+ * `dependencies`/`devDependencies` key first, else `scripts.test` naming one
+ * of NON_BUN_RUNNERS as a word, or `node --test` (STE-882), else null.
+ */
+function packageJsonTestRunnerSource(projectRoot: string): { runner: string; where: string } | null {
   const path = join(projectRoot, "package.json");
-  if (!existsSync(path)) return false;
+  if (!existsSync(path)) return null;
   try {
     const pkg = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-    return ["dependencies", "devDependencies"].some((key) => {
+    const scripts = pkg.scripts;
+    const script =
+      typeof scripts === "object" && scripts !== null ? (scripts as Record<string, unknown>).test : undefined;
+    if (typeof script === "string" && scriptWordRe("bun\\s+test").test(script)) return null;
+    for (const key of ["dependencies", "devDependencies"]) {
       const deps = pkg[key];
-      return typeof deps === "object" && deps !== null && Object.hasOwn(deps, "vitest");
-    });
+      if (typeof deps !== "object" || deps === null) continue;
+      const found = NON_BUN_RUNNERS.find((r) => Object.hasOwn(deps, r));
+      if (found !== undefined) return { runner: found, where: "dependencies or devDependencies" };
+    }
+    if (typeof script === "string") {
+      const found = NON_BUN_RUNNERS.find((r) => scriptWordRe(r).test(script));
+      if (found !== undefined) return { runner: found, where: "scripts.test" };
+      if (scriptWordRe("node\\s+--test").test(script)) return { runner: "node --test", where: "scripts.test" };
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 /**
+ * True when `projectRoot`'s own `package.json` points at a non-bun runner (vitest
+ * since STE-732, any runner `packageJsonTestRunner` finds since STE-882). Such a
+ * project gets NO table gate: the table's `bun test` would run the wrong runner,
+ * so the front doors refuse instead. The name predates STE-882's widening and is
+ * kept because the STE-732 mutation suite anchors on its call site.
+ */
+export function packageJsonListsVitest(projectRoot: string): boolean {
+  return packageJsonTestRunner(projectRoot) !== null;
+}
+
+/**
+ * The `verification.test_commands` entry a refusal suggests for `runner`. A runner
+ * with no count parser of its own (mocha, `node --test`, ...) cannot be declared
+ * under its own name, so the hint names the stacks the loader accepts instead.
+ */
+function remedyExample(runner: string): string {
+  if (runner === "jest") return "{ stack: jest, command: [npx, jest, --ci] }";
+  if (runner === "vitest") return "{ stack: vitest, command: [npx, vitest, run] }";
+  const declarable = STACKS.filter((s) => s !== "unknown").join(" | ");
+  return `an entry whose stack is one of ${declarable}`;
+}
+
+/**
  * The NFR-10 refusal both capture front doors print when the table has no gate
- * for `projectRoot` because its `package.json` lists vitest, else null.
+ * for `projectRoot` because its `package.json` lists a non-bun runner, else null.
  */
 export function tableGateRefusal(projectRoot: string): string | null {
-  if (!packageJsonListsVitest(projectRoot)) return null;
+  const source = packageJsonTestRunnerSource(projectRoot);
+  if (source === null) return null;
+  const { runner, where } = source;
   return (
-    `${projectRoot} lists vitest in package.json, and the marker table has no vitest gate; refusing to run \`bun test\` in its place.\n` +
-    `Remedy: declare the command under verification.test_commands in specs/settings.yaml, e.g. { stack: vitest, command: [npx, vitest, run] }.\n` +
-    `Context: ${join(projectRoot, "package.json")} lists vitest in dependencies or devDependencies`
+    `${projectRoot} lists ${runner} in package.json, and the marker table has no ${runner} gate; refusing to run \`bun test\` in its place.\n` +
+    `Remedy: declare the command under verification.test_commands in specs/settings.yaml, e.g. ${remedyExample(runner)}.\n` +
+    `Context: ${join(projectRoot, "package.json")} lists ${runner} in ${where}`
   );
 }
 

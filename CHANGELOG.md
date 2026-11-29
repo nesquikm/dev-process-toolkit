@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.13.0] — 2026-11-29 — "House Tools"
+
+### Added
+
+- `release.mode: external` in `specs/settings.yaml` hands the version files to an outside releaser (STE-883). The release writer then rewrites no release file and prints one line naming the mode, and the release-surface agreement check and probe #63 read such a release as vacuous. The loader refuses any other value, `external` with a non-empty `release.files`, and `external` with `docs.changelog_unversioned: true`. A new `releaseCommitMessage` builder adds a `BREAKING CHANGE:` footer for a breaking FR, and the missing-release-files refusal names the key when the root holds a releaser config. The ship-milestone skill text does not use the external run yet; that wiring is a follow-up.
+
+### Fixed
+
+- The gate capture refuses `bun test` when `package.json` names another runner (STE-882). The refusal names the runner it found (jest, vitest, mocha, ava, jasmine, tap, uvu or `node --test`) and a `verification.test_commands` remedy; a `bun test` script keeps the bun gate. A declared `jest` stack now parses Jest's `Tests:` summary.
+- The traceability row finds its matrix by heading text, under any section number or none and in any case (STE-884). When it adds no row it returns a reason, and `/implement`'s archival report shows a missing file or heading as a warning row.
+- A worker name resolves a relative repository root, so `.` names the folder it points at (STE-885).
+- `acPrefix` asks only for a `frontmatter` with an optional `tracker` and `id`, and a value with no frontmatter throws a `TypeError` naming that shape (STE-886).
+
+Milestone M_6802bc, a consumer repo keeps its own runner and releaser.
+
+Total test count at release: 28984 tests, 0 failures, 0 errors.
+
 ## [3.12.0] — 2026-11-27 — "Lending Library"
 
 ### Added

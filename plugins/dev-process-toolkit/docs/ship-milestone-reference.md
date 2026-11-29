@@ -287,6 +287,19 @@ Reach for `kind: regex` first — it covers any free-form line that doesn't fit 
 
 `MalformedReleaseFilesError` fires when an entry violates the schema (missing required field, unknown `kind`, regex pattern without `(?<version>)` group, etc.). Both follow the NFR-10 canonical refusal shape.
 
+## `release.mode` — who writes the version files
+
+`release.mode` in `specs/settings.yaml` names who rewrites the version files on a release. It takes two values:
+
+- `files` — the default, and what an absent key means. `/ship-milestone` rewrites every entry in `release.files`, as the schema above describes.
+- `external` — an outside releaser (a CI release job, a release tool) owns the version files. The run still resolves the milestone, infers the version (a `breaking: true` FR still means a major bump), resolves the codename and runs the test-gate refusal #3; the release-file step rewrites no file and prints one line naming the mode. The only file the run rewrites is the plan's `shipped_in: vX.Y.Z` stamp.
+
+The settings loader refuses three shapes, each in the NFR-10 canonical refusal shape:
+
+- **Any other value.** `` specs/settings.yaml: `release.mode` must be one of files | external ``.
+- **`external` with a non-empty `release.files`.** `` specs/settings.yaml: `release.mode` is `external`, so `release.files` must be empty or absent — the outside releaser owns the version files ``. An empty list or no `release.files` key at all is accepted.
+- **`external` with `docs.changelog_unversioned: true`.** `` specs/settings.yaml: `release.mode` is `external`, which cannot be combined with `docs.changelog_unversioned: true` ``. An unversioned run writes no version at all, so it has nothing to hand an outside releaser.
+
 ## Post-merge ceremony
 
 The recipe for shipping a milestone whose implementation PR already merged to `main` without a release commit. Start from a **fresh branch off `main`**, then run the three steps in order:

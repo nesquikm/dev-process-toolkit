@@ -10,7 +10,7 @@
 // design rationale (no runtime dep, hand-rolled minimal parser tuned for
 // our schema).
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // STE-545 AC-STE-545.3: the CHANGELOG's closing sentence is rendered by the
@@ -24,7 +24,7 @@ import { renderClosingLine, type ClosingLineCount } from "./test_count_parser";
 // read a malformed `changelog_ci_owned: yes` as `false` and rewrite the file
 // the project told us not to touch.
 import { readDocsConfig, MalformedDocsConfigError } from "./docs_config";
-import { viewProjectSection } from "./project_settings";
+import { viewProjectSection, type ReleaseMode } from "./project_settings";
 import { DOCS_HEADING, RELEASE_FILES_HEADING, RELEASE_FILES_HEADING_RE } from "./project_settings_legacy";
 // STE-658 AC-STE-658.5: `--codename` passes the same rule set as a plan's codename.
 import { validateCodename, CODENAME_RULES } from "./milestone_codename";
@@ -198,6 +198,49 @@ export function readReleaseFiles(projectRoot: string, readClaudeMd: () => string
       return entries;
     },
     () => parseReleaseFiles(readClaudeMd()),
+  );
+}
+
+/** STE-883 AC-STE-883.5 — the root files an outside releaser reads its config from. */
+const RELEASER_CONFIG_FILES = [
+  ".releaserc",
+  ".releaserc.json",
+  ".releaserc.yml",
+  ".releaserc.yaml",
+  ".releaserc.js",
+  ".releaserc.cjs",
+  ".releaserc.mjs",
+  "release.config.js",
+  "release.config.cjs",
+  "release.config.mjs",
+];
+
+/**
+ * STE-883 AC-STE-883.5 — true when the root holds an outside releaser's
+ * config: one of `RELEASER_CONFIG_FILES`, or a package.json `release` key.
+ * Read-only; an unreadable or malformed package.json counts as no key.
+ */
+export function hasReleaserConfig(projectRoot: string): boolean {
+  if (RELEASER_CONFIG_FILES.some((name) => existsSync(join(projectRoot, name)))) return true;
+  try {
+    const pkg = JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf-8")) as unknown;
+    return typeof pkg === "object" && pkg !== null && !Array.isArray(pkg) && "release" in pkg;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * STE-883 AC-STE-883.1 — the project's `release.mode`, read through the
+ * settings loader only: `files` when the key, the section or the settings file
+ * is absent; the loader's refusal propagates for any other value.
+ */
+export function readReleaseMode(projectRoot: string): ReleaseMode {
+  return viewProjectSection(
+    projectRoot,
+    "release",
+    (rel) => rel.mode ?? "files",
+    () => "files" as ReleaseMode,
   );
 }
 
@@ -552,6 +595,30 @@ export function bumpChangelogUnreleased(content: string, body: string): string {
   }
   // The merged section already ends with a blank line, so no separator.
   return insertAboveFirstSection(content, `## [Unreleased]${mergeUnreleasedSection("", body)}`, "");
+}
+
+export interface ReleaseCommitInput {
+  version: string;
+  codename: string;
+  milestone: string;
+  summary: string;
+  frs: Array<{ title: string; breaking?: boolean }>;
+  /** One `<repo>@<version|pending>` per declared sibling; each becomes a `Spans:` footer. */
+  spans?: readonly string[];
+}
+
+/**
+ * The release commit message: `chore(release): v<X.Y.Z>`, the summary, then
+ * the footer block — `Release:`, one `Spans:` per declared sibling, and `Refs:`,
+ * plus `BREAKING CHANGE:` naming the breaking FRs' titles when any FR is
+ * `breaking: true`.
+ */
+export function releaseCommitMessage(input: ReleaseCommitInput): string {
+  const { version, codename, milestone, summary, frs, spans = [] } = input;
+  const footers = [`Release: v${version} "${codename}"`, ...spans.map((s) => `Spans: ${s}`), `Refs: ${milestone}`];
+  const breaking = frs.filter((fr) => fr.breaking === true).map((fr) => fr.title);
+  if (breaking.length > 0) footers.push(`BREAKING CHANGE: ${breaking.join("; ")}`);
+  return `chore(release): v${version}\n\n${summary}\n\n${footers.join("\n")}\n`;
 }
 
 const SUBSECTION_HEADING = /^### (.+?)\s*$/;
@@ -993,7 +1060,12 @@ if (import.meta.main) {
     // a claim the envelope can only make when it is true (correction E8).
     let wrote = 0;
     try {
-      if (!existsSync(claudeMdPath)) {
+      // STE-883 AC-STE-883.2: an outside releaser owns every version file, so
+      // the run rewrites none of them; the plan stamp is the skill's one write.
+      // Read first: an external run needs no CLAUDE.md, since it reads no
+      // release file and its `docs` keys come from the settings file.
+      const externalRelease = readReleaseMode(root) === "external";
+      if (!externalRelease && !existsSync(claudeMdPath)) {
         throw new Error(`release_config: no CLAUDE.md at ${claudeMdPath}`);
       }
       // Same CLAUDE.md, second reader: `readDocsConfig` owns the `## Docs`
@@ -1021,7 +1093,10 @@ if (import.meta.main) {
           "pass `unreleased` as the version, or set `changelog_unversioned: false` in the `## Docs` block of CLAUDE.md",
         );
       }
-      const entries = readReleaseFiles(root, () => readFileSync(claudeMdPath, "utf-8"));
+      const entries = externalRelease ? [] : readReleaseFiles(root, () => readFileSync(claudeMdPath, "utf-8"));
+      if (externalRelease) {
+        console.log(`${dryRun ? "would rewrite" : "rewrote"} no release file (release.mode: external)${dryRun ? " (dry-run)" : ""}`);
+      }
       for (const entry of entries) {
         const abs = join(root, entry.path);
         if (unreleasedRun && entry.kind !== "changelog") {
@@ -1108,11 +1183,18 @@ if (import.meta.main) {
       // A version/flag mismatch is thrown before any file is read, so its
       // remedy names the flag and its outcome is always "nothing was written".
       const mismatch = error instanceof VersionFlagMismatchError;
+      // STE-883 AC-STE-883.5: no release files declared, but an outside
+      // releaser's config sits at the root — name the key that hands it the
+      // versions. Probed only here, on the refusal path, never on success.
+      const releaserHint =
+        error instanceof MissingReleaseFilesBlockError && hasReleaserConfig(root)
+          ? "; or, since an outside releaser is configured at the root, set `release.mode: external` in specs/settings.yaml"
+          : "";
       refuse(
         `Refusing: to rewrite the release files — ${verdictOf(error)}`,
         mismatch
           ? `${error.remedy}; ${outcome}`
-          : `fix the \`${block}\` block in CLAUDE.md (or the offending file) and re-run; ${outcome}`,
+          : `fix the \`${block}\` block in CLAUDE.md (or the offending file) and re-run${releaserHint}; ${outcome}`,
         `root=${root}, version=${newVersion}${mismatch ? ", changelog_unversioned=mismatch" : ""}`,
       );
     }

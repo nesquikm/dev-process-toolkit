@@ -19,7 +19,8 @@ import { join } from "node:path";
 
 // Amended by AC-STE-788.1 (M_870603): line 102's step-11 gate-check line is undone by undoSte788.
 // Amended by AC-STE-878.5 (M_43bc84): line 125's lens-read bullet is undone by undoSte878.
-import { ADMITTED_INDEXES, LENS_READ_INDEX, LENS_READ_OLD, STEP_11_INDEX, STEP_11_OLD, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878 } from "./_m_5f3c43_ste738_implement_admissions";
+// Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): lines 270 and 282's matrix wording is undone by undoSte884 first.
+import { ADMITTED_INDEXES, LENS_READ_INDEX, LENS_READ_OLD, STEP_11_INDEX, STEP_11_OLD, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, STE_884_PROCEDURE_INDEX, STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD, STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD } from "./_m_5f3c43_ste738_implement_admissions";
 
 // Amended by AC-STE-774.4 (M_4daa6e): line 213 (index 212), Phase 3 step i, carries one exact append — the
 // record call gated on `review_findings: on`. Undone before the AC-STE-738.13 admissions; a line that does not
@@ -62,7 +63,10 @@ describe("AC-STE-738.4 — /implement SKILL.md is main's bytes", () => {
   const undone = (body: string): string => {
     // Amended by AC-STE-835.1 (M_d1e7b1): the STE-835 paragraph and Architecture Note move are undone first.
     // Amended by AC-STE-745.1 (M_d1e7b1): the STE-745 step-14 append is undone before everything.
-    const s745 = undoSte745(body.split("\n"));
+    // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): the matrix-wording edits are undone first of all.
+    const s884 = undoSte884(body.split("\n"));
+    if ("error" in s884) return `REFUSED: ${s884.error}`;
+    const s745 = undoSte745(s884.lines);
     if ("error" in s745) return `REFUSED: ${s745.error}`;
     const s835 = undoSte835(s745.lines);
     if ("error" in s835) return `REFUSED: ${s835.error}`;
@@ -188,6 +192,35 @@ describe("AC-STE-878.5 — the lens-read admission is exact", () => {
     const r = undoAdmissions((r878 as { lines: string[] }).lines);
     expect(r).not.toHaveProperty("error");
     expect((r as { lines: string[] }).lines.join("\n") === then).toBe(false);
+  });
+});
+
+// Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc). Kills: the matrix-wording admission widened to
+// any edit of lines 270 or 282, reverted to the section number, or carrying a second edit on either line.
+describe("AC-STE-884.4 / AC-STE-884.5 — the matrix-wording admission is exact", () => {
+  test("control: either edit reverted, the warning row dropped, or an extra edit on line 270 is rejected", () => {
+    const lines = readFileSync(join(PLUGIN, SKILL_REL), "utf8").split("\n");
+    expect(undoSte884(lines)).not.toHaveProperty("error");
+    const step14At = lines.findIndex((l) => l.startsWith("14. **Report**"));
+    const variants: Array<[string, number, string]> = [
+      ["procedure reverted", STE_884_PROCEDURE_INDEX, lines[STE_884_PROCEDURE_INDEX]!.replace(STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD)],
+      ["hygiene reverted", step14At, lines[step14At]!.replace(STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD)],
+      ["no warning row", step14At, lines[step14At]!.replace(" render a warning row", " render a row")],
+    ];
+    for (const [name, at, v] of variants) {
+      expect(v).not.toBe(lines[at]);
+      const edited = [...lines];
+      edited[at] = v;
+      expect({ name, r: undoSte884(edited) }).toHaveProperty("r.error");
+    }
+    // A second edit riding on line 270 survives the undo, so the freeze above still sees it.
+    const extra = [...lines];
+    extra[STE_884_PROCEDURE_INDEX] = extra[STE_884_PROCEDURE_INDEX]!.replace("isFRUntrackedInPorcelain", "isFRUntracked");
+    expect(extra[STE_884_PROCEDURE_INDEX]).not.toBe(lines[STE_884_PROCEDURE_INDEX]);
+    const r = undoSte884(extra);
+    expect(r).not.toHaveProperty("error");
+    const clean = (undoSte884(lines) as { lines: string[] }).lines[STE_884_PROCEDURE_INDEX];
+    expect((r as { lines: string[] }).lines[STE_884_PROCEDURE_INDEX]).not.toBe(clean);
   });
 });
 

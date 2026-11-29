@@ -199,7 +199,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.12.0 — "Lending Library"** (M_43bc84, specs a product can borrow. Deps resolve from a linked worktree; best-practices select prints size and hash and refuses oversized or changed documents; and /tdd --tests-provided and /spec-write --seed start from what the project already has)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.13.0 — "House Tools"** (M_6802bc, a consumer repo keeps its own runner and releaser. The gate capture refuses bun test when package.json names another runner and counts a declared Jest run; release.mode: external lets an outside releaser own the version files; and the traceability row, relative worker roots and acPrefix inputs stop tripping over the house layout)
 
 ## Core Philosophy
 

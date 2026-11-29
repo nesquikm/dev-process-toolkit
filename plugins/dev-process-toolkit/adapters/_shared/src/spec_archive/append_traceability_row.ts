@@ -1,12 +1,14 @@
 // append_traceability_row — STE-171 AC-STE-171.1 helper.
 //
 // Phase 4 § Milestone Archival calls this once per archived FR to append a
-// shipped-AC row to `specs/requirements.md` § 6 Traceability Matrix. The
-// row shape is `| AC-<frId>.<lo>..<hi> | <impl-files> | <test-files> |`
+// shipped-AC row to the Traceability Matrix section of
+// `specs/requirements.md`, found by its heading text, not a section number.
+// The row shape is `| AC-<frId>.<lo>..<hi> | <impl-files> | <test-files> |`
 // when the AC numbers form a contiguous range, otherwise comma-separated
 // per-AC entries. Idempotent on re-run: an existing row mentioning any
-// `AC-<frId>.` token is detected and not duplicated. Missing § 6 or
-// missing requirements.md ⇒ silent no-op (no throw, no synthetic section).
+// `AC-<frId>.` token is detected and not duplicated. A missing matrix
+// heading or a missing requirements.md appends nothing (no throw, no
+// synthetic section) and names why in `reason`.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,9 +16,13 @@ import { join } from "node:path";
 export interface AppendResult {
   added: boolean;
   rowText: string | null;
+  // Why no row was added; absent when one was — STE-884 AC-STE-884.3.
+  reason?: "no-requirements-file" | "no-matrix-heading" | "already-present";
 }
 
-const HEADING_RE = /^##\s+6\.\s+Traceability Matrix\s*$/m;
+// Any `##` heading reading `Traceability Matrix`, ignoring case and an
+// optional leading section number (`5.`, `§ 5`) — STE-884 AC-STE-884.1.
+const HEADING_RE = /^##[ \t]+(?:§[ \t]*)?(?:\d+\.?[ \t]+)?Traceability Matrix[ \t]*$/im;
 const NEXT_HEADING_RE = /^##\s+\S/m;
 
 function formatAcRange(frId: string, acNumbers: number[]): string {
@@ -35,7 +41,7 @@ function locateMatrixSection(content: string): { sectionStart: number; sectionEn
   const headingMatch = HEADING_RE.exec(content);
   if (!headingMatch) return null;
   const sectionStart = headingMatch.index + headingMatch[0].length;
-  // Find the next `##` heading after § 6 (or EOF).
+  // Find the next `##` heading after the matrix heading (or EOF).
   const remainder = content.slice(sectionStart);
   const nextHeadingMatch = NEXT_HEADING_RE.exec(remainder);
   const sectionEnd = nextHeadingMatch ? sectionStart + nextHeadingMatch.index : content.length;
@@ -50,17 +56,17 @@ export function appendTraceabilityRow(
   testFiles: string[],
 ): AppendResult {
   const reqPath = join(repoRoot, "specs", "requirements.md");
-  if (!existsSync(reqPath)) return { added: false, rowText: null };
+  if (!existsSync(reqPath)) return { added: false, rowText: null, reason: "no-requirements-file" };
 
   let content: string;
   try {
     content = readFileSync(reqPath, "utf-8");
   } catch {
-    return { added: false, rowText: null };
+    return { added: false, rowText: null, reason: "no-requirements-file" };
   }
 
   const section = locateMatrixSection(content);
-  if (!section) return { added: false, rowText: null };
+  if (!section) return { added: false, rowText: null, reason: "no-matrix-heading" };
 
   const sectionBody = content.slice(section.sectionStart, section.sectionEnd);
   // Idempotency: any prior row carrying `AC-<frId>.` (with trailing dot or
@@ -70,7 +76,7 @@ export function appendTraceabilityRow(
   const escapedFrId = frId.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
   const existingRowRe = new RegExp(`AC-${escapedFrId}\\.[0-9]`);
   if (existingRowRe.test(sectionBody)) {
-    return { added: false, rowText: null };
+    return { added: false, rowText: null, reason: "already-present" };
   }
 
   const acColumn = formatAcRange(frId, acNumbers);
