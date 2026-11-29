@@ -1,0 +1,3 @@
+# provenance: reconstructed from mocha's published reporter format; not captured from a real run
+
+Error: No test files found: "test/**/*.spec.js"

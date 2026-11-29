@@ -1,0 +1,26 @@
+# provenance: reconstructed from ava's published reporter format; not captured from a real run
+
+  ✔ renders the label
+  ✔ sorts the rows
+  ✔ adds two numbers
+  ✘ [fail]: totals the order Difference (- actual, + expected):
+  ─
+
+  totals the order
+
+  test/cart.test.js:7
+
+   6:   const total = order.total();
+   7:   t.is(total, 42);
+   8: });
+
+  Difference (- actual, + expected):
+
+  - 41
+  + 42
+
+  › file://test/cart.test.js:7:5
+
+  ─
+
+  1 test failed

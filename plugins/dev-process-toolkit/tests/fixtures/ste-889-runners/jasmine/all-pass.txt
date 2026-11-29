@@ -1,0 +1,9 @@
+# provenance: reconstructed from jasmine's published reporter format; not captured from a real run
+Randomized with seed 40213
+Started
+......
+
+
+6 specs, 0 failures
+Finished in 0.014 seconds
+Randomized with seed 40213 (jasmine --random=true --seed=40213)

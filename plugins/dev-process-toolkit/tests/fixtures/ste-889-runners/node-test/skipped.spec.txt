@@ -1,0 +1,13 @@
+# provenance: real run, node v26.10.0, node --test
+✔ adds two numbers (0.277167ms)
+✔ joins two words (0.045ms)
+﹣ formats a date (0.029375ms) # pending a locale fix
+✔ rounds a price (0.030541ms) # TODO
+ℹ tests 4
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 1
+ℹ duration_ms 83.01675

@@ -1,0 +1,26 @@
+# provenance: reconstructed from uvu's published reporter format; not captured from a real run
+widget  • ✘ •   (2 / 3)
+
+   FAIL  widget  "totals the order"
+    Expected values to be strictly equal:  (equal)
+
+        ++42    (Expected)
+        --41    (Actual)
+
+    at assert (node_modules/uvu/assert/index.mjs:31:8)
+    at Object.equal (node_modules/uvu/assert/index.mjs:45:2)
+    at Object.handler (tests/widget.js:9:9)
+
+gadget  • ✘   (1 / 2)
+
+   FAIL  gadget  "rounds a price"
+    Expected values to be strictly equal:  (equal)
+
+    at Object.handler (tests/gadget.js:5:9)
+
+
+  Total:     5
+  Passed:    3
+  Skipped:   0
+  Duration:  2.07ms
+

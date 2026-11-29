@@ -1,0 +1,4 @@
+# provenance: reconstructed from tap's published reporter format; not captured from a real run
+TAP version 14
+Error: no test files found matching test/**/*.js
+1..0

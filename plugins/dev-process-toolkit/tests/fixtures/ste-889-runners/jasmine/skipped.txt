@@ -1,0 +1,19 @@
+# provenance: reconstructed from jasmine's published reporter format; not captured from a real run
+Randomized with seed 40213
+Started
+..**..*
+
+Pending:
+
+1) Calendar formats a date
+  Temporarily disabled with xit
+
+2) Price rounds a price
+  No reason given
+
+3) Receipt prints a receipt
+  Temporarily disabled with xit
+
+7 specs, 0 failures, 3 pending specs
+Finished in 0.011 seconds
+Randomized with seed 40213 (jasmine --random=true --seed=40213)

@@ -1,0 +1,12 @@
+# provenance: reconstructed from tap's published reporter format; not captured from a real run
+TAP version 14
+ok 1 - renders the label
+ok 2 - sorts the rows
+ok 3 - adds two numbers
+ok 4 - joins two words
+1..4
+# tests 4
+# pass 4
+# fail 0
+# skip 0
+# todo 0

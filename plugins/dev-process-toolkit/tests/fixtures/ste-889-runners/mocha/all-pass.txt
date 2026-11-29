@@ -1,0 +1,13 @@
+# provenance: reconstructed from mocha's published reporter format; not captured from a real run
+
+
+  widget
+    ✔ renders the label
+    ✔ sorts the rows
+  gadget
+    ✔ adds two numbers
+    ✔ joins two words
+
+
+  4 passing (14ms)
+

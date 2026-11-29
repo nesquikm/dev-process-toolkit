@@ -37,7 +37,11 @@ export type TestCountParseResult =
   | { ok: false; reason: string };
 
 /** Every stack a count parser dispatches on; `unknown` is the refusal fallback. `Stack` reads this list. */
-export const STACKS = ["bun", "pytest", "flutter", "vitest", "cargo", "playwright", "jest", "unknown"] as const;
+export const STACKS = [
+  "bun", "pytest", "flutter", "vitest", "cargo", "playwright", "jest",
+  "mocha", "ava", "jasmine", "tap", "uvu", "node-test",
+  "unknown",
+] as const;
 export type Stack = (typeof STACKS)[number];
 
 // STE-323: Bun emits per-file `N pass` / `N fail` counters BEFORE the summary
@@ -322,6 +326,25 @@ function parseCargo(raw: string): TestCountParseResult {
   return { ok: true, count: { total: passed + failed + errors, failures: failed, errors, skipped: ignored } };
 }
 
+// The non-bun runners' shared result shapes (Playwright, Jest and the STE-889
+// six): a refusal naming the runner and the summary its output lacks, and a
+// count whose `total` is pass + fail with skips reported alongside.
+const noSummary = (runner: string, what: string): TestCountParseResult => ({
+  ok: false,
+  reason: `could not determine test count — ${runner} output lacks ${what}`,
+});
+
+const passFailCount = (pass: number, fail: number, skipped: number): TestCountParseResult => ({
+  ok: true,
+  count: { total: pass + fail, failures: fail, errors: 0, skipped },
+});
+
+/** The last match of a global `re` in `output`, for runners whose summary is one line. */
+function lastMatch(output: string, re: RegExp): RegExpMatchArray | undefined {
+  const matches = Array.from(output.matchAll(re));
+  return matches[matches.length - 1];
+}
+
 // Playwright's footer is one `N <outcome>` line per outcome; a flaky test
 // passed on retry and counts as passed. Anchored on the whole footer line so a
 // test title containing `9 passed` cannot be read as a counter.
@@ -338,12 +361,13 @@ function parsePlaywright(raw: string): TestCountParseResult {
   const interrupted = footer("interrupted");
   const didNotRun = footer("did not run");
   const counters = [passed, failed, flaky, skipped, interrupted, didNotRun];
+  // Spelled out, not `noSummary`: the STE-732 mutation suite anchors on this line.
   if (counters.every((c) => c === undefined)) {
     return { ok: false, reason: "could not determine test count — Playwright output lacks the summary footer" };
   }
   const pass = (passed ?? 0) + (flaky ?? 0);
   const fail = (failed ?? 0) + (interrupted ?? 0) + (didNotRun ?? 0);
-  return { ok: true, count: { total: pass + fail, failures: fail, errors: 0, skipped: skipped ?? 0 } };
+  return passFailCount(pass, fail, skipped ?? 0);
 }
 
 // STE-882 AC-STE-882.5: Jest's run count is its `Tests:` summary line
@@ -352,17 +376,114 @@ function parsePlaywright(raw: string): TestCountParseResult {
 // Jest twice reads its final run. `total` is pass + fail, skips and todos
 // reported alongside, the same meaning the other non-bun stacks carry.
 function parseJest(raw: string): TestCountParseResult {
-  const output = stripSgr(raw);
-  const lines = Array.from(output.matchAll(/^\s*Tests:\s+(.+)$/gm));
-  if (lines.length === 0) {
-    return { ok: false, reason: "could not determine test count — Jest output lacks the `Tests:` summary line" };
-  }
-  const line = lines[lines.length - 1][1];
+  const last = lastMatch(stripSgr(raw), /^\s*Tests:\s+(.+)$/gm);
+  if (last === undefined) return noSummary("Jest", "the `Tests:` summary line");
+  const line = last[1];
   const n = (word: string): number => Number(new RegExp(`(\\d+)\\s+${word}\\b`).exec(line)?.[1] ?? 0);
-  const passed = n("passed");
-  const failed = n("failed");
-  const skipped = n("skipped") + n("todo");
-  return { ok: true, count: { total: passed + failed, failures: failed, errors: 0, skipped } };
+  return passFailCount(n("passed"), n("failed"), n("skipped") + n("todo"));
+}
+
+// STE-889 AC-STE-889.2: the other non-bun runners. Each parser strips SGR and
+// reads the LAST summary the output carries, as parseJest does, so a command
+// running a suite twice reads its final run. `total` is pass + fail; pending,
+// skipped and todo tests are reported alongside as skips (`passFailCount`).
+
+/**
+ * The last block of consecutive counter lines, as a word → count map. `read`
+ * turns one line into its `[word, count]`, or `undefined` for a non-counter. A
+ * block is a run of counter lines with nothing but blank lines between them, and
+ * a repeated word starts a new block; `required`, when given, is a word the
+ * block must carry to count as a summary.
+ */
+function lastCounterBlock(output: string, read: (line: string) => [string, number] | undefined, required?: string): Map<string, number> | undefined {
+  const blocks: Array<Map<string, number>> = [];
+  let current: Map<string, number> | undefined;
+  for (const line of output.split(/\r?\n/)) {
+    const counter = read(line);
+    if (counter) {
+      if (current === undefined || current.has(counter[0])) {
+        current = new Map();
+        blocks.push(current);
+      }
+      current.set(counter[0], counter[1]);
+    } else if (line.trim() !== "") {
+      current = undefined;
+    }
+  }
+  const summaries = required === undefined ? blocks : blocks.filter((b) => b.has(required));
+  return summaries.length === 0 ? undefined : summaries[summaries.length - 1];
+}
+
+/** A reader for counter lines whose pattern captures the word and the count, in that group order. */
+const counterLine = (re: RegExp, word: number, count: number) => (line: string): [string, number] | undefined => {
+  const m = re.exec(line);
+  return m ? [m[word], Number(m[count])] : undefined;
+};
+
+// Mocha's spec reporter: `N passing (Tms)`, then `N failing` / `N pending`.
+const MOCHA_COUNTER_RE = /^\s*(\d+) (passing|failing|pending)\b/;
+function parseMocha(raw: string): TestCountParseResult {
+  const block = lastCounterBlock(stripSgr(raw), counterLine(MOCHA_COUNTER_RE, 2, 1), "passing");
+  if (block === undefined) return noSummary("mocha", "the `N passing` summary line");
+  return passFailCount(block.get("passing") ?? 0, block.get("failing") ?? 0, block.get("pending") ?? 0);
+}
+
+// Ava's closing block: `N tests passed`, `N tests failed`, `N tests skipped`,
+// `N tests todo` — each printed only when non-zero (`test` for 1).
+const AVA_COUNTER_RE = /^\s*(\d+) tests? (passed|failed|skipped|todo)\b/;
+function parseAva(raw: string): TestCountParseResult {
+  const output = stripSgr(raw);
+  const block = lastCounterBlock(output, counterLine(AVA_COUNTER_RE, 2, 1));
+  if (block === undefined) return noSummary("ava", "the `N tests passed` / `N tests failed` summary");
+  const passed = block.get("passed") ?? avaRunPassMarks(output);
+  return passFailCount(passed, block.get("failed") ?? 0, (block.get("skipped") ?? 0) + (block.get("todo") ?? 0));
+}
+
+// Ava prints `N tests passed` only when nothing failed, so a failing run's
+// summary has no pass counter. Its passes are then the per-test `✔` lines of
+// the LAST run: those after the summary block that precedes the final one.
+function avaRunPassMarks(output: string): number {
+  const lines = output.split(/\r?\n/);
+  const isCounter = (l: string): boolean => AVA_COUNTER_RE.test(l);
+  let end = lines.length;
+  while (end > 0 && !isCounter(lines[end - 1]!)) end--;
+  while (end > 0 && (isCounter(lines[end - 1]!) || lines[end - 1]!.trim() === "")) end--;
+  let start = end;
+  while (start > 0 && !isCounter(lines[start - 1]!)) start--;
+  return lines.slice(start, end).filter((l) => /^\s*✔ /.test(l)).length;
+}
+
+// Jasmine: `N specs, N failures[, N pending specs]`; every spec is one of the three.
+const JASMINE_SUMMARY_RE = /^\s*(\d+) specs?, (\d+) failures?(?:, (\d+) pending specs?)?/gm;
+function parseJasmine(raw: string): TestCountParseResult {
+  const last = lastMatch(stripSgr(raw), JASMINE_SUMMARY_RE);
+  if (last === undefined) return noSummary("jasmine", "the `N specs, N failures` summary line");
+  const specs = Number(last[1]);
+  const failures = Number(last[2]);
+  const pending = Number(last[3] ?? 0);
+  return passFailCount(specs - failures - pending, failures, pending);
+}
+
+// TAP summary comments (`# pass N`), shared by tap and node --test's TAP
+// reporter; node's spec reporter prints the same counters after `ℹ`. A
+// cancelled test is a failure.
+const TAP_COUNTER_RE = /^\s*(?:#|ℹ) (pass|fail|cancelled|skip|skipped|todo|tests|suites|duration_ms) ([\d.]+)\s*$/;
+function parseTapSummary(raw: string, runner: string): TestCountParseResult {
+  const block = lastCounterBlock(stripSgr(raw), counterLine(TAP_COUNTER_RE, 1, 2), "pass");
+  if (block === undefined) return noSummary(runner, "the `# pass N` summary comments");
+  const fail = (block.get("fail") ?? 0) + (block.get("cancelled") ?? 0);
+  const skipped = (block.get("skip") ?? 0) + (block.get("skipped") ?? 0) + (block.get("todo") ?? 0);
+  return passFailCount(block.get("pass") ?? 0, fail, skipped);
+}
+
+// uvu: `Total:` (tests run, skips excluded), `Passed:`, `Skipped:`.
+const UVU_COUNTER_RE = /^\s*(Total|Passed|Skipped|Duration):\s+([\d.]+)/;
+function parseUvu(raw: string): TestCountParseResult {
+  const block = lastCounterBlock(stripSgr(raw), counterLine(UVU_COUNTER_RE, 1, 2), "Total");
+  if (block === undefined) return noSummary("uvu", "the `Total:` / `Passed:` summary");
+  const total = block.get("Total") ?? 0;
+  const passed = block.get("Passed") ?? 0;
+  return passFailCount(passed, Math.max(total - passed, 0), block.get("Skipped") ?? 0);
 }
 
 // STE-732 AC-STE-732.4: the bun and pytest counters are loose enough to read a
@@ -405,6 +526,18 @@ export function parseTestOutput(output: string, stack: Stack): TestCountParseRes
       return parsePlaywright(output);
     case "jest":
       return parseJest(output);
+    case "mocha":
+      return parseMocha(output);
+    case "ava":
+      return parseAva(output);
+    case "jasmine":
+      return parseJasmine(output);
+    case "tap":
+      return parseTapSummary(output, "tap");
+    case "node-test":
+      return parseTapSummary(output, "node --test");
+    case "uvu":
+      return parseUvu(output);
     case "unknown":
     default:
       return { ok: false, reason: "unknown stack — cannot parse test output" };
@@ -434,7 +567,8 @@ export function renderClosingLine(count: ClosingLineCount): string {
 // exactly the ordered-and-unreachable shape that made C5 a finding: zero
 // `import.meta.main` occurrences, against three in each altitude scanner.
 //
-// Usage — `<stack>` is one of bun | pytest | flutter | vitest | cargo | playwright | jest | unknown:
+// Usage — `<stack>` is one of bun | pytest | flutter | vitest | cargo | playwright | jest |
+// mocha | ava | jasmine | tap | uvu | node-test | unknown:
 //
 //     bun run test_count_parser.ts <stack> [path-to-captured-output]
 //

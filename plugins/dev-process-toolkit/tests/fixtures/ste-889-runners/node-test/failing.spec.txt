@@ -1,0 +1,35 @@
+# provenance: real run, node v26.10.0, node --test
+✔ adds two numbers (0.261625ms)
+✔ joins two words (0.043417ms)
+✖ totals the order (0.340084ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 2
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 85.828833
+
+✖ failing tests:
+
+test at widget.test.mjs:5:1
+✖ totals the order (0.340084ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  41 !== 42
+  
+      at TestContext.<anonymous> (file:///private/tmp/claude-work/m_569e22/node-runs/fail/widget.test.mjs:5:39)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 41,
+    expected: 42,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

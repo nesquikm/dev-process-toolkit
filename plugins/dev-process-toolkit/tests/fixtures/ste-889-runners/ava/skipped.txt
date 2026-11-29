@@ -1,0 +1,13 @@
+# provenance: reconstructed from ava's published reporter format; not captured from a real run
+
+  ✔ renders the label
+  ✔ sorts the rows
+  ✔ adds two numbers
+  - formats a date
+  - rounds a price
+  - prints a receipt
+  ─
+
+  3 tests passed
+  1 test skipped
+  2 tests todo

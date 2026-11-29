@@ -1,0 +1,35 @@
+# provenance: reconstructed from mocha's published reporter format; not captured from a real run
+
+
+  widget
+    ✔ renders the label
+    1) totals the order
+  gadget
+    ✔ adds two numbers
+    2) rounds a price
+
+
+  2 passing (17ms)
+  2 failing
+
+  1) widget
+       totals the order:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+41 !== 42
+
+      + expected - actual
+
+      -41
+      +42
+
+      at Context.<anonymous> (test/widget.spec.js:9:12)
+
+  2) gadget
+       rounds a price:
+     Error: expected 3 passing, got 2
+      at Context.<anonymous> (test/gadget.spec.js:14:11)
+
+
+
