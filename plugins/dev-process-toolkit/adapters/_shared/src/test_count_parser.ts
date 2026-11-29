@@ -36,7 +36,9 @@ export type TestCountParseResult =
   | { ok: true; count: TestCount }
   | { ok: false; reason: string };
 
-export type Stack = "bun" | "pytest" | "flutter" | "vitest" | "cargo" | "playwright" | "unknown";
+/** Every stack a count parser dispatches on; `unknown` is the refusal fallback. `Stack` reads this list. */
+export const STACKS = ["bun", "pytest", "flutter", "vitest", "cargo", "playwright", "jest", "unknown"] as const;
+export type Stack = (typeof STACKS)[number];
 
 // STE-323: Bun emits per-file `N pass` / `N fail` counters BEFORE the summary
 // block in multi-file runs, so a `.exec()` first-match captures the first
@@ -344,6 +346,25 @@ function parsePlaywright(raw: string): TestCountParseResult {
   return { ok: true, count: { total: pass + fail, failures: fail, errors: 0, skipped: skipped ?? 0 } };
 }
 
+// STE-882 AC-STE-882.5: Jest's run count is its `Tests:` summary line
+// (`Tests:       2 failed, 1 skipped, 1 todo, 5 passed, 8 total`). The last
+// such line wins, as the bun parser's last-match does, so a command running
+// Jest twice reads its final run. `total` is pass + fail, skips and todos
+// reported alongside, the same meaning the other non-bun stacks carry.
+function parseJest(raw: string): TestCountParseResult {
+  const output = stripSgr(raw);
+  const lines = Array.from(output.matchAll(/^\s*Tests:\s+(.+)$/gm));
+  if (lines.length === 0) {
+    return { ok: false, reason: "could not determine test count — Jest output lacks the `Tests:` summary line" };
+  }
+  const line = lines[lines.length - 1][1];
+  const n = (word: string): number => Number(new RegExp(`(\\d+)\\s+${word}\\b`).exec(line)?.[1] ?? 0);
+  const passed = n("passed");
+  const failed = n("failed");
+  const skipped = n("skipped") + n("todo");
+  return { ok: true, count: { total: passed + failed, failures: failed, errors: 0, skipped } };
+}
+
 // STE-732 AC-STE-732.4: the bun and pytest counters are loose enough to read a
 // Vitest `Test Files  2 passed` or a Cargo `2 passed;` as a run, so a mislabelled
 // stack refuses instead, naming the runner whose summary the output carries.
@@ -382,6 +403,8 @@ export function parseTestOutput(output: string, stack: Stack): TestCountParseRes
       return parseCargo(output);
     case "playwright":
       return parsePlaywright(output);
+    case "jest":
+      return parseJest(output);
     case "unknown":
     default:
       return { ok: false, reason: "unknown stack — cannot parse test output" };
@@ -411,7 +434,7 @@ export function renderClosingLine(count: ClosingLineCount): string {
 // exactly the ordered-and-unreachable shape that made C5 a finding: zero
 // `import.meta.main` occurrences, against three in each altitude scanner.
 //
-// Usage — `<stack>` is one of bun | pytest | flutter | vitest | cargo | playwright | unknown:
+// Usage — `<stack>` is one of bun | pytest | flutter | vitest | cargo | playwright | jest | unknown:
 //
 //     bun run test_count_parser.ts <stack> [path-to-captured-output]
 //

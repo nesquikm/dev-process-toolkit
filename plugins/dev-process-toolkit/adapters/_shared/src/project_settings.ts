@@ -30,6 +30,7 @@ import {
 import { SETTINGS_COMMENT_POINTER } from "./migrations/legacy_paths";
 import { VALID_KINDS } from "./release_config";
 import { CANONICAL_KEYS } from "./task_tracking_canonical_keys";
+import { STACKS } from "./test_count_parser";
 import { type TrackerConfig, validateTrackerConfig } from "./tracker_config";
 import { parseVideoConfig, type VideoConfig } from "./video/config";
 import { parseVideoStyle, type VideoStyle } from "./video/style";
@@ -278,8 +279,13 @@ const RELEASE_ENTRY_KEYS = ["path", "kind", "field", "pattern", "replace", "opti
  * module, so the list stays local here rather than closing an import cycle.
  */
 const OPTIMIZATION_KEYS = ["gate_commands"];
-/** STE-730 — the stacks a `verification.test_commands` entry may name (each picks a count parser). */
+/**
+ * STE-730 — the six stacks that release added to the vocabulary. Kept as a historical record only:
+ * the loader no longer reads it, since STE-882 the declarable set is `DECLARABLE_STACKS` below.
+ */
 export const TEST_COMMAND_STACKS = ["bun", "pytest", "flutter", "vitest", "cargo", "playwright"] as const;
+/** STE-882 — the stacks a `verification.test_commands` entry may name: the `Stack` union less its `unknown` fallback. */
+const DECLARABLE_STACKS: readonly string[] = STACKS.filter((s) => s !== "unknown");
 const TEST_COMMAND_ENTRY_KEYS = ["stack", "command"];
 
 /** The moved CLAUDE.md headings (stub slot excluded) and the keys that make each a second home. */
@@ -453,7 +459,7 @@ function validateTestCommands(ver: Record<string, unknown>): void {
     const e = requireMap(entry, path);
     closeKeys(e, path, settingsKeyOrder("verification.test_commands[]"));
     if (!("stack" in e)) throw shapeError(at(path, "stack"), "is required");
-    checkEnum(e, path, "stack", TEST_COMMAND_STACKS);
+    checkEnum(e, path, "stack", DECLARABLE_STACKS);
     if (!("command" in e)) throw shapeError(at(path, "command"), "is required");
     const cmd = e.command;
     if (!Array.isArray(cmd) || cmd.length === 0 || cmd.some((w) => typeof w !== "string" || w === "")) {

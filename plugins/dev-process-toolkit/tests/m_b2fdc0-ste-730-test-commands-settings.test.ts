@@ -82,7 +82,8 @@ const MALFORMED: ReadonlyArray<[string, unknown, string]> = [
   ["an entry that is a string", ["bun test"], "verification.test_commands[0]"],
   ["an entry missing stack", [{ command: ["bun", "test"] }], "verification.test_commands[0].stack"],
   ["an entry missing command", [{ stack: "bun" }], "verification.test_commands[0].command"],
-  ["an unknown stack", [{ stack: "jest", command: ["npx", "jest"] }], "verification.test_commands[0].stack"],
+  // Amended by AC-STE-882.6 (M_6802bc): `jest` is now a known stack, so the unknown-stack example is an invented name.
+  ["an unknown stack", [{ stack: "nonesuch", command: ["npx", "nonesuch"] }], "verification.test_commands[0].stack"],
   ["a non-string stack", [{ stack: 3, command: ["bun", "test"] }], "verification.test_commands[0].stack"],
   ["command as a string", [{ stack: "bun", command: "bun test" }], "verification.test_commands[0].command"],
   ["an empty command list", [{ stack: "bun", command: [] }], "verification.test_commands[0].command"],
