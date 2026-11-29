@@ -300,6 +300,52 @@ The settings loader refuses three shapes, each in the NFR-10 canonical refusal s
 - **`external` with a non-empty `release.files`.** `` specs/settings.yaml: `release.mode` is `external`, so `release.files` must be empty or absent — the outside releaser owns the version files ``. An empty list or no `release.files` key at all is accepted.
 - **`external` with `docs.changelog_unversioned: true`.** `` specs/settings.yaml: `release.mode` is `external`, which cannot be combined with `docs.changelog_unversioned: true` ``. An unversioned run writes no version at all, so it has nothing to hand an outside releaser.
 
+## The release commit message — `release_commit_message.ts`
+
+`/ship-milestone` step 7 does not hand-assemble the release commit message. It prints it with one front door, `adapters/_shared/src/release_commit_message.ts`, and commits what it prints:
+
+```bash
+bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/release_commit_message.ts <projectRoot> <planPath> <version> \
+  --codename <name> --summary <text> [--spans-file <file>]
+```
+
+- `<projectRoot>` — the project's root directory.
+- `<planPath>` — the milestone's plan file, absolute or relative to `<projectRoot>` (`specs/plan/M<N>.md`, or `specs/plan/archive/M<N>.md` once archived).
+- `<version>` — the release version, `X.Y.Z`.
+- `--codename <name>` — the release codename (required, non-empty).
+- `--summary <text>` — the message body (required, non-empty), printed verbatim between the subject and the footers.
+- `--spans-file <file>` — optional; a relative path resolves against `<projectRoot>`, as `<planPath>` does. One `<repo>@<version>` per line, blank lines ignored. Each line becomes a `Spans:` footer. A line that already starts with `Spans: `, as refusal #4's stdout does, keeps a single prefix, so that output can be saved to the file as printed.
+
+**Bound FRs.** The script reads the plan's `milestone:` and then every `*.md` FR file under `specs/frs/` and `specs/frs/archive/` — active and archived alike — whose frontmatter `milestone:` equals it. Each bound FR contributes its `title:` and its `breaking:` flag; FRs bound to another milestone are ignored.
+
+**Output.** On success it prints the message on stdout, exits 0 and writes nothing on stderr:
+
+```text
+chore(release): v<version>
+
+<summary>
+
+Release: v<version> "<codename>"
+Spans: <repo>@<version>        (one per --spans-file line, if any)
+Refs: <milestone>
+BREAKING CHANGE: <title>; <title>   (only when a bound FR has breaking: true)
+```
+
+The `BREAKING CHANGE:` footer joins the titles of every bound FR carrying `breaking: true`, in file order. With no breaking FR the message is byte-identical to the old hand-written step-7 template, in files mode, with or without `Spans:` lines.
+
+**Refusals.** Every refusal is printed on stderr in the NFR-10 canonical shape (verdict / `Remedy:` / `Context:`), exits 1, and leaves stdout empty, so no partial message can reach `git commit`:
+
+- A flag (`--codename`, `--summary`, `--spans-file`) given with no value.
+- Not exactly three positional arguments.
+- A `<version>` that is not `X.Y.Z`.
+- A missing or blank `--codename`.
+- A missing or blank `--summary`.
+- A `<planPath>` that does not exist.
+- A plan whose frontmatter names no `milestone:` (absent, empty or `null`).
+- A `--spans-file` that does not exist.
+- A plan with no bound FR: no FR file under `specs/frs/` or `specs/frs/archive/` names the plan's milestone.
+- Any other error while reading the spec files, reported with a generic remedy.
+
 ## Post-merge ceremony
 
 The recipe for shipping a milestone whose implementation PR already merged to `main` without a release commit. Start from a **fresh branch off `main`**, then run the three steps in order:

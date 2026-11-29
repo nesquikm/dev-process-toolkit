@@ -1285,13 +1285,97 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     return { text: [...lines.slice(0, start), ...lines.slice(end + 1)].join("\n"), region: lines.slice(start, end + 1), error: null };
   }
 
-  /** The ship guard: both admitted hunks stripped, then line-for-line on SHIP_PERMITTED. */
+  // RULING (STE-887, M_569e22, operator 2026-11-29): "drive all follow-ups to
+  // release by yourself pls". The THIRD admitted new region is the
+  // `**External run (`release.mode: external` in `specs/settings.yaml`).**`
+  // paragraph (AC-STE-887.3). The region is exactly two lines: the one-line
+  // paragraph opening with that start marker, and its blank-line terminator. It
+  // must sit directly after the Unversioned-run region (that paragraph and its
+  // blank line) and directly before `### 1. Resolve milestone + FR list`. It is a
+  // NAMED hunk, not a criterion: it must occur exactly once, it is stripped whole
+  // BEFORE the Unversioned-run hunk (which then again sits directly before step
+  // 1), and the rest of the file must still line up with SHIP_KICKOFF on
+  // SHIP_PERMITTED. A duplicate, a moved region or a glued line is refused.
+  const SHIP_EXTERNAL_MARKER = "**External run (`release.mode: external` in `specs/settings.yaml`).**";
+
+  /** Strip the admitted External-run hunk; `error` names why the region is not the admitted one. */
+  function stripAdmittedExternal(text: string): { text: string; region: string[]; error: string | null } {
+    const lines = text.split("\n");
+    const starts = lines.flatMap((l, i) => (l.startsWith(SHIP_EXTERNAL_MARKER) ? [i] : []));
+    if (starts.length === 0) return { text, region: [], error: null };
+    if (starts.length > 1) return { text, region: [], error: "External-run paragraph occurs twice" };
+    const start = starts[0]!;
+    if (lines[start - 1] !== "" || !(lines[start - 2] ?? "").startsWith(SHIP_UNVERSIONED_MARKER))
+      return { text, region: [], error: `External-run region does not sit directly after the Unversioned-run region (previous: ${JSON.stringify(lines[start - 1] ?? "<bof>")})` };
+    if (lines[start + 1] !== "" || lines[start + 2] !== SHIP_STEP1_HEADING)
+      return { text, region: [], error: `External-run region is not paragraph + blank line directly before step 1 (next: ${JSON.stringify(lines[start + 1] ?? "<eof>")})` };
+    return { text: [...lines.slice(0, start), ...lines.slice(start + 2)].join("\n"), region: lines.slice(start, start + 2), error: null };
+  }
+
+  // RULING (STE-887, M_569e22, operator 2026-11-29): "drive all follow-ups to
+  // release by yourself pls". The FOURTH admitted new region is step 7's two
+  // front-door bullets (AC-STE-887.4): exactly two consecutive lines, the one
+  // opening `- **Breaking-change footer** —` and then the one opening
+  // `- **Message front door** —`, directly after the `- **Footers** —` bullet.
+  // It is a NAMED hunk, not a criterion: each bullet occurs exactly once, both
+  // or neither, stripped whole after the Unversioned-run hunk and before 9b; the
+  // rest of the file must still line up with SHIP_KICKOFF on SHIP_PERMITTED. A
+  // duplicate, a lone bullet, a split pair or a moved region is refused.
+  const SHIP_FOOTERS_BULLET = "- **Footers** —";
+  const SHIP_BREAKING_BULLET = "- **Breaking-change footer** —";
+  const SHIP_FRONT_DOOR_BULLET = "- **Message front door** —";
+
+  /** Strip the admitted front-door bullets; `error` names why the region is not the admitted one. */
+  function stripAdmittedFrontDoorBullets(text: string): { text: string; region: string[]; error: string | null } {
+    const lines = text.split("\n");
+    const b = lines.flatMap((l, i) => (l.startsWith(SHIP_BREAKING_BULLET) ? [i] : []));
+    const d = lines.flatMap((l, i) => (l.startsWith(SHIP_FRONT_DOOR_BULLET) ? [i] : []));
+    if (b.length === 0 && d.length === 0) return { text, region: [], error: null };
+    if (b.length > 1 || d.length > 1) return { text, region: [], error: "front-door bullet occurs twice" };
+    if (b.length !== 1 || d.length !== 1) return { text, region: [], error: "front-door bullets are not both present" };
+    const start = b[0]!;
+    if (d[0] !== start + 1) return { text, region: [], error: "front-door bullets are not two consecutive lines" };
+    if (!(lines[start - 1] ?? "").startsWith(SHIP_FOOTERS_BULLET))
+      return { text, region: [], error: `front-door bullets do not sit directly after the Footers bullet (previous: ${JSON.stringify(lines[start - 1] ?? "<bof>")})` };
+    return { text: [...lines.slice(0, start), ...lines.slice(start + 2)].join("\n"), region: lines.slice(start, start + 2), error: null };
+  }
+
+  /** The live text with the three admitted regions above step 9 stripped: base coordinates through step 9. */
+  function shipAboveBase(text: string): string {
+    return stripAdmittedFrontDoorBullets(stripAdmittedUnversioned(stripAdmittedExternal(text).text).text).text;
+  }
+
+  /** The number of admitted lines above step 9 in `text` (External + Unversioned + front-door bullets). */
+  function shipAdmittedAbove(text: string): number {
+    const e = stripAdmittedExternal(text);
+    const u = stripAdmittedUnversioned(e.text);
+    return e.region.length + u.region.length + stripAdmittedFrontDoorBullets(u.text).region.length;
+  }
+
+  /** The ship guard: every admitted hunk stripped, then line-for-line on SHIP_PERMITTED. */
   function shipDrift(before: string, after: string): string[] {
-    const u = stripAdmittedUnversioned(after);
+    const e = stripAdmittedExternal(after);
+    if (e.error) return [e.error];
+    const u = stripAdmittedUnversioned(e.text);
     if (u.error) return [u.error];
-    const s = stripAdmitted9b(u.text);
+    const f = stripAdmittedFrontDoorBullets(u.text);
+    if (f.error) return [f.error];
+    const s = stripAdmitted9b(f.text);
     if (s.error) return [s.error];
     return driftBeyond(before, s.text, SHIP_PERMITTED);
+  }
+
+  /** The live skill with both STE-887 regions present: synthesised where they have not landed yet. */
+  function withSte887Regions(text: string): string[] {
+    const ls = text.split("\n");
+    const u = ls.findIndex((l) => l.startsWith(SHIP_UNVERSIONED_MARKER));
+    const withExt = ls.some((l) => l.startsWith(SHIP_EXTERNAL_MARKER))
+      ? ls
+      : [...ls.slice(0, u + 2), `${SHIP_EXTERNAL_MARKER} Synthesised for the controls.`, "", ...ls.slice(u + 2)];
+    const f = withExt.findIndex((l) => l.startsWith(SHIP_FOOTERS_BULLET));
+    return withExt.some((l) => l.startsWith(SHIP_BREAKING_BULLET))
+      ? withExt
+      : [...withExt.slice(0, f + 1), `${SHIP_BREAKING_BULLET} synthesised.`, `${SHIP_FRONT_DOOR_BULLET} synthesised.`, ...withExt.slice(f + 1)];
   }
 
   test("skills/ship-milestone/SKILL.md differs from the 134fe2e6 base only on lines 9, 91, 151, 163 and 265, each rewritten in place, plus the admitted 9b section", () => {
@@ -1300,7 +1384,8 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     expect(shipDrift(then, now)).toEqual([]);
     // STE-713: each settings-home line names the settings file AND still names the legacy block,
     // and opens as its base line did, so it is the same sentence rewritten in place, not a new one.
-    const stripped = stripAdmittedUnversioned(now).text.split("\n");
+    // Read in base coordinates: every admitted region above them is stripped first.
+    const stripped = shipAboveBase(now).split("\n");
     for (const n of SHIP_SETTINGS_HOME_LINES) {
       const was = then.split("\n")[n - 1]!;
       const is = stripped[n - 1]!;
@@ -1318,7 +1403,8 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     expect(region.join("\n")).toContain("Run: /video <slug>");
     expect(then.includes(SHIP_9B_HEADING), "the base has no 9b section").toBe(false);
     // The second admitted hunk is the Unversioned-run paragraph, carrying the AC-STE-689.8 literals.
-    const u = stripAdmittedUnversioned(now);
+    // Read past the External-run hunk, which sits between this region and step 1 once it lands.
+    const u = stripAdmittedUnversioned(stripAdmittedExternal(now).text);
     expect(u.error).toBeNull();
     expect(u.region.length, "the Unversioned-run region is the paragraph + its blank line").toBe(2);
     expect(u.region[0]!.startsWith(SHIP_UNVERSIONED_MARKER)).toBe(true);
@@ -1329,8 +1415,8 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     expect(uText).toContain("Release: unreleased");
     expect(uText).toContain("release/<milestone-lowercase>-unreleased");
     expect(then.includes(SHIP_UNVERSIONED_MARKER), "the base has no Unversioned-run paragraph").toBe(false);
-    // Line 265 is read past the admitted Unversioned-run hunk, which sits above it.
-    const epic = u.text.split("\n")[SHIP_EPIC_CLOSE_LINE - 1]!;
+    // Line 265 is read past every admitted hunk above it (Unversioned run, External run, front-door bullets).
+    const epic = shipAboveBase(now).split("\n")[SHIP_EPIC_CLOSE_LINE - 1]!;
     expect(then.split("\n")[SHIP_EPIC_CLOSE_LINE - 1], "line 265 was the checklist's item 3 at the kickoff").toMatch(/^  3\. Update any external references/);
     expect(epic).toMatch(/^  3\. Update any external references/);
     expect(epic, "line 265 names closing the milestone Epic by its key").toContain("close the milestone Epic <P>-<N>");
@@ -1367,17 +1453,23 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
       expect(shipDrift(then, smuggled.join("\n"))).toHaveLength(1);
     }
     // The admitted region does not admit a stray edit before it: base line 268 (step 9 body) stays frozen.
-    // In the live file it sits two lines lower, past the admitted Unversioned-run paragraph.
+    // In the live file it sits lower by the admitted lines above it: 2 for the Unversioned-run paragraph
+    // (live line 270), plus 2 for the External-run paragraph and 2 for the front-door bullets once they land.
     const before9b = [...lines];
-    expect(before9b[269], "control: live line 270 is base line 268").toBe(then.split("\n")[267]);
-    before9b[269] = `${before9b[269]} (edited)`;
+    const live268 = 267 + shipAdmittedAbove(now);
+    expect(shipAdmittedAbove(now), "control: the Unversioned-run region is at least admitted above step 9").toBeGreaterThanOrEqual(2);
+    expect(before9b[live268], `control: live line ${live268 + 1} is base line 268`).toBe(then.split("\n")[267]);
+    before9b[live268] = `${before9b[live268]} (edited)`;
     expect(shipDrift(then, before9b.join("\n"))).toEqual(["line 268"]);
 
     // STE-689: the Unversioned-run region admits nothing beyond itself.
     const uStart = lines.findIndex((l) => l.startsWith(SHIP_UNVERSIONED_MARKER));
     expect(uStart, "control: the Unversioned-run paragraph is present").toBeGreaterThan(0);
     const step1 = lines.indexOf(SHIP_STEP1_HEADING);
-    expect(step1, "control: step 1 follows the region's blank terminator").toBe(uStart + 2);
+    // Step 1 follows the region's blank terminator, past the External-run region (2 lines) once it lands.
+    const ext = stripAdmittedExternal(now);
+    expect(ext.error).toBeNull();
+    expect(step1, "control: step 1 follows the region's blank terminator").toBe(uStart + 2 + ext.region.length);
     // (a) A stray added line just BEFORE the region (between ## Flow's blank and the paragraph).
     const strayBefore = [...lines.slice(0, uStart), "a stray line", ...lines.slice(uStart)];
     expect(shipDrift(then, strayBefore.join("\n"))).toHaveLength(1);
@@ -1403,6 +1495,96 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     // The region moved away from directly before step 1 is not the admitted hunk.
     const moved = [...lines.slice(0, uStart), ...lines.slice(uStart + 2, ten2), lines[uStart]!, "", ...lines.slice(ten2)];
     expect(shipDrift(then, moved.join("\n"))).toHaveLength(1);
+  });
+
+  test("AC-STE-887.5 — the live skill carries the External-run paragraph and the two front-door bullets, each admitted whole, and the freeze still holds", () => {
+    const now = readFileSync(join(REPO, SHIP), "utf-8");
+    const then = shipKickoff(SHIP);
+    expect(then.includes(SHIP_EXTERNAL_MARKER), "the base has no External-run paragraph").toBe(false);
+    expect(then.includes(SHIP_BREAKING_BULLET), "the base has no Breaking-change footer bullet").toBe(false);
+    expect(then.includes(SHIP_FRONT_DOOR_BULLET), "the base has no Message front door bullet").toBe(false);
+    const e = stripAdmittedExternal(now);
+    expect(e.error).toBeNull();
+    expect(e.region.length, "the External-run region is the paragraph + its blank line").toBe(2);
+    expect(e.region[0]!.startsWith(SHIP_EXTERNAL_MARKER)).toBe(true);
+    expect(e.region[1]).toBe("");
+    const f = stripAdmittedFrontDoorBullets(stripAdmittedUnversioned(e.text).text);
+    expect(f.error).toBeNull();
+    expect(f.region.length, "the front-door region is exactly two bullets").toBe(2);
+    expect(f.region[0]!.startsWith(SHIP_BREAKING_BULLET)).toBe(true);
+    expect(f.region[1]!.startsWith(SHIP_FRONT_DOOR_BULLET)).toBe(true);
+    expect(shipDrift(then, now)).toEqual([]);
+  });
+
+  test("NEGATIVE CONTROL — STE-887: the External-run and front-door regions admit nothing beyond themselves", () => {
+    const then = shipKickoff(SHIP);
+    // Synthesised from the live file, so the controls hold whether or not the regions have landed yet.
+    const lines = withSte887Regions(readFileSync(join(REPO, SHIP), "utf-8"));
+    const e = lines.findIndex((l) => l.startsWith(SHIP_EXTERNAL_MARKER));
+    const b = lines.findIndex((l) => l.startsWith(SHIP_BREAKING_BULLET));
+    const ten = lines.indexOf(SHIP_10_HEADING);
+    expect(e, "control: the External-run paragraph is present").toBeGreaterThan(0);
+    expect(b, "control: the front-door bullets are present").toBeGreaterThan(e);
+    expect(ten, "control: step 10's heading is present").toBeGreaterThan(b);
+    // (positive) both regions in place are admitted.
+    expect(shipDrift(then, lines.join("\n"))).toEqual([]);
+
+    // A one-word change elsewhere in the skill still reds the freeze, with both regions present.
+    // The edited line is the first worded line of the pre-flight refusals, above every admitted region.
+    const w = lines.findIndex((l, i) => i >= 33 && /[A-Za-z]{4,}/.test(l));
+    expect(w, "control: a worded line sits above refusal #4's line 91").toBeLessThan(SHIP_PERMITTED_LINE - 1);
+    const word = [...lines];
+    word[w] = word[w]!.replace(/[A-Za-z]{4,}/, "Changed");
+    expect(word[w], `control: line ${w + 1} changed by one word`).not.toBe(lines[w]);
+    expect(shipDrift(then, word.join("\n"))).toEqual([`line ${w + 1}`]);
+    // A one-word change to the Footers bullet the region hangs from is drift on its base line.
+    const footers = b - 1;
+    const baseFooters = then.split("\n").indexOf(lines[footers]!) + 1;
+    expect(baseFooters, "control: the Footers bullet is a base line").toBeGreaterThan(0);
+    const footWord = [...lines];
+    footWord[footers] = footWord[footers]!.replace(/[A-Za-z]+(?=[^A-Za-z]*$)/, "Changed");
+    expect(footWord[footers]).not.toBe(lines[footers]);
+    expect(shipDrift(then, footWord.join("\n"))).toEqual([`line ${baseFooters}`]);
+    // A one-word change to step 1's heading, right after the External-run region, is drift.
+    const step1Word = [...lines];
+    step1Word[e + 2] = step1Word[e + 2]!.replace("Resolve", "Changed");
+    expect(step1Word[e + 2]).not.toBe(lines[e + 2]);
+    expect(shipDrift(then, step1Word.join("\n"))).toHaveLength(1);
+
+    // External run: a stray line just BEFORE the region (after the Unversioned-run blank line).
+    const extBefore = [...lines.slice(0, e), "a stray line", ...lines.slice(e)];
+    expect(shipDrift(then, extBefore.join("\n"))).toHaveLength(1);
+    // External run: a stray line just AFTER the region (between its blank line and step 1).
+    const extAfter = [...lines.slice(0, e + 2), "a stray line", ...lines.slice(e + 2)];
+    expect(shipDrift(then, extAfter.join("\n"))).toHaveLength(1);
+    // External run: a line glued to the paragraph (before its blank terminator).
+    const extGlued = [...lines.slice(0, e + 1), "a stray line", ...lines.slice(e + 1)];
+    expect(shipDrift(then, extGlued.join("\n"))).toHaveLength(1);
+    // External run: a duplicate elsewhere in the file.
+    const extDup = [...lines.slice(0, ten), lines[e]!, "", ...lines.slice(ten)];
+    expect(shipDrift(then, extDup.join("\n"))).toEqual(["External-run paragraph occurs twice"]);
+    // External run: the region moved away from directly after the Unversioned-run region.
+    const extMoved = [...lines.slice(0, e), ...lines.slice(e + 2, ten), lines[e]!, "", ...lines.slice(ten)];
+    expect(shipDrift(then, extMoved.join("\n"))).toHaveLength(1);
+
+    // Front-door bullets: a stray line just BEFORE the region (after the Footers bullet).
+    const fdBefore = [...lines.slice(0, b), "a stray line", ...lines.slice(b)];
+    expect(shipDrift(then, fdBefore.join("\n"))).toHaveLength(1);
+    // Front-door bullets: a stray line just AFTER the region (before the blank line).
+    const fdAfter = [...lines.slice(0, b + 2), "a stray line", ...lines.slice(b + 2)];
+    expect(shipDrift(then, fdAfter.join("\n"))).toHaveLength(1);
+    // Front-door bullets: a stray line between the two bullets.
+    const fdSplit = [...lines.slice(0, b + 1), "a stray line", ...lines.slice(b + 1)];
+    expect(shipDrift(then, fdSplit.join("\n"))).toHaveLength(1);
+    // Front-door bullets: a duplicate bullet elsewhere in the file.
+    const fdDup = [...lines.slice(0, ten), lines[b]!, ...lines.slice(ten)];
+    expect(shipDrift(then, fdDup.join("\n"))).toEqual(["front-door bullet occurs twice"]);
+    // Front-door bullets: one bullet alone is not the admitted region.
+    const fdLone = [...lines.slice(0, b + 1), ...lines.slice(b + 2)];
+    expect(shipDrift(then, fdLone.join("\n"))).toHaveLength(1);
+    // Front-door bullets: the pair moved away from the Footers bullet.
+    const fdMoved = [...lines.slice(0, b), ...lines.slice(b + 2, ten), lines[b]!, lines[b + 1]!, ...lines.slice(ten)];
+    expect(shipDrift(then, fdMoved.join("\n"))).toHaveLength(1);
   });
 
   // RULING (STE-691, M_7a948e, operator 2026-10-21 — the same ruling as STE-689

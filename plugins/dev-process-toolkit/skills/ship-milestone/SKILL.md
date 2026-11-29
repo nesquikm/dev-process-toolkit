@@ -102,6 +102,8 @@ Any of these fire before any file write and exit non-zero with an NFR-10-shape m
 
 **Unversioned run (`changelog_unversioned: true` in `## Docs`).** The run skips version inference (step 2) and codename resolution (step 3). It still runs the test-gate refusal #3, but writes no test-count line. The step-4 migration pre-flight calls `assertMigrationDeclared(planPath, MIGRATIONS, "unreleased")`, which checks registry presence only. Steps 4 and 7 run `release_config.ts <projectRoot> unreleased --date <YYYY-MM-DD> --body "<changelog body>"` (with `--dry-run` at step 4), which adds the entries to the changelog's unreleased part and skips every other release file. The proposed branch is `release/<milestone-lowercase>-unreleased` (`branchNameFor({ milestone, unreleased: true })`), the plan is stamped `shipped_in: unreleased`, and the commit subject is `chore(release): <milestone> unreleased` with footers `Release: unreleased` and `Refs: <milestone>`.
 
+**External run (`release.mode: external` in `specs/settings.yaml`).** The run keeps version inference (step 2) and codename resolution (step 3), and it still runs the test-gate refusal #3. Steps 4 and 7 call `release_config.ts` as usual, but under this mode it rewrites no release file and prints one line naming the mode, leaving the release files to the external releaser. The plan's `shipped_in:` stamp is the only file write besides docs, and the commit message comes from the front door, `adapters/_shared/src/release_commit_message.ts`.
+
 ### 1. Resolve milestone + FR list
 
 Read `specs/plan/M<N>.md`. **Archive fallback (STE-210 AC-STE-210.1):** if `specs/plan/M<N>.md` is missing, check `specs/plan/archive/M<N>.md` — when the archived plan exists AND every FR row in it has `status: archived` (consistent end state), proceed to read from the archive path. When the archived plan exists but FR rows are mixed (some still `status: active`), refuse with NFR-10:
@@ -244,6 +246,8 @@ Refs: M<N>
 - **Subject** — exactly `chore(release): v<X.Y.Z>` (≤ 72 chars; `chore(release): v1.37.0` is 23 chars, well within budget).
 - **Body** — the existing release-checklist summary (CHANGELOG diff one-liner, files bumped, FRs included). `<one-line summary>` is `--summary "<text>"` if provided, else prompted.
 - **Footers** — `Release: v<X.Y.Z> "<Codename>"` (machine-readable release metadata), `Spans: <repo>@<version|pending>` (one line per declared sibling, copied from refusal #4's stdout; none when the plan declares no `spans_repos:`) **and** `Refs: M<N>` (milestone group reference). One blank line separates the body from the footer block per CC spec.
+- **Breaking-change footer** — `BREAKING CHANGE: <title>`, one footer line, last, when any bound FR's frontmatter carries `breaking: true`; `<title>` is that FR's title, several breaking FRs' titles joined by `; `, and no such footer when no bound FR is breaking.
+- **Message front door** — in files mode and in external mode alike, build the message with `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/release_commit_message.ts <projectRoot> <planPath> <version> --codename "<Codename>" --summary "<text>" [--spans-file <file>]` and commit its stdout as written; a refusal aborts before the commit.
 
 **Does not run `git push`** — the push remains a user action (core principle: shared-state actions require confirmation).
 
