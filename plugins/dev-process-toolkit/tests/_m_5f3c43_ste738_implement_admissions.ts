@@ -182,3 +182,33 @@ export function undoSte878(lines: readonly string[]): { lines: string[] } | { er
   out[LENS_READ_INDEX] = LENS_READ_OLD;
   return { lines: out };
 }
+
+// Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): line 270 (index 269), the Procedure summary,
+// names the matrix as "the Traceability Matrix section" instead of its section number, and step 14's
+// archival-hygiene item does the same and gains the warning row for an unappended row. Admitted only
+// as these exact in-place substitutions on those two lines; undoing them gives back the frozen bytes,
+// so any other edit to either line, or to any other line, fails. Undone first, on the current file.
+export const STE_884_PROCEDURE_INDEX = 269;
+export const STE_884_PROCEDURE_OLD = "to `specs/requirements.md` § 6 Traceability Matrix;";
+export const STE_884_PROCEDURE_NEW = "to the Traceability Matrix section of `specs/requirements.md`;";
+export const STE_884_HYGIENE_OLD =
+  "`appended N traceability row(s) to specs/requirements.md § 6`, and `staged N untracked FR file(s) before git mv`.";
+export const STE_884_HYGIENE_NEW =
+  "`appended N traceability row(s) to the Traceability Matrix section of specs/requirements.md`, and `staged N untracked FR file(s) before git mv`; when no row could be appended because the archiver returned `no-requirements-file` or `no-matrix-heading`, render a warning row naming the FR, the file (`specs/requirements.md`) and that reason instead of a silent zero.";
+
+/** The lines with the M_6802bc matrix-wording edits reversed, or the reason they are not carried exactly. */
+export function undoSte884(lines: readonly string[]): { lines: string[] } | { error: string } {
+  const out = [...lines];
+  const proc = out[STE_884_PROCEDURE_INDEX] ?? "";
+  if (!proc.startsWith("**Procedure summary.**") || proc.split(STE_884_PROCEDURE_NEW).length !== 2) {
+    return { error: "line 270 does not carry its matrix-section wording exactly once" };
+  }
+  out[STE_884_PROCEDURE_INDEX] = proc.replace(STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD);
+  const at = out.findIndex((l) => l.startsWith("14. **Report**"));
+  const step14 = at < 0 ? "" : out[at]!;
+  if (at < 0 || step14.split(STE_884_HYGIENE_NEW).length !== 2) {
+    return { error: "step 14 does not carry its archival-hygiene matrix wording exactly once" };
+  }
+  out[at] = step14.replace(STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD);
+  return { lines: out };
+}
