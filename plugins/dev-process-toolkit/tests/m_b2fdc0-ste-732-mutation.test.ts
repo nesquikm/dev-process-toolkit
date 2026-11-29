@@ -110,7 +110,7 @@ const ROWS: Row[] = [
     rule: "vitest-table-refusal",
     guard: "a package.json listing vitest gets no table gate; both front doors refuse",
     file: "adapters/_shared/src/capture_skip_baseline.ts",
-    find: "      if (entry.marker === \"package.json\" && packageJsonListsVitest(projectRoot)) return null;\n",
+    find: "      if (entry.marker === \"package.json\" && packageJsonNamesNonBunRunner(projectRoot)) return null;\n",
     replace: "\n",
     kills: ["TABLE vitest gate — devDependencies vitest: gate_capture refuses naming verification.test_commands, bun never runs"],
   },

@@ -53,6 +53,11 @@ export class ShortUlidCollisionError extends Error {
  * What `acPrefix` reads: the frontmatter's `tracker` block and `id`, nothing
  * else. Every other `FRSpec` field is optional — a whole `FRSpec` still fits,
  * and a caller need not invent an empty body.
+ *
+ * The `Partial<Omit<FRSpec, "frontmatter">>` base is load-bearing, kept on
+ * purpose (AC-STE-890.3): a narrower shape rejects either an `FRSpec` argument
+ * (an interface has no implicit index signature) or an object literal carrying
+ * `body` (the excess-property check).
  */
 export interface AcPrefixInput extends Partial<Omit<FRSpec, "frontmatter">> {
   frontmatter: { tracker?: unknown; id?: unknown; [key: string]: unknown };

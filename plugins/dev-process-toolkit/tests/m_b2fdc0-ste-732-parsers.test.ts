@@ -76,8 +76,33 @@ async function leg(name: string): Promise<void> {
 // ===========================================================================
 
 describe("AC-STE-732.1 — the three stacks join the vocabulary, the settings loader and the docs", () => {
-  test("TEST_COMMAND_STACKS is exactly bun, pytest, flutter, vitest, cargo, playwright", () => {
-    expect([...S.TEST_COMMAND_STACKS].sort()).toEqual(["bun", "cargo", "flutter", "playwright", "pytest", "vitest"]);
+  // Amended by AC-STE-890.5 (M_569e22): the unread six-stack export of project_settings.ts is gone, so this pins
+  // the loader's accepted stack list instead — the six STE-732 stacks, every `STACKS` member but
+  // `unknown`, and `unknown` itself refused.
+  function loadsStack(stack: string): boolean {
+    const root = mkdtempSync(join(tmpdir(), "ste732-settings-"));
+    ROOTS.push(root);
+    mkdirSync(join(root, "specs"), { recursive: true });
+    writeFileSync(join(root, "specs", "settings.yaml"), settingsYaml([{ stack, command: ["run", "tests"] }]));
+    try {
+      S.loadProjectSection(root, "verification");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  test("the loader accepts each of bun, pytest, flutter, vitest, cargo, playwright", () => {
+    for (const stack of ["bun", "pytest", "flutter", "vitest", "cargo", "playwright"]) {
+      expect({ stack, accepted: loadsStack(stack) }).toEqual({ stack, accepted: true });
+    }
+  });
+
+  test("the loader's accepted stacks are exactly STACKS minus unknown", () => {
+    const stacks: string[] = [...P.STACKS];
+    expect(stacks).toContain("unknown");
+    const accepted = stacks.filter((s) => loadsStack(s)).sort();
+    expect(accepted).toEqual(stacks.filter((s) => s !== "unknown").sort());
   });
 
   test("parseTestOutput dispatches each new stack to a parser (never the `unknown stack` refusal)", () => {

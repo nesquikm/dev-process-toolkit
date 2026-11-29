@@ -316,10 +316,9 @@ function packageJsonTestRunnerSource(projectRoot: string): { runner: string; whe
  * True when `projectRoot`'s own `package.json` points at a non-bun runner (vitest
  * since STE-732, any runner `packageJsonTestRunner` finds since STE-882). Such a
  * project gets NO table gate: the table's `bun test` would run the wrong runner,
- * so the front doors refuse instead. The name predates STE-882's widening and is
- * kept because the STE-732 mutation suite anchors on its call site.
+ * so the front doors refuse instead.
  */
-export function packageJsonListsVitest(projectRoot: string): boolean {
+export function packageJsonNamesNonBunRunner(projectRoot: string): boolean {
   return packageJsonTestRunner(projectRoot) !== null;
 }
 
