@@ -1,0 +1,10 @@
+# provenance: reconstructed from ava's published reporter format; not captured from a real run
+
+  ✔ renders the label
+  ✔ sorts the rows
+  ✔ adds two numbers
+  ✔ joins two words
+  ✔ reverses a list
+  ─
+
+  5 tests passed

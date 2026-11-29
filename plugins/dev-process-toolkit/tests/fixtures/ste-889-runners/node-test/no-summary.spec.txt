@@ -1,0 +1,2 @@
+# provenance: real run, node v26.10.0, node --test does-not-exist.test.mjs
+Could not find 'does-not-exist.test.mjs'

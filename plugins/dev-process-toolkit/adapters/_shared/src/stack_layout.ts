@@ -267,9 +267,10 @@ export const NON_BUN_RUNNERS: readonly string[] = ["jest", "vitest", "mocha", "a
 
 /**
  * The non-bun runner `projectRoot`'s own `package.json` points at, else null:
- * null when `scripts.test` invokes `bun test`; otherwise the first runner of
- * NON_BUN_RUNNERS listed in `dependencies` or `devDependencies`, then one that
- * `scripts.test` names as a word, or `node --test`.
+ * null when `scripts.test` invokes `bun test`; otherwise a runner of
+ * NON_BUN_RUNNERS that `scripts.test` names as a word, or `node --test`; only
+ * then the first runner of NON_BUN_RUNNERS listed in `dependencies` or
+ * `devDependencies` (STE-889: the script is what runs).
  */
 export function packageJsonTestRunner(projectRoot: string): string | null {
   return packageJsonTestRunnerSource(projectRoot)?.runner ?? null;
@@ -279,9 +280,11 @@ export function packageJsonTestRunner(projectRoot: string): string | null {
 const scriptWordRe = (w: string): RegExp => new RegExp(`(^|[^A-Za-z0-9_-])${w}($|[^A-Za-z0-9_-])`);
 
 /**
- * The non-bun runner `projectRoot`'s own `package.json` names, and where: a
- * `dependencies`/`devDependencies` key first, else `scripts.test` naming one
- * of NON_BUN_RUNNERS as a word, or `node --test` (STE-882), else null.
+ * The non-bun runner `projectRoot`'s own `package.json` names, and where:
+ * `scripts.test` naming one of NON_BUN_RUNNERS as a word, or `node --test`
+ * (STE-882), first — the script is what runs, so it beats a dependency that
+ * merely lists another runner (STE-889) — else a `dependencies`/`devDependencies`
+ * key, else null. A `bun test` script short-circuits to null before either.
  */
 function packageJsonTestRunnerSource(projectRoot: string): { runner: string; where: string } | null {
   const path = join(projectRoot, "package.json");
@@ -292,16 +295,16 @@ function packageJsonTestRunnerSource(projectRoot: string): { runner: string; whe
     const script =
       typeof scripts === "object" && scripts !== null ? (scripts as Record<string, unknown>).test : undefined;
     if (typeof script === "string" && scriptWordRe("bun\\s+test").test(script)) return null;
+    if (typeof script === "string") {
+      const found = NON_BUN_RUNNERS.find((r) => scriptWordRe(r).test(script));
+      if (found !== undefined) return { runner: found, where: "scripts.test" };
+      if (scriptWordRe("node\\s+--test").test(script)) return { runner: "node --test", where: "scripts.test" };
+    }
     for (const key of ["dependencies", "devDependencies"]) {
       const deps = pkg[key];
       if (typeof deps !== "object" || deps === null) continue;
       const found = NON_BUN_RUNNERS.find((r) => Object.hasOwn(deps, r));
       if (found !== undefined) return { runner: found, where: "dependencies or devDependencies" };
-    }
-    if (typeof script === "string") {
-      const found = NON_BUN_RUNNERS.find((r) => scriptWordRe(r).test(script));
-      if (found !== undefined) return { runner: found, where: "scripts.test" };
-      if (scriptWordRe("node\\s+--test").test(script)) return { runner: "node --test", where: "scripts.test" };
     }
     return null;
   } catch {
@@ -313,21 +316,32 @@ function packageJsonTestRunnerSource(projectRoot: string): { runner: string; whe
  * True when `projectRoot`'s own `package.json` points at a non-bun runner (vitest
  * since STE-732, any runner `packageJsonTestRunner` finds since STE-882). Such a
  * project gets NO table gate: the table's `bun test` would run the wrong runner,
- * so the front doors refuse instead. The name predates STE-882's widening and is
- * kept because the STE-732 mutation suite anchors on its call site.
+ * so the front doors refuse instead.
  */
-export function packageJsonListsVitest(projectRoot: string): boolean {
+export function packageJsonNamesNonBunRunner(projectRoot: string): boolean {
   return packageJsonTestRunner(projectRoot) !== null;
 }
 
+/** The `verification.test_commands` entry suggested for each runner that has a count parser. */
+const REMEDY_EXAMPLES: Readonly<Record<string, string>> = {
+  jest: "{ stack: jest, command: [npx, jest, --ci] }",
+  vitest: "{ stack: vitest, command: [npx, vitest, run] }",
+  mocha: "{ stack: mocha, command: [npx, mocha] }",
+  ava: "{ stack: ava, command: [npx, ava, --verbose] }",
+  jasmine: "{ stack: jasmine, command: [npx, jasmine] }",
+  tap: "{ stack: tap, command: [npx, tap] }",
+  uvu: "{ stack: uvu, command: [npx, uvu] }",
+  "node --test": "{ stack: node-test, command: [node, --test] }",
+};
+
 /**
- * The `verification.test_commands` entry a refusal suggests for `runner`. A runner
- * with no count parser of its own (mocha, `node --test`, ...) cannot be declared
- * under its own name, so the hint names the stacks the loader accepts instead.
+ * The `verification.test_commands` entry a refusal suggests for `runner`. Every
+ * runner `packageJsonTestRunner` returns has an example (STE-889); a runner
+ * outside REMEDY_EXAMPLES falls back to naming the stacks the loader accepts.
  */
 function remedyExample(runner: string): string {
-  if (runner === "jest") return "{ stack: jest, command: [npx, jest, --ci] }";
-  if (runner === "vitest") return "{ stack: vitest, command: [npx, vitest, run] }";
+  const example = REMEDY_EXAMPLES[runner];
+  if (example !== undefined) return example;
   const declarable = STACKS.filter((s) => s !== "unknown").join(" | ");
   return `an entry whose stack is one of ${declarable}`;
 }

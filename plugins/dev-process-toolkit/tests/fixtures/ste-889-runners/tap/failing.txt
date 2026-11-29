@@ -1,0 +1,24 @@
+# provenance: reconstructed from tap's published reporter format; not captured from a real run
+TAP version 14
+ok 1 - renders the label
+not ok 2 - totals the order
+  ---
+  found: 41
+  wanted: 42
+  at:
+    fileName: test/cart.js
+    lineNumber: 7
+  ...
+ok 3 - adds two numbers
+not ok 4 - rounds a price
+  ---
+  found: 2.5
+  wanted: 3
+  ...
+ok 5 - joins two words
+1..5
+# tests 5
+# pass 3
+# fail 2
+# skip 0
+# todo 0

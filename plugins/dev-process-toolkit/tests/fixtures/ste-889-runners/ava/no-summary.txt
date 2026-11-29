@@ -1,0 +1,3 @@
+# provenance: reconstructed from ava's published reporter format; not captured from a real run
+
+  ✘ Couldn’t find any files to test

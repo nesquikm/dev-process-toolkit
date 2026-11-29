@@ -1,0 +1,9 @@
+# provenance: reconstructed from uvu's published reporter format; not captured from a real run
+widget  • •   (2 / 2)
+gadget  • • •   (3 / 3)
+
+  Total:     5
+  Passed:    5
+  Skipped:   2
+  Duration:  1.12ms
+

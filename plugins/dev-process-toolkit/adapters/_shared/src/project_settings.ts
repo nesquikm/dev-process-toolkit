@@ -283,11 +283,6 @@ const RELEASE_ENTRY_KEYS = ["path", "kind", "field", "pattern", "replace", "opti
  * module, so the list stays local here rather than closing an import cycle.
  */
 const OPTIMIZATION_KEYS = ["gate_commands"];
-/**
- * STE-730 — the six stacks that release added to the vocabulary. Kept as a historical record only:
- * the loader no longer reads it, since STE-882 the declarable set is `DECLARABLE_STACKS` below.
- */
-export const TEST_COMMAND_STACKS = ["bun", "pytest", "flutter", "vitest", "cargo", "playwright"] as const;
 /** STE-882 — the stacks a `verification.test_commands` entry may name: the `Stack` union less its `unknown` fallback. */
 const DECLARABLE_STACKS: readonly string[] = STACKS.filter((s) => s !== "unknown");
 const TEST_COMMAND_ENTRY_KEYS = ["stack", "command"];

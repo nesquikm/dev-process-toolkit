@@ -89,7 +89,16 @@ The key set is closed: exactly the five keys `verify_skill`, `verify_mode`, `run
 | `verification.verify_mode` | `advisory` \| `blocking` \| `manual` | resolved from `run_cmd`: `blocking` when `run_cmd` declares a real command, `advisory` when `run_cmd` is `none`, empty or absent | `## Verification` `verify_mode:` |
 | `verification.run_cmd` | string | absent | `## Verification` `run_cmd:` |
 | `verification.e2e_cmd` | string | absent | `## Verification` `e2e_cmd:` |
-| `verification.test_commands` | non-empty list of `{ stack, command }` entries: `stack` is one of `bun` \| `pytest` \| `flutter` \| `vitest` \| `cargo` \| `playwright` \| `jest` (picks the test-count parser), `command` is a non-empty list of non-empty strings; no other key on an entry | absent | new (STE-730; `jest` since STE-882), no legacy home; a `## Verification` heading never supplies it |
+| `verification.test_commands` | non-empty list of `{ stack, command }` entries: `stack` is one of `bun` \| `pytest` \| `flutter` \| `vitest` \| `cargo` \| `playwright` \| `jest` \| `mocha` \| `ava` \| `jasmine` \| `tap` \| `uvu` \| `node-test` (picks the test-count parser), `command` is a non-empty list of non-empty strings; no other key on an entry | absent | new (STE-730; `jest` since STE-882; `mocha` through `node-test` since STE-889), no legacy home; a `## Verification` heading never supplies it |
+
+Each stack added by STE-889 reads the LAST summary its runner prints, after colour is stripped; `total` is pass + fail, and pending, skipped and todo tests count as skips. Output with no summary gives no count, with a reason that names the runner. The summary lines read, per runner:
+
+- `mocha`: the `N passing` line and the `N failing` / `N pending` lines under it.
+- `ava`: the closing block of `N tests passed`, `N tests failed`, `N tests skipped` and `N tests todo` lines (`test` in the singular for 1). Ava prints no `passed` line when a test failed, so a failing run's passes are its per-test `✔` lines.
+- `jasmine`: the `N specs, N failures, N pending specs` line; pass is specs less failures and pending.
+- `tap`: the TAP summary comments `# pass N`, `# fail N`, `# skip N` (or `# skipped N`) and `# todo N`.
+- `uvu`: the `Total:`, `Passed:` and `Skipped:` lines; fail is `Total:` less `Passed:`.
+- `node-test`: the TAP summary comments (`# pass N`, `# fail N`, `# cancelled N`, `# skip N` or `# skipped N`, `# todo N`) or the spec reporter's `ℹ pass N`, `ℹ fail N`, `ℹ cancelled N`, `ℹ skipped N`, `ℹ todo N`; a cancelled test is a failure.
 
 - `verify_mode`: a written value always wins. An absent key is resolved from `run_cmd`: `blocking` when `run_cmd` declares a real command, so a failing check blocks the commit, and `advisory` when `run_cmd` is `none`, empty or absent, so the outcome is reported and never blocks the commit.
 - `verify_mode` value `required` is refused, as is any value outside `advisory` | `blocking` | `manual`; use `blocking` for a check that blocks the commit.

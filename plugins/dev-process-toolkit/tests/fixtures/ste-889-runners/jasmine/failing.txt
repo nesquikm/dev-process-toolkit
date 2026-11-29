@@ -1,0 +1,25 @@
+# provenance: reconstructed from jasmine's published reporter format; not captured from a real run
+Randomized with seed 40213
+Started
+...F.F
+
+Failures:
+1) Cart totals the order
+  Message:
+    Expected 41 to be 42.
+  Stack:
+        at <Jasmine>
+        at UserContext.<anonymous> (spec/cart.spec.js:7:19)
+        at <Jasmine>
+
+2) Price rounds a price
+  Message:
+    Expected 2.5 to be 3.
+  Stack:
+        at <Jasmine>
+        at UserContext.<anonymous> (spec/price.spec.js:4:22)
+        at <Jasmine>
+
+6 specs, 2 failures
+Finished in 0.021 seconds
+Randomized with seed 40213 (jasmine --random=true --seed=40213)

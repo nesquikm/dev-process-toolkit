@@ -1,0 +1,3 @@
+# provenance: reconstructed from jasmine's published reporter format; not captured from a real run
+Error: Cannot find module './spec/support/jasmine.json'
+    at Loader.load (lib/loader.js:62:13)

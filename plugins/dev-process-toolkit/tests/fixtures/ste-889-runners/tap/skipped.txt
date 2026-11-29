@@ -1,0 +1,13 @@
+# provenance: reconstructed from tap's published reporter format; not captured from a real run
+TAP version 14
+ok 1 - renders the label
+ok 2 - formats a date # SKIP pending a locale fix
+ok 3 - adds two numbers
+ok 4 - rounds a price # TODO
+ok 5 - joins two words
+1..5
+# tests 5
+# pass 3
+# fail 0
+# skipped 1
+# todo 1

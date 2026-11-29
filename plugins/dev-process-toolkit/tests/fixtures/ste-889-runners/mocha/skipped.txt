@@ -1,0 +1,15 @@
+# provenance: reconstructed from mocha's published reporter format; not captured from a real run
+
+
+  widget
+    ✔ renders the label
+    - formats a date
+  gadget
+    ✔ adds two numbers
+    ✔ joins two words
+    - rounds a price
+
+
+  3 passing (9ms)
+  2 pending
+

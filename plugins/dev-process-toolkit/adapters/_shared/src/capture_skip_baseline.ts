@@ -30,7 +30,7 @@ import { declaredTestCommands, namedDeclaredCommands, runDeclaredTestCommands } 
 import { runGateNamingSkips } from "./gate_identity_run";
 import { assertCapturable, captureSkipBaseline, resolveTrunkSha, type CaptureResult } from "./skip_baseline";
 import { skipNamesSource } from "./skip_identities";
-import { STACK_LAYOUTS, packageJsonListsVitest, tableGateRefusal, type GateInvocation } from "./stack_layout";
+import { STACK_LAYOUTS, packageJsonNamesNonBunRunner, tableGateRefusal, type GateInvocation } from "./stack_layout";
 import { parseTestOutput, type Stack } from "./test_count_parser";
 
 // STE-547: the marker → runner mapping this module used to keep privately is now
@@ -46,8 +46,8 @@ export function detectGate(projectRoot: string): GateInvocation | null {
   for (const entry of STACK_LAYOUTS) {
     if (entry.gate === null) continue;
     if (existsSync(join(projectRoot, entry.marker))) {
-      // STE-732: a package.json listing vitest gets no table gate at all.
-      if (entry.marker === "package.json" && packageJsonListsVitest(projectRoot)) return null;
+      // STE-732/STE-882: a package.json naming a non-bun runner gets no table gate at all.
+      if (entry.marker === "package.json" && packageJsonNamesNonBunRunner(projectRoot)) return null;
       // Rebuilt rather than returned by reference so this function's contract —
       // exactly `{ stack, command }` — cannot drift with the table's entry shape.
       return { stack: entry.gate.stack, command: entry.gate.command };
