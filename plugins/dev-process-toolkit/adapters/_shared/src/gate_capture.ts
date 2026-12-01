@@ -200,6 +200,13 @@ if (import.meta.main) {
     // Totals first, from this run's own bytes — the count and the names are
     // separate facts, so it prints whatever happened to the report.
     console.log(renderTotalsLine(captured));
+    // STE-895: unreadable table totals name the escape hatch. Never moves the exit code.
+    if (!deriveRunCounts(captured).ok) {
+      console.log(
+        "gate_capture: to fix, declare the gate in specs/settings.yaml " +
+          "verification.test_commands — e.g. test_commands: [\"uv run pytest\"]",
+      );
+    }
     // A run killed on its bound says so, naming the bound (AC-STE-686.9).
     for (const line of renderKilledLine(killedOnBoundMs)) console.log(line);
     // Then every failing test, one line each, in the skip lines' shape

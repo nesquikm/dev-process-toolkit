@@ -77,6 +77,17 @@ const PYTEST_GATE: GateInvocation = {
   command: ["python3", "-m", "pytest"],
 };
 
+/**
+ * The pytest command for `projectRoot` (STE-895): `uv run pytest` when a
+ * `uv.lock` sits at the root itself, else `poetry run pytest` when a
+ * `poetry.lock` does, else the table's `python3 -m pytest`.
+ */
+export function pytestCommandFor(projectRoot: string): readonly string[] {
+  if (existsSync(join(projectRoot, "uv.lock"))) return ["uv", "run", "pytest"];
+  if (existsSync(join(projectRoot, "poetry.lock"))) return ["poetry", "run", "pytest"];
+  return PYTEST_GATE.command;
+}
+
 const PYTEST_LAYOUT: StackPathLayout = {
   sourceDirs: ["src/"],
   sourceExtensions: [".py"],
