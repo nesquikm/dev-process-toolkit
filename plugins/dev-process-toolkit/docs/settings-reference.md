@@ -187,6 +187,7 @@ The key set is closed: exactly the one knob `gate_commands`. Any other key under
 
 | Key | Type | Default | Replaces |
 | --- | --- | --- | --- |
+| `release.mode` | `files` \| `external` | `files` | new (STE-883), no legacy home; absent means `files`. See [`release.mode` — who writes the version files](ship-milestone-reference.md#releasemode--who-writes-the-version-files) |
 | `release.files` | list of release-file entries, same entry shape | `[]` | `## Release Files` |
 
 `/setup` seeds `release.files` from the per-stack default in `examples/<stack>/release.yml`. Each entry takes these keys:

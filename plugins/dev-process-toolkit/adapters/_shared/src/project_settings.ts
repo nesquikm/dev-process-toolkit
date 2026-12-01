@@ -31,9 +31,11 @@ import { SETTINGS_COMMENT_POINTER } from "./migrations/legacy_paths";
 import { VALID_KINDS } from "./release_config";
 import { CANONICAL_KEYS } from "./task_tracking_canonical_keys";
 import { STACKS } from "./test_count_parser";
-import { type TrackerConfig, validateTrackerConfig } from "./tracker_config";
-import { parseVideoConfig, type VideoConfig } from "./video/config";
-import { parseVideoStyle, type VideoStyle } from "./video/style";
+import { CANONICAL_ROLES, type TrackerConfig, validateTrackerConfig } from "./tracker_config";
+import { parseVideoConfig, VIDEO_CONFIG_ACCEPTED_KEYS, type VideoConfig } from "./video/config";
+// video/style.ts imports this module back (viewProjectSection). The cycle is safe only because
+// VIDEO_*_ACCEPTED_KEYS are read at call time (recognisedChildKeys), never at module top level.
+import { parseVideoStyle, VIDEO_STYLE_ACCEPTED_KEYS, type VideoStyle } from "./video/style";
 import { writeProjectSettings } from "./project_settings_writer";
 
 export const SETTINGS_FILE = "specs/settings.yaml";
@@ -1008,13 +1010,40 @@ const FOREIGN_NOTE = `note: ${SETTINGS_FILE} ignored: not a toolkit settings fil
  * calls hand-editing it supported when it is one (a typo is not).
  */
 function isRecognisedSettingsKey(key: string): boolean {
-  // Walk the loader's own closed key sets (`settingsKeyOrder`): every segment must be a real key.
+  // Walk the loader's own closed key sets, plus the delegated tables (STE-905): every segment must
+  // be a real key. A numeric index (`<list>.<n>` or `<list>[<n>]`) steps into a list of maps only,
+  // and never ends the key.
+  const segments: string[] = [];
+  for (const part of key.split(".")) {
+    const m = /^(.+)\[(\d+)\]$/.exec(part);
+    if (m) segments.push(m[1] as string, m[2] as string);
+    else segments.push(part);
+  }
   let parent = "";
-  for (const segment of key.split(".")) {
-    if (!settingsKeyOrder(parent).includes(segment)) return false;
+  for (const [i, segment] of segments.entries()) {
+    if (/^\d+$/.test(segment)) {
+      if (i === segments.length - 1 || settingsKeyOrder(`${parent}[]`).length === 0) return false;
+      parent = `${parent}[]`;
+      continue;
+    }
+    if (!recognisedChildKeys(parent).includes(segment)) return false;
     parent = parent === "" ? segment : `${parent}.${segment}`;
   }
   return true;
+}
+
+/** STE-905 — the recogniser's child keys at `path`: the loader table, else a delegated table row. */
+function recognisedChildKeys(path: string): readonly string[] {
+  const own = settingsKeyOrder(path);
+  if (own.length > 0) return own;
+  const delegated: Record<string, readonly string[]> = { "task_tracking.status_vocabulary.roles": CANONICAL_ROLES };
+  for (const [base, table] of [
+    ["video.config", VIDEO_CONFIG_ACCEPTED_KEYS],
+    ["video.style", VIDEO_STYLE_ACCEPTED_KEYS],
+  ] as const) {
+    for (const [row, keys] of Object.entries(table)) delegated[row === "root" ? base : `${base}.${row}`] = keys;
+  }
+  return Object.hasOwn(delegated, path) ? (delegated[path] as readonly string[]) : [];
 }
 
 /**
