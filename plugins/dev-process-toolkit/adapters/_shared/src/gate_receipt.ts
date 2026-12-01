@@ -27,7 +27,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { receiptsDir } from "./dpt_paths";
 import { nfr10Message } from "./dpt_version";
-import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, OWN_PLUGIN_ROOT, pluginRootVarAt, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
+import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, OWN_PLUGIN_ROOT /* the plugin this front door ships in — the reuse key's `plugin` names its version, not CLAUDE_PLUGIN_ROOT's */, pluginRootVarAt, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
 import { isToolkitManaged } from "./toolkit_managed";
 import { dptGitignorePath, writeDptGitignore } from "./setup/dpt_gitignore";
 import { announceReceipt, oneLine, readSessionReceipts, receiptDigest, writeReceipt } from "./tracker_receipts";
@@ -63,9 +63,6 @@ export function gateSubject(name: GateSkillName): string {
 
 /** This module's own file, as the filesystem sees it: the front door itself. */
 const OWN_FRONT_DOOR = realpathOr(resolve(import.meta.dir, "gate_receipt.ts"));
-
-/** The plugin this front door ships in — the reuse key's `plugin` names its version, not `CLAUDE_PLUGIN_ROOT`'s. */
-const OWN_PLUGIN_ROOT = resolve(import.meta.dir, "..", "..", "..");
 
 /**
  * Whether a Bash command RAN this front door — the question every `dpt-receipt:`

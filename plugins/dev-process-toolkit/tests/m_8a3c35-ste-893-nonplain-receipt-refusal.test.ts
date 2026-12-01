@@ -643,3 +643,22 @@ describe("STE-893 — a plugin-root spelling of the door is still read as a near
     });
   }
 });
+
+// Fix round 2: the remaining plugin-root spellings, and one binding for the plugin root.
+describe("STE-893 — plugin-root spellings: literal root announces, bare spelling is a near miss", () => {
+  const doorTail = FRONT_DOOR.slice(PLUGIN_ROOT.length);
+  test("the quoted plugin-root door with a LITERAL root announces and is no near miss", () => {
+    const cmd = `bun run "\${CLAUDE_PLUGIN_ROOT}${doorTail}" gate-check "${B}"`;
+    expect(announcesGateReceipt(cmd)).toBe(true);
+    expect(gateReceiptNearMiss(cmd)).toBeNull();
+  });
+  test("the bare unquoted plugin-root door with \"$PWD\" is a near miss naming a variable", () => {
+    const cmd = `bun run \${CLAUDE_PLUGIN_ROOT}${doorTail} gate-check "$PWD"`;
+    expect(announcesGateReceipt(cmd)).toBe(false);
+    expect(gateReceiptNearMiss(cmd)).toBe("variable");
+  });
+  test("gate_receipt.ts reads the shared OWN_PLUGIN_ROOT and declares no local copy", () => {
+    const src = readFileSync(join(PLUGIN_ROOT, "adapters", "_shared", "src", "gate_receipt.ts"), "utf-8");
+    expect(src).not.toMatch(/^const OWN_PLUGIN_ROOT\b/m);
+  });
+});
