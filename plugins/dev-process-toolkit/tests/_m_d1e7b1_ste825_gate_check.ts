@@ -99,9 +99,27 @@ export function undoSte879(text: string): string {
   return lines.join("\n");
 }
 
-/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84) */
+/**
+ * STE-894 (M_8a3c35) — probe #22's one in-place rewrite: entry 22 says a staged file with no
+ * unstaged edits passes, and names the order stage → /gate-check → commit. One phrase on the
+ * entry's own line, as exact bytes; nothing else in the file moves. Amended by AC-STE-894.5 (M_8a3c35)
+ */
+export const STE_894_LINE = 78;
+export const STE_894_BEFORE = "MUST be committed (no `??` or `M` status in `git status --porcelain`).";
+export const STE_894_AFTER = "MUST be committed or staged and clean: a staged file with no unstaged edits passes (every porcelain line has index column A/M/R/C and a blank work-tree column), so stage → `/gate-check` → commit works; `??` or an unstaged edit fails.";
+
+/** The file with the STE-894 rewrite taken out, or the input unchanged if it is not byte-for-byte in place. Amended by AC-STE-894.5 (M_8a3c35) */
+export function undoSte894(text: string): string {
+  const lines = text.split("\n");
+  const line = lines[STE_894_LINE - 1];
+  if (line === undefined || !line.startsWith("22. ") || line.split(STE_894_AFTER).length !== 2) return text;
+  lines[STE_894_LINE - 1] = line.replace(STE_894_AFTER, STE_894_BEFORE);
+  return lines.join("\n");
+}
+
+/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35) */
 export function undoGateCheckM_d1e7b1(text: string): string {
-  return undoSte825(undoSte756(undoSte869(undoSte879(text))));
+  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(text)))));
 }
 
 /** Where a pre-M_d1e7b1 1-based line of gate-check/SKILL.md sits now (both insertions). */
