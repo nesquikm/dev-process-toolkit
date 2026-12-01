@@ -520,3 +520,15 @@ describe("AC-STE-894.5 docs say staged-and-clean passes and state stage → /gat
     expect(s).toMatch(ORDER);
   });
 });
+
+// Fix round 1: the setup skill's own probe #22 mention says staged-and-clean passes.
+describe("STE-894 — skills/setup/SKILL.md describes probe #22 as letting staged-and-clean files pass", () => {
+  test("the #22 mention in the setup skill names the staged-and-clean pass", () => {
+    const text = readFileSync(join(import.meta.dir, "..", "skills", "setup", "SKILL.md"), "utf-8");
+    const at = text.indexOf("`toolkit-bootstrap-committed` (#22,");
+    expect(at).toBeGreaterThan(-1);
+    const mention = text.slice(at, text.indexOf(")", at) + 1);
+    expect(mention).toMatch(/staged[^)]*pass/i);
+    expect(mention).not.toMatch(/hard-fails on uncommitted toolkit-managed CLAUDE\.md\)/);
+  });
+});
