@@ -163,6 +163,7 @@ The key set is closed: exactly the one key `trunk_ok_types`. Any other key under
 - The setting does not touch the remote: a `push` of a trunk-OK commit to a protected trunk is still rejected by the host, so keep the default on a repository whose trunk is protected there.
 - /setup's commits always use the default `[ci]`: /setup does not read this setting.
 - The reader is `adapters/_shared/src/trunk_ok.ts <root>`, which prints `trunk_ok_types:` and `source: settings|default`. On a malformed `branching` section, or a `min_dpt_version` above the running toolkit, it falls back to `[ci]`, the stricter default and never a wider one, and prints a `note:` line naming the refusal.
+- An older client refuses the unknown top-level `branching` key, so raise the top-level `min_dpt_version` of `specs/settings.yaml` to 3.15.0 when you add it. The floor is checked before the keys, so an older client then says to upgrade the plugin; without the raised floor it reports an unrecognised key.
 
 ### `optimizations`
 

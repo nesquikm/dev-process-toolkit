@@ -30,6 +30,7 @@ import { join } from "node:path";
 import * as GATE from "../adapters/_shared/src/require_committable_branch";
 import * as PS from "../adapters/_shared/src/project_settings";
 import * as CAP from "../adapters/_shared/src/closing_summary_capability_keys";
+import * as TRUNK from "../adapters/_shared/src/spec_write_trunk_invocation_path";
 
 const PLUGIN_ROOT = join(import.meta.dir, "..");
 const REPO_ROOT = join(PLUGIN_ROOT, "..", "..");
@@ -533,7 +534,9 @@ const STE_TOKEN_RE = /\b(?:STE|AC-STE)-\d+(?:\.\d+)?\b/g;
 const GATED_SKILLS = ["ship-milestone", "spec-archive", "spec-write", "implement", "upgrade", "deps", "best-practices"];
 /** Skills whose text names the gate call at a96eb3da — they must keep naming it. */
 const SKILLS_NAMING_THE_GATE = ["ship-milestone", "spec-archive", "spec-write", "deps", "best-practices"];
-const GATE_TRIGGER = /requireCommittableBranch\(|universal pre-commit branch gate/i;
+// Fix round 1 widened it to the call-site form "Trigger `requireCommittableBranch`" (the /deps sync
+// Step 5 sentence it missed). A bare `requireCommittableBranch` would also flag summary-row lines.
+const GATE_TRIGGER = /\btrigger\b[^.]*`requireCommittableBranch`|requireCommittableBranch\(|universal pre-commit branch gate/i;
 
 describe("AC-STE-900.8 — every gate sentence passes the effective list", () => {
   for (const s of GATED_SKILLS) {
@@ -686,6 +689,10 @@ describe("AC-STE-900.10 — the settings reference documents branching", () => {
     ["trunk-OK commits bypass /pr", (s) => s.includes("/pr") && /bypass/i.test(s)],
     ["/setup's commits always use the default", (s) => s.includes("/setup") && /default/i.test(s)],
     ["`min_dpt_version`", (s) => s.includes("`min_dpt_version`")],
+    [
+      "an older client: raise the top-level `min_dpt_version` to 3.15.0",
+      (s) => /older client/i.test(s) && s.includes("raise the top-level `min_dpt_version`") && s.includes("3.15.0"),
+    ],
   ];
   for (const [claim, holds] of CLAIMS) {
     test(`AC-STE-900.10: a sentence names: ${claim}`, () => {
@@ -751,5 +758,184 @@ describe("AC-STE-900.12 — the template keeps ci in its allow clause and names 
   test("AC-STE-900.12: migrations/legacy_paths.ts is byte-identical to a96eb3da", () => {
     const rel = "plugins/dev-process-toolkit/adapters/_shared/src/migrations/legacy_paths.ts";
     expect(read(join(REPO_ROOT, rel))).toBe(atBase(rel));
+  });
+});
+
+// ===========================================================================
+// Fix round 1 (supervisor review)
+// ===========================================================================
+
+/** A real repo on `main` declaring `branching.trunk_ok_types: [ci, chore]`, one base commit. */
+function trunkRepo(): string {
+  const root = settingsTree("branching:\n  trunk_ok_types: [ci, chore]\n");
+  const g = (...args: string[]): string => {
+    const p = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
+    if (p.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${p.stderr.toString()}`);
+    return p.stdout.toString().trim();
+  };
+  g("init", "--quiet", "-b", "main");
+  g("add", "-A");
+  g("commit", "--quiet", "-m", "chore: base");
+  return root;
+}
+function gitIn(root: string, ...args: string[]): string {
+  const p = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  if (p.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${p.stderr.toString()}`);
+  return p.stdout.toString().trim();
+}
+/** The trunk-OK list exactly as the reader CLI prints it for `root`. */
+function printedTrunkOkTypes(root: string): string[] {
+  const r = run([READER, root]);
+  expect(r.code).toBe(0);
+  const line = r.stdout.split("\n").find((l) => l.startsWith("trunk_ok_types: "));
+  expect(line).toBeDefined();
+  return line!.slice("trunk_ok_types: ".length).split(",");
+}
+/** A closing text with every /spec-write summary signal plus the given backticked tokens. */
+function closingText(tokens: string[]): string {
+  return [...TRUNK.SPEC_WRITE_SUMMARY_SIGNALS, ...tokens.map((t) => `- \`${t}\``)].join("\n");
+}
+
+describe("Fix round 1, item 1 — a trunk-OK /spec-write commit on trunk is the sanctioned terminal committed_on_trunk", () => {
+  /** The measured repro: HEAD read before the gate, then `chore(specs): write FR X` committed on main. */
+  function repro(): { root: string; headAtStart: string } {
+    const root = trunkRepo();
+    const headAtStart = gitIn(root, "rev-parse", "HEAD");
+    mkdirSync(join(root, "specs", "frs"), { recursive: true });
+    writeFileSync(join(root, "specs", "frs", "X.md"), "# FR X\n");
+    gitIn(root, "add", "--", "specs/frs/X.md");
+    gitIn(root, "commit", "--quiet", "-m", "chore(specs): write FR X");
+    return { root, headAtStart };
+  }
+  const TRUNK_OK_TEXT = closingText(["branch_gate_skipped_trunk_ok", "spec_write_commit_default_applied"]);
+
+  test("the repro classifies ok with terminal committed_on_trunk and no missing token", () => {
+    const { root, headAtStart } = repro();
+    const git = TRUNK.observeTrunkGitState(root, "main");
+    expect(git.currentBranch).toBe("main");
+    expect(git.commitsAhead).toBe(0);
+    expect(git.stagedSpecPaths).toEqual([]);
+    const v = TRUNK.classifyTrunkInvocationRun({
+      markerPresent: true,
+      isTty: false,
+      startedOnTrunk: true,
+      git,
+      headAtStart,
+      trunkOkTypes: printedTrunkOkTypes(root),
+      assistantText: TRUNK_OK_TEXT,
+    } as any);
+    expect(v).toMatchObject({ ok: true, terminalState: "committed_on_trunk", violations: [], missingTokens: [] });
+  });
+
+  test("CONTROL: the same git state without the trunk-OK list is still unsanctioned", () => {
+    const { root, headAtStart } = repro();
+    const v = TRUNK.classifyTrunkInvocationRun({
+      markerPresent: true,
+      isTty: false,
+      startedOnTrunk: true,
+      git: TRUNK.observeTrunkGitState(root, "main"),
+      headAtStart,
+      assistantText: TRUNK_OK_TEXT,
+    } as any);
+    expect(v.ok).toBe(false);
+    expect(v.terminalState).toBe(TRUNK.UNSANCTIONED_STAGED_UNCOMMITTED);
+    expect(v.violations).toContain(TRUNK.TRUNK_VIOLATIONS.commitSkipped);
+  });
+
+  test("CONTROL: HEAD that did not move since the run started is still unsanctioned", () => {
+    const { root } = repro();
+    const v = TRUNK.classifyTrunkInvocationRun({
+      markerPresent: true,
+      isTty: false,
+      startedOnTrunk: true,
+      git: TRUNK.observeTrunkGitState(root, "main"),
+      headAtStart: gitIn(root, "rev-parse", "HEAD"),
+      trunkOkTypes: printedTrunkOkTypes(root),
+      assistantText: TRUNK_OK_TEXT,
+    } as any);
+    expect(v.terminalState).toBe(TRUNK.UNSANCTIONED_STAGED_UNCOMMITTED);
+  });
+
+  test("on committed_on_trunk the gate token owed is branch_gate_skipped_trunk_ok, not branch_gate_default_applied", () => {
+    const { root, headAtStart } = repro();
+    const v = TRUNK.classifyTrunkInvocationRun({
+      markerPresent: true,
+      isTty: false,
+      startedOnTrunk: true,
+      git: TRUNK.observeTrunkGitState(root, "main"),
+      headAtStart,
+      trunkOkTypes: printedTrunkOkTypes(root),
+      assistantText: closingText(["branch_gate_default_applied", "spec_write_commit_default_applied"]),
+    } as any);
+    expect(v.terminalState).toBe("committed_on_trunk");
+    expect(v.missingTokens).toEqual(["branch_gate_skipped_trunk_ok"]);
+  });
+
+  test("committed_on_trunk is a sanctioned, committed terminal carrying branch_gate_skipped_trunk_ok", () => {
+    const t = TRUNK.TRUNK_TERMINAL_STATES.find((s) => (s.id as string) === "committed_on_trunk");
+    expect(t).toMatchObject({ stagedUncommitted: false, trackerDisclosureRequired: false, token: "branch_gate_skipped_trunk_ok", sanctioned: true });
+  });
+
+  test("the § 7a clause and TRUNK_PRELUDE_CLAUSE stay byte-identical and name committed_on_trunk", () => {
+    expect(read(skillPath("spec-write"))).toContain(TRUNK.TRUNK_PRELUDE_CLAUSE);
+    expect(TRUNK.TRUNK_PRELUDE_CLAUSE).toContain("`committed_on_trunk`");
+    expect(TRUNK.TRUNK_PRELUDE_CLAUSE).toContain("headAtStart");
+    expect(TRUNK.TRUNK_PRELUDE_CLAUSE).toContain("trunkOkTypes");
+  });
+
+  test("the module drops the 'default-list runs only' scope comment", () => {
+    const src = read(join(SRC, "spec_write_trunk_invocation_path.ts"));
+    expect(src).not.toContain("default-list runs only");
+    expect(src).not.toContain("not a path this module models");
+  });
+});
+
+describe("Fix round 1, item 4 — implement-reference § Branch Proposal checks the trunk-OK list", () => {
+  const section = (): string => {
+    const text = read(join(PLUGIN_ROOT, "docs", "implement-reference.md"));
+    const start = text.indexOf("\n## Branch Proposal\n");
+    expect(start).toBeGreaterThan(-1);
+    const next = text.indexOf("\n## ", start + 1);
+    return next === -1 ? text.slice(start) : text.slice(start, next);
+  };
+
+  test("a step 4a, between steps 4 and 5, runs trunk_ok.ts and skips the proposal for a trunk-OK type on a protected trunk", () => {
+    const lines = section().split("\n");
+    const at4 = lines.findIndex((l) => l.startsWith("4. "));
+    const at4a = lines.findIndex((l) => l.startsWith("4a. "));
+    const at5 = lines.findIndex((l) => l.startsWith("5. "));
+    expect(at4a).toBeGreaterThan(at4);
+    expect(at4a).toBeLessThan(at5);
+    const step = lines[at4a]!;
+    expect(step).toContain("trunk_ok.ts");
+    expect(step).toContain("`trunk_ok_types:`");
+    expect(step).toMatch(/skip the proposal/i);
+    expect(step).not.toMatch(/bun run\s+\S*trunk_ok\.ts/);
+  });
+
+  test("branch_proposal.ts is byte-identical to a96eb3da", () => {
+    const rel = "plugins/dev-process-toolkit/adapters/_shared/src/branch_proposal.ts";
+    expect(read(join(REPO_ROOT, rel))).toBe(atBase(rel));
+  });
+});
+
+describe("Fix round 1, item 5 — docs/patterns.md Pattern 28 names the opt-in list", () => {
+  const pattern = (): string => {
+    const text = read(join(PLUGIN_ROOT, "docs", "patterns.md"));
+    const start = text.indexOf("\n## Pattern 28:");
+    expect(start).toBeGreaterThan(-1);
+    return text.slice(start, text.indexOf("\n## Pattern 29:", start));
+  };
+
+  test("the gate signature carries the optional trunkOkTypes", () => {
+    expect(pattern()).toContain("requireCommittableBranch({ commitType, proposedBranchName, currentBranch, isAutoMode, trunkOkTypes? })");
+  });
+
+  test("the allowlist is the default plus an opt-in, not the constant only", () => {
+    const p = pattern();
+    expect(p).not.toContain("narrows to the constant");
+    expect(p).toContain("`branching.trunk_ok_types`");
+    expect(p).toContain("trunk_ok.ts");
+    expect(p).toContain("The gate has no tracker awareness");
   });
 });
