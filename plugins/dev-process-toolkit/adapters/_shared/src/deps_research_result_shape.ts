@@ -25,6 +25,9 @@ import {
   parseDepsResearchBlock,
 } from "./deps_research_result";
 import { scratchRoot } from "./dpt_paths";
+import { decodePersistedResearchBlock } from "./research_result_decode";
+
+const FENCE_OPEN = "```deps-research-result";
 
 export type Severity = "error" | "warning";
 
@@ -96,6 +99,7 @@ function scanResultFile(
   } catch {
     return [];
   }
+  content = decodePersistedResearchBlock(content, FENCE_OPEN);
   const parsed = parseDepsResearchBlock(content);
   if (parsed.ok) return [];
   return [violation(absPath, projectRoot, VIOLATION_LINE, parsed.reason)];

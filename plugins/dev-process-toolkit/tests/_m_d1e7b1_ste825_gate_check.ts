@@ -117,9 +117,40 @@ export function undoSte894(text: string): string {
   return lines.join("\n");
 }
 
-/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35) */
+/**
+ * STE-898 (M_8a3c35) — probes #41 and #64 each gain one in-place sentence: an escaped result
+ * file is decoded before grading. One insertion per entry line, as exact bytes; nothing else in
+ * the file moves. Amended by AC-STE-898.6 (M_8a3c35)
+ */
+export const STE_898_EDITS: ReadonlyArray<{ line: number; prefix: string; before: string; after: string }> = [
+  {
+    line: 121,
+    prefix: "41. ",
+    before: "for inspection). On each block, the probe asserts",
+    after: "for inspection). A JSON-escaped file, quoted or bare, is decoded by `decodePersistedResearchBlock` (`adapters/_shared/src/research_result_decode.ts`) before grading, and only when no line already equals the opening fence. On each block, the probe asserts",
+  },
+  {
+    line: 152,
+    prefix: "64. ",
+    before: "in NFR-10 canonical shape. The parser enforces",
+    after: "in NFR-10 canonical shape. A JSON-escaped file, quoted or bare, is decoded by `decodePersistedResearchBlock` before grading, and only when no line already equals the opening fence; the parser itself stays strict. The parser enforces",
+  },
+];
+
+/** The file with the STE-898 insertions taken out, or the input unchanged if either is not byte-for-byte in place. Amended by AC-STE-898.6 (M_8a3c35) */
+export function undoSte898(text: string): string {
+  const lines = text.split("\n");
+  for (const e of STE_898_EDITS) {
+    const line = lines[e.line - 1];
+    if (line === undefined || !line.startsWith(e.prefix) || line.split(e.after).length !== 2) return text;
+  }
+  for (const e of STE_898_EDITS) lines[e.line - 1] = lines[e.line - 1]!.replace(e.after, e.before);
+  return lines.join("\n");
+}
+
+/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35) */
 export function undoGateCheckM_d1e7b1(text: string): string {
-  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(text)))));
+  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(undoSte898(text))))));
 }
 
 /** Where a pre-M_d1e7b1 1-based line of gate-check/SKILL.md sits now (both insertions). */
