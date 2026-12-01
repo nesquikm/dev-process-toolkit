@@ -264,3 +264,16 @@ describe("STE-895 — the remedy says the declared command must print the summar
     expect(line, show(r)).toMatch(/\bshape\b/);
   });
 });
+
+// STE-901 (M_41a038): the example sits on the same line, so the remedy says "follows", not "below".
+describe("AC-STE-901.5 — the remedy calls the example the one that follows", () => {
+  test("the single test_commands line says 'the example that follows is the entry's shape' and never 'below'", () => {
+    const bin = makeBin("remedy-follows", [{ name: "python3", out: ["ModuleNotFoundError: No module named pytest"], exitCode: 1 }]);
+    const root = makeProject("remedy-follows", { marker: "pytest.ini", settings: null });
+    const r = runGateCapture(SHIPPED_SRC, root, bin);
+    const lines = r.stdout.split("\n").filter((l) => l.includes("verification.test_commands"));
+    expect(lines.length, show(r)).toBe(1);
+    expect(lines[0] ?? "", show(r)).toContain("the example that follows is the entry's shape, not a drop-in — e.g. test_commands: ");
+    expect(lines[0] ?? "", show(r)).not.toMatch(/\bbelow\b/);
+  });
+});
