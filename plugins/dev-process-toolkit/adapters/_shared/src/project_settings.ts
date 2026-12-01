@@ -977,7 +977,7 @@ function runSet(key: string, value: string, projectRoot: string): string {
   if (!SETTABLE_KEYS.includes(key)) {
     throw new SettingsShapeError(
       `\`${key}\` is not a key the set verb writes`,
-      `set one of: ${SETTABLE_KEYS.join(", ")}; edit ${SETTINGS_FILE} by hand for any other key.`,
+      `set one of: ${SETTABLE_KEYS.join(", ")}; edit ${SETTINGS_FILE} by hand for any other key. Editing \`${key}\` in ${SETTINGS_FILE} by hand is supported.`,
       `key=${key}`,
     );
   }

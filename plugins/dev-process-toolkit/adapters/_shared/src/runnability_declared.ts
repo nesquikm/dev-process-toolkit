@@ -159,7 +159,10 @@ export async function runRunnabilityDeclaredProbe(
       "naming the command that starts this project (e.g. `run_cmd: bun run dev`). " +
       "If the project genuinely cannot be run — a library, a plugin, a spec repo — " +
       "write `run_cmd: none`: `none` is an answer, and it silences this probe " +
-      "exactly as a real command does. Do not silence it by deleting the run " +
+      "exactly as a real command does. A real `run_cmd` makes /implement's drive " +
+      "mandatory and, with no `verify_mode`, blocking: a failing drive gates the " +
+      "commit. To keep the command without that default, also set `verify_mode: manual` " +
+      "or `verify_mode: advisory`. Do not silence it by deleting the run " +
       "instructions the sources above found.",
     `Context: file=${rel}, line=${line}, sources=${sources.map((s) => s.source).join(",")}, ` +
       `probe=${PROBE_ID}, severity=error`,
