@@ -252,3 +252,15 @@ describe("STE-895 — the unreadable-totals remedy example validates through the
     expect(declaredTestCommands(declared), example).toEqual([{ stack: "pytest", command: ["python3", "-m", "pytest"] }]);
   });
 });
+
+// Fix round 2: the example is the entry's shape; the command must print the runner's summary.
+describe("STE-895 — the remedy says the declared command must print the summary line", () => {
+  test("the remedy names the summary-line requirement and calls the example a shape", () => {
+    const bin = makeBin("remedy-shape", [{ name: "python3", out: ["ModuleNotFoundError: No module named pytest"], exitCode: 1 }]);
+    const root = makeProject("remedy-shape", { marker: "pytest.ini", settings: null });
+    const r = runGateCapture(SHIPPED_SRC, root, bin);
+    const line = r.stdout.split("\n").find((l) => l.includes("verification.test_commands")) ?? "";
+    expect(line, show(r)).toMatch(/summary line/);
+    expect(line, show(r)).toMatch(/\bshape\b/);
+  });
+});

@@ -207,7 +207,7 @@ if (import.meta.main) {
       const example = JSON.stringify([{ stack: gate.stack, command: gate.command }]);
       console.log(
         "gate_capture: to fix, declare the gate in specs/settings.yaml " +
-          `verification.test_commands, one { stack, command } entry per runner — e.g. test_commands: ${example}`,
+          `verification.test_commands, one { stack, command } entry per runner, whose command is an argv that prints the runner's summary line; the example below is the entry's shape, not a drop-in — e.g. test_commands: ${example}`,
       );
     }
     // A run killed on its bound says so, naming the bound (AC-STE-686.9).
