@@ -165,4 +165,9 @@ describe("the implementer's defect check — compiled-output caches (STE-897)", 
   test("AC-STE-897.3: the agent's trap clause includes the removal", () => {
     expect(agentStep6()).toMatch(TRAP_WITH_REMOVAL);
   });
+
+  // Fix round 1: AC-STE-897.4 — the agent's general rule is pinned as the skill's is.
+  test("AC-STE-897.3: the agent removes __pycache__/<stem>.*.pyc after every copy into place", () => {
+    expect(agentStep6()).toMatch(/after every copy into place[^.]*__pycache__\/<stem>\.\*\.pyc/);
+  });
 });
