@@ -25,7 +25,7 @@ import {
   parseDepsResearchBlock,
 } from "./deps_research_result";
 import { scratchRoot } from "./dpt_paths";
-import { decodePersistedResearchBlock } from "./research_result_decode";
+import { decodePersistedResearchBlockWithOrigin } from "./research_result_decode";
 
 const FENCE_OPEN = "```deps-research-result";
 
@@ -99,9 +99,12 @@ function scanResultFile(
   } catch {
     return [];
   }
-  content = decodePersistedResearchBlock(content, FENCE_OPEN);
-  const parsed = parseDepsResearchBlock(content);
+  const decoded = decodePersistedResearchBlockWithOrigin(content, FENCE_OPEN);
+  const parsed = parseDepsResearchBlock(decoded.text);
   if (parsed.ok) return [];
+  if (decoded.escapedLine !== null) {
+    return [violation(absPath, projectRoot, decoded.escapedLine, `${parsed.reason} (JSON-escaped file)`)];
+  }
   return [violation(absPath, projectRoot, VIOLATION_LINE, parsed.reason)];
 }
 
