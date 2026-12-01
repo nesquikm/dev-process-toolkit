@@ -191,5 +191,5 @@ stage: spec-archive   # then milestone, status, summary, gate, drive, e2e, follo
 - Every archival lands in one atomic commit (single FR or milestone group).
 - Tracker-ref miss → refuse and exit; never auto-import to archive.
 - Never edit `specs/technical-spec.md` — ADRs use `Superseded-by:` in place.
-- Never write under `specs/frs/archive/**` or `specs/plan/archive/**` except the `status` / `archived_at` (and `ship_state` under `--parked`) frontmatter flip at move time.
+- Never write under `specs/frs/archive/**` or `specs/plan/archive/**` except the `status` / `archived_at` (and `ship_state` under `--parked`) frontmatter flip at move time, and the operator's hand-added `ship_state: parked` on an already-archived unshipped plan.
 - Call `Provider.releaseLock(id)` for every archived FR.

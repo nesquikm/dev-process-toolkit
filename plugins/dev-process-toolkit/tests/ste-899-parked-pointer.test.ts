@@ -68,3 +68,20 @@ describe("STE-899 — /spec-write does not claim an active plan is reported as d
     expect(SKILL("spec-archive")).toMatch(/already archived[^.]*ship_state: parked/);
   });
 });
+
+// Fix round 2: the one sanctioned later write is stated everywhere the archive rule is.
+describe("STE-899 — the archive-write exception is stated wherever the rule is", () => {
+  test("/spec-archive's Rules bullet carries the exception", () => {
+    const rules = SKILL("spec-archive").split("\n").find((l) => l.startsWith("- Never write under `specs/frs/archive/**`")) ?? "";
+    expect(rules).toMatch(/already[- ]archived[^.]*ship_state: parked|ship_state: parked[^.]*already[- ]archived/);
+  });
+  test("docs/layout-reference.md names the later `ship_state: parked` write", () => {
+    const doc = readFileSync(join(PLUGIN_ROOT, "docs", "layout-reference.md"), "utf-8");
+    expect(doc).toMatch(/already[- ]archived[^.]*ship_state: parked|ship_state: parked[^.]*already[- ]archived/);
+  });
+  test("/brainstorm does not say the gate counts an active milestone as debt", () => {
+    const text = SKILL("brainstorm");
+    expect(text).not.toMatch(/stops counting it as unshipped debt/);
+    expect(text).toMatch(/archived unshipped/);
+  });
+});

@@ -100,3 +100,18 @@ describe("STE-899 — the debt remedy names what works for an already-archived p
     }
   });
 });
+
+describe("STE-899 — the debt remedy names the real milestone id", () => {
+  test("the --parked line names M100, not the M<N> placeholder", async () => {
+    const fx = makeFixture(CHANGELOG_TWO_RELEASES);
+    try {
+      writePlan(fx.archiveDir, "M100.md");
+      const message = (await runPlanShipCoherenceProbe(fx.root)).violations[0]!.message;
+      const line = message.split("\n").find((l) => l.includes("--parked")) ?? "";
+      expect(line).toContain("superseded M100 ");
+      expect(line).not.toContain("M<N>");
+    } finally {
+      fx.cleanup();
+    }
+  });
+});

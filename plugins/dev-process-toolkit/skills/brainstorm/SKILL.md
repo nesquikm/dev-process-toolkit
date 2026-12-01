@@ -112,7 +112,7 @@ Once the design is approved:
 
 **Placeholder convention.** Brainstorm drafts that preview AC text must use `<tracker-id>` placeholders (e.g., `AC-<tracker-id>.1`) rather than guessing the next sequential tracker number. See `/spec-write` § 0b for the full rule — the real ID is assigned by the tracker allocator only after `Provider.sync(spec)` returns.
 
-**A superseded milestone.** When the approved design supersedes a planned milestone that will therefore never ship, name `/spec-archive M<N> --parked` in the hand-off as the way to retire it, so the gate stops counting it as unshipped debt. A milestone that will still ship is not superseded; it keeps its plan and ships through `/ship-milestone`.
+**A superseded milestone.** When the approved design supersedes a planned milestone that will therefore never ship, name `/spec-archive M<N> --parked` in the hand-off as the way to retire it, so that it is not reported as unshipped debt once it is archived unshipped. A milestone that will still ship is not superseded; it keeps its plan and ships through `/ship-milestone`.
 
 **Closing summary — the status block.** `/brainstorm` closes with **exactly one** `stage-status-block` fence as the LAST thing in its report, with at most 12 lines of prose lead-in above it — the block **replaces** the narration this contract formerly mandated rather than riding beneath it. Fixed section order, the `- (none found)` fallback and the caps live in `docs/stage-status-block.md`; adoption is graded by `adapters/_shared/src/stage_block_adoption.ts`. Skip this block when the invocation body carries the driven-run marker: the orchestrator drives the next step in the same turn.
 
