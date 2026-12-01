@@ -201,10 +201,13 @@ if (import.meta.main) {
     // separate facts, so it prints whatever happened to the report.
     console.log(renderTotalsLine(captured));
     // STE-895: unreadable table totals name the escape hatch. Never moves the exit code.
+    // The example is the detected gate as one `{ stack, command }` entry, in JSON flow
+    // form, which is valid YAML: a value the settings loader accepts as written.
     if (!deriveRunCounts(captured).ok) {
+      const example = JSON.stringify([{ stack: gate.stack, command: gate.command }]);
       console.log(
         "gate_capture: to fix, declare the gate in specs/settings.yaml " +
-          "verification.test_commands — e.g. test_commands: [\"uv run pytest\"]",
+          `verification.test_commands, one { stack, command } entry per runner — e.g. test_commands: ${example}`,
       );
     }
     // A run killed on its bound says so, naming the bound (AC-STE-686.9).

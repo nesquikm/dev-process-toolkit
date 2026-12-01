@@ -233,3 +233,22 @@ describe("AC-STE-895.6 — unreadable table-gate totals print one remedy line na
     expect(remedyLines(r), show(r)).toEqual([]);
   });
 });
+
+// Fix round 1: the remedy's example must be a value the settings loader accepts.
+describe("STE-895 — the unreadable-totals remedy example validates through the real loader", () => {
+  test("the printed test_commands example loads as the detected { stack, command } entry", async () => {
+    const { declaredTestCommands } = await import("../adapters/_shared/src/declared_test_commands");
+    const bin = makeBin("remedy-valid", [{ name: "python3", out: ["ModuleNotFoundError: No module named pytest"], exitCode: 1 }]);
+    const root = makeProject("remedy-valid", { marker: "pytest.ini", settings: null });
+    const r = runGateCapture(SHIPPED_SRC, root, bin);
+    const line = r.stdout.split("\n").find((l) => l.includes("verification.test_commands")) ?? "";
+    const at = line.indexOf("test_commands: ", line.indexOf("e.g."));
+    expect(at, show(r)).toBeGreaterThan(-1);
+    const example = line.slice(at + "test_commands: ".length).trim();
+    const declared = makeProject("remedy-valid-declared", {
+      marker: "pytest.ini",
+      settings: ["schema_version: 1", 'min_dpt_version: "3.0.0"', 'task_tracking: {"mode":"none"}', "verification:", `  test_commands: ${example}`, ""].join("\n"),
+    });
+    expect(declaredTestCommands(declared), example).toEqual([{ stack: "pytest", command: ["python3", "-m", "pytest"] }]);
+  });
+});
