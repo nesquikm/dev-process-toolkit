@@ -1021,7 +1021,7 @@ function isRecognisedSettingsKey(key: string): boolean {
   }
   let parent = "";
   for (const [i, segment] of segments.entries()) {
-    if (/^\d+$/.test(segment)) {
+    if (/^(0|[1-9]\d*)$/.test(segment)) {
       if (i === segments.length - 1 || settingsKeyOrder(`${parent}[]`).length === 0) return false;
       parent = `${parent}[]`;
       continue;

@@ -170,6 +170,8 @@ const AC2_KEYS = [
   "verification.run_cmd.x",
   "task_tracking.linear.0.team",
   "release.mode[0]",
+  "release.files.00.path",
+  "release.files[007].path",
 ];
 
 describe("AC-STE-905.2 — the Remedy carries no hand-edit note for a key that is not real", () => {
