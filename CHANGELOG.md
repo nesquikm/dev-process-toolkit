@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.14.1] — 2026-12-01 — "Fresh Start"
+
+### Fixed
+
+- Gate-receipt refusals name what made the receipt call non-plain (STE-893). A gate run recorded with a `$` variable, a pipe, a trailing command or a redirection was refused with only "no command in this session was read as a run"; the commit, PR and TDD gates now name the first non-plain construct of each front-door call they saw for that gate, including the `${CLAUDE_PLUGIN_ROOT}` spelling the skills use, and show the counted form, the front door in its own Bash call with a literal checkout path. What the gate accepts is unchanged, and the refusal never quotes the command.
+- Probe #22 passes toolkit files that are staged and clean (STE-894). Each `git status --porcelain` line is judged on its own columns, so the gate run the commit hook asks for is no longer red just before the commit that fixes it; untracked files and unstaged edits still fail, and their message prints both raw columns. The setup reference and `/spec-write` §7a state the order: stage, then `/gate-check`, then commit.
+- The pytest gate runs through uv or poetry when the project root locks with them (STE-895). `detectGate` picks `uv run pytest`, then `poetry run pytest`, then `python3 -m pytest`; a declared `verification.test_commands` still wins, and unreadable totals now print a remedy line naming it with a ready `{ stack, command }` entry the loader accepts, and the exit code is unchanged.
+- `/setup` says what a real `run_cmd` commits you to (STE-896). Step 8c, its reference and probe #80's remedy say the drive becomes mandatory and, with no `verify_mode`, blocking, and offer `verify_mode: manual` or `run_cmd: none` as the way out, with `advisory` described truthfully; the setup reference explains the pre-setup commit refusal, and the `set` refusal says hand-editing `specs/settings.yaml` is supported.
+- The TDD defect check cannot run stale Python bytecode (STE-897). The implementer's check exports `PYTHONDONTWRITEBYTECODE=1` and removes the planted file's own `__pycache__/<stem>.*.pyc` after every copy into place, trap included, so a same-size plant within one second is no longer graded against the old body.
+- Persisted research blocks are decoded before probes #41 and #64 read them (STE-898). A JSON-escaped file, quoted or bare, is decoded only when no line already opens the fence, so a faithful copy of an escaped fork answer passes and a wrong block still fails; `/spec-write` and `/brainstorm` ask for the decoded text.
+- A superseded milestone is pointed at `--parked` (STE-899). `/spec-write`, `/brainstorm` and `/spec-archive` name `/spec-archive M<N> --parked` for a milestone new work replaced and that will never ship, and the unshipped-debt remedy for an already-archived plan names the write that parks it, `ship_state: parked` in that plan's frontmatter.
+
+Milestone M_8a3c35, a fresh Python project sets up and ships without workarounds.
+
+Total test count at release: 29298 tests, 0 failures, 0 errors.
+
 ## [3.14.0] — 2026-11-30 — "Full Service"
 
 ### Added

@@ -199,7 +199,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.14.0 — "Full Service"** (M_569e22, the outside releaser and every runner are fully served. /ship-milestone runs the external release end to end and every release commit message comes from one front door, with a BREAKING CHANGE footer when a breaking FR ships; mocha, ava, jasmine, tap, uvu and node --test get count parsers; and the archived plans' FR links resolve again)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.14.1 — "Fresh Start"** (M_8a3c35, a fresh Python project sets up and ships without workarounds. Gate refusals name the non-plain construct, probe #22 passes staged-and-clean files, the pytest gate runs through uv or poetry, /setup says what a real run_cmd commits you to, the TDD defect check cannot run stale bytecode, escaped research blocks are decoded before grading, and a superseded milestone is pointed at --parked)
 
 ## Core Philosophy
 
