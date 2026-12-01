@@ -973,17 +973,13 @@ const FOREIGN_NOTE = `note: ${SETTINGS_FILE} ignored: not a toolkit settings fil
  * calls hand-editing it supported when it is one (a typo is not).
  */
 function isRecognisedSettingsKey(key: string): boolean {
-  const [top, sub, ...rest] = key.split(".");
-  if (top === undefined || !(TOP_KEYS as readonly string[]).includes(top)) return false;
-  if (sub === undefined) return true;
-  if (rest.length > 0) return false;
-  const known: Record<string, readonly string[]> = {
-    verification: [...VERIFICATION_KEYS, "test_commands"],
-    docs: DOCS_KEYS,
-    orchestration: ORCHESTRATION_KEYS,
-    optimizations: OPTIMIZATION_KEYS,
-  };
-  return known[top] === undefined || known[top]!.includes(sub);
+  // Walk the loader's own closed key sets (`settingsKeyOrder`): every segment must be a real key.
+  let parent = "";
+  for (const segment of key.split(".")) {
+    if (!settingsKeyOrder(parent).includes(segment)) return false;
+    parent = parent === "" ? segment : `${parent}.${segment}`;
+  }
+  return true;
 }
 
 /**

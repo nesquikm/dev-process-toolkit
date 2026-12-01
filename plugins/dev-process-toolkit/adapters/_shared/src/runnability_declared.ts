@@ -160,7 +160,7 @@ export async function runRunnabilityDeclaredProbe(
       "If the project genuinely cannot be run — a library, a plugin, a spec repo — " +
       "write `run_cmd: none`: `none` is an answer, and it silences this probe " +
       "exactly as a real command does. A real `run_cmd` makes /implement's drive " +
-      "mandatory and, with no `verify_mode`, blocking: a failing drive gates the " +
+      `mandatory and, with no ${settingsTree ? "`verification.verify_mode`" : "`verify_mode`"}, blocking: a failing drive gates the ` +
       "commit. To keep the command without a mandatory drive, also set " +
       (settingsTree ? "`verification.verify_mode: manual`" : "`verify_mode: manual`") +
       "; `advisory` only lets a failing drive report instead of gating the commit, " +
