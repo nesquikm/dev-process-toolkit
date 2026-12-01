@@ -388,7 +388,8 @@ export async function runPlanShipCoherenceProbe(
           rel,
           1,
           `archived plan ${rel} has neither a shipped_in stamp nor ship_state: parked (unshipped debt)`,
-          `run the post-merge ship ceremony:\n${SHIP_CEREMONY_RECIPE}`,
+          `run the post-merge ship ceremony:\n${SHIP_CEREMONY_RECIPE}\n` +
+            `If new work superseded M<N> and it will never ship, retire it instead: /spec-archive M<N> --parked`,
           "<absent>",
         ),
       );
