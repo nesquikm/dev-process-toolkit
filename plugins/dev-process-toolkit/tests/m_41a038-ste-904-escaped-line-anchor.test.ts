@@ -4,8 +4,8 @@
 // An escaped research block sits on one physical line of the file. When the
 // probe decoded it before grading, each violation reports that physical line
 // and names the decoded line in its reason. A file that is not decoded reports
-// byte-identically to a96eb3da. Probe #41 also grades a CRLF file like its LF
-// twin.
+// byte-identically to a96eb3da. Both probes grade a CRLF file like its LF
+// twin, and ignore one leading BOM on the decoded text's first line.
 
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -61,12 +61,12 @@ function specBlock(o: SpecOpts = {}): string {
   return l.join("\n");
 }
 
-function depsBlock(o: { banner?: boolean } = {}): string {
+function depsBlock(o: { banner?: boolean; h2?: string } = {}): string {
   const l: string[] = [];
   if (o.banner !== false) l.push(DEPS_RESEARCH_BANNER);
   l.push(DF);
-  for (const h of DEPS_RESEARCH_SECTIONS) {
-    l.push(h);
+  for (const [i, h] of DEPS_RESEARCH_SECTIONS.entries()) {
+    l.push(i === 1 && o.h2 ? o.h2 : h);
     l.push("- (none found)");
   }
   l.push("```", "");
@@ -178,11 +178,11 @@ describe("AC-STE-904.2 — decodePersistedResearchBlock unchanged", () => {
     expect(decodePersistedResearchBlock(BLOCK, SF)).toBe(BLOCK);
   });
 
-  test("tests/ste-898-research-result-decode.test.ts is unmodified vs HEAD", () => {
+  test("tests/ste-898-research-result-decode.test.ts is unmodified vs a96eb3da", () => {
     const rel = "plugins/dev-process-toolkit/tests/ste-898-research-result-decode.test.ts";
-    const head = Bun.spawnSync(["git", "show", `HEAD:${rel}`], { cwd: REPO_ROOT });
-    expect(head.exitCode).toBe(0);
-    expect(readFileSync(join(REPO_ROOT, rel), "utf-8")).toBe(head.stdout.toString());
+    const base = Bun.spawnSync(["git", "show", `a96eb3da:${rel}`], { cwd: REPO_ROOT });
+    expect(base.exitCode).toBe(0);
+    expect(readFileSync(join(REPO_ROOT, rel), "utf-8")).toBe(base.stdout.toString());
   });
 });
 
@@ -399,6 +399,71 @@ describe("AC-STE-904.9 — CRLF line endings", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Fix round 1 — probe #64 grades CRLF like LF too.
+// ---------------------------------------------------------------------------
+
+const WRONG64 = depsBlock({ h2: "## API Surface Highlightz" });
+
+describe("Fix round 1 — probe #64 CRLF line endings", () => {
+  test("canonical deps block written with CRLF → 0 violations", () => {
+    expect(deps(crlf(depsBlock()))).toEqual([]);
+  });
+
+  test("canonical CRLF deps block as an escaped payload encoding \\r\\n → 0 violations", () => {
+    const payload = quoted(crlf(depsBlock()));
+    expect(payload).toContain("\\r\\n");
+    expect(deps(payload)).toEqual([]);
+  });
+
+  test("CRLF deps block with a wrong section → same line and reason as its LF twin", () => {
+    const twin = deps(WRONG64);
+    expect(twin.length).toBe(1);
+    expect(twin[0]!.reason).not.toContain("missing opening fence");
+    expect(deps(crlf(WRONG64)).map((x) => [x.line, x.reason])).toEqual(twin.map((x) => [x.line, x.reason]));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fix round 1 — both probes ignore one leading BOM on the decoded text.
+// ---------------------------------------------------------------------------
+
+const BOM = "\uFEFF";
+
+describe("Fix round 1 — leading BOM", () => {
+  test("#41 BOM + canonical LF → 0 violations", () => {
+    expect(spec(`${BOM}${specBlock()}`)).toEqual([]);
+  });
+
+  test("#41 BOM + canonical CRLF → 0 violations", () => {
+    expect(spec(`${BOM}${crlf(specBlock())}`)).toEqual([]);
+  });
+
+  test("#41 BOM + wrong heading → LF twin's line and reason", () => {
+    expect(spec(`${BOM}${WRONG}`).map((x) => [x.line, x.reason])).toEqual([[5, R_HEADING]]);
+  });
+
+  test("#64 BOM + canonical LF → 0 violations", () => {
+    expect(deps(`${BOM}${depsBlock()}`)).toEqual([]);
+  });
+
+  test("#64 BOM + canonical CRLF → 0 violations", () => {
+    expect(deps(`${BOM}${crlf(depsBlock())}`)).toEqual([]);
+  });
+
+  test("#64 BOM + wrong section → LF twin's line and reason", () => {
+    const twin = deps(WRONG64);
+    expect(twin.length).toBe(1);
+    expect(deps(`${BOM}${WRONG64}`).map((x) => [x.line, x.reason])).toEqual(twin.map((x) => [x.line, x.reason]));
+  });
+
+  test("BOM + quoted escaped block keeps escapedLine computed on the raw content", () => {
+    expect(spec(`${BOM}${quoted(WRONG)}`).map((x) => [x.line, x.reason])).toEqual([
+      [1, `${R_HEADING} (JSON-escaped file; decoded line 5)`],
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // AC-STE-904.10 — gate-check SKILL.md and its admissions file untouched.
 // ---------------------------------------------------------------------------
 
@@ -410,10 +475,10 @@ describe("AC-STE-904.10 — no gate-check SKILL.md edit, no new admission", () =
     expect(readFileSync(join(REPO_ROOT, rel), "utf-8")).toBe(base.stdout.toString());
   });
 
-  test("tests/_m_d1e7b1_ste825_gate_check.ts is unchanged vs HEAD", () => {
+  test("tests/_m_d1e7b1_ste825_gate_check.ts is unchanged vs a96eb3da", () => {
     const rel = "plugins/dev-process-toolkit/tests/_m_d1e7b1_ste825_gate_check.ts";
-    const head = Bun.spawnSync(["git", "show", `HEAD:${rel}`], { cwd: REPO_ROOT });
-    expect(head.exitCode).toBe(0);
-    expect(readFileSync(join(REPO_ROOT, rel), "utf-8")).toBe(head.stdout.toString());
+    const base = Bun.spawnSync(["git", "show", `a96eb3da:${rel}`], { cwd: REPO_ROOT });
+    expect(base.exitCode).toBe(0);
+    expect(readFileSync(join(REPO_ROOT, rel), "utf-8")).toBe(base.stdout.toString());
   });
 });

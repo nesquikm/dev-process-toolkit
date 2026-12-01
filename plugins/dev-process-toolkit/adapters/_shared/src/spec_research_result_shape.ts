@@ -119,10 +119,12 @@ function scanResultFile(
   content = decoded.text;
   const escapedLine = decoded.escapedLine;
   // A trailing `\r` is ignored so a CRLF file (plain or escaped) is
-  // graded like its LF twin.
+  // graded like its LF twin, and one leading BOM on the first line is
+  // dropped. escapedLine above was computed on the raw content.
   const lines = content
     .split("\n")
     .map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+  if (lines.length > 0 && lines[0]!.startsWith("\uFEFF")) lines[0] = lines[0]!.slice(1);
   if (lines.length > 0 && lines[lines.length - 1] === "") {
     // trailing newline is conventional; drop the synthetic empty entry
     lines.pop();
