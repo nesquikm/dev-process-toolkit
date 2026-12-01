@@ -27,7 +27,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { receiptsDir } from "./dpt_paths";
 import { nfr10Message } from "./dpt_version";
-import { argv0Is, bunInvocation, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
+import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
 import { isToolkitManaged } from "./toolkit_managed";
 import { dptGitignorePath, writeDptGitignore } from "./setup/dpt_gitignore";
 import { announceReceipt, oneLine, readSessionReceipts, receiptDigest, writeReceipt } from "./tracker_receipts";
@@ -90,6 +90,78 @@ const OWN_PLUGIN_ROOT = resolve(import.meta.dir, "..", "..", "..");
  */
 export function announcesGateReceipt(command: string): boolean {
   return gateReceiptSubcommand(command) !== null;
+}
+
+/**
+ * STE-893 — the first non-plain construct of a command that is NOT read as a
+ * receipt run (`announcesGateReceipt` is false) but that a quote-aware read of
+ * its words finds running this front door with a gate skill word: `bun [run]
+ * <this file> <gate skill>`. Null for every other command. A valid leading
+ * `cd <absolute dir> &&` is read past. Explanation only: a near miss never
+ * counts as an announcement. With `subject` (the refusing gate's full skill
+ * name), only a call naming THAT gate is a near miss: another gate's call is
+ * that gate's business, as with `namesGateOutcomeFor`.
+ */
+export function gateReceiptNearMiss(command: string, subject?: string): string | null {
+  if (announcesGateReceipt(command)) return null;
+  const cd = /^[ \t]*cd[ \t]+(\/[^\s;&|$`'"]*)[ \t]*&&/.exec(command);
+  const rest = cd !== null ? command.slice(cd[0].length) : command;
+  const words = nearMissWords(rest);
+  for (let i = 0; i < words.length; i++) {
+    if (words[i] !== "bun") continue;
+    const at = words[i + 1] === "run" ? i + 2 : i + 1;
+    const module = words[at];
+    const sub = words[at + 1];
+    if (module === undefined || sub === undefined || !module.startsWith("/") || !isGateSkillName(sub)) continue;
+    if (subject !== undefined && gateSubject(sub) !== subject) continue;
+    if (realpathOr(module) !== OWN_FRONT_DOOR) continue;
+    return nonPlainConstruct(rest) ?? "other";
+  }
+  return null;
+}
+
+/** The words of a command, quotes removed, split on blanks and unquoted operators. */
+function nearMissWords(text: string): string[] {
+  const words: string[] = [];
+  let cur: string | null = null;
+  const push = (): void => {
+    if (cur !== null) words.push(cur);
+    cur = null;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "'" || ch === '"') {
+      const end = text.indexOf(ch, i + 1);
+      if (end < 0) break;
+      cur = (cur ?? "") + text.slice(i + 1, end);
+      i = end;
+    } else if (/[\s;&|<>()]/.test(ch)) push();
+    else cur = (cur ?? "") + ch;
+  }
+  push();
+  return words;
+}
+
+/** STE-893 — the unvouched reasons the non-plain sentence rides on. */
+const UNVOUCHED_REASONS: ReadonlySet<string> = new Set([
+  "nothing-announced",
+  "not-vouched",
+  "outside-window",
+  "between-windows",
+  "no-window",
+]);
+
+/** The sentence an unvouched refusal adds for the front-door calls it saw but could not read. */
+function nonPlainNote(subject: string, constructs: readonly string[] | undefined): string {
+  if (constructs === undefined || constructs.length === 0) return "";
+  const names = [...new Set(constructs)].map(
+    (c) => (NON_PLAIN_CONSTRUCTS as Record<string, string>)[c] ?? NON_PLAIN_CONSTRUCTS.other,
+  );
+  return (
+    ` A Bash call in this session ran the ${subject} front door in a non-plain form, so its output was not read. ` +
+    `What made it non-plain: ${names.join(", ")}. Only a plain call is counted: the front door in a Bash call of its own, ` +
+    `with a literal checkout path.`
+  );
 }
 
 /** The gate skill a receipt-announcing command names, or null when it announces nothing. */
@@ -910,6 +982,8 @@ export interface VouchContext {
    * refusals of its own.
    */
   incompleteRuns?: readonly IncompleteRun[];
+  /** STE-893 — the first non-plain construct of each front-door call the transcript leg saw but could not read. */
+  nonPlain?: readonly string[];
   /**
    * STE-825 — every `dpt-gate-outcome:` announcement the transcript carries, in
    * transcript order. NEVER mixed into `announcements`, which decide vouching:
@@ -1793,7 +1867,8 @@ export function gateReceiptMiss(
       (evidence.reason === "declaration-unreadable"
         ? `this action writes to ${root}, and `
         : `this action writes to ${root}, a toolkit-managed checkout, and `) +
-      MISS_PROSE[evidence.reason as keyof typeof MISS_PROSE](words),
+      MISS_PROSE[evidence.reason as keyof typeof MISS_PROSE](words) +
+      (UNVOUCHED_REASONS.has(evidence.reason) ? nonPlainNote(subject, vouch?.nonPlain) : ""),
     how:
       evidence.reason === "gate-failed"
         ? `fix what failed the gate, or re-run it: ${remedyCommand(subject, root)}, then retry this action.`
@@ -1876,8 +1951,9 @@ export function gateReceiptLeg(
   misreadRuns?: readonly AnnouncementMisread[],
   incompleteRuns?: readonly IncompleteRun[],
   outcomes?: readonly ReceiptAnnouncement[],
+  nonPlain?: readonly string[],
 ) => GateEvidenceMiss | null {
-  return (root, windows, announcements, misreadRuns, incompleteRuns, outcomes) =>
+  return (root, windows, announcements, misreadRuns, incompleteRuns, outcomes, nonPlain) =>
     gateReceiptMiss(subject, root, sessionId, {
       windows,
       peerRoots,
@@ -1885,6 +1961,7 @@ export function gateReceiptLeg(
       misreadRuns,
       incompleteRuns,
       outcomes,
+      nonPlain,
     });
 }
 
@@ -1954,6 +2031,7 @@ export interface GateEvidenceTarget {
     misreadRuns?: readonly AnnouncementMisread[],
     incompleteRuns?: readonly IncompleteRun[],
     outcomes?: readonly ReceiptAnnouncement[],
+    nonPlain?: readonly string[],
   ): GateEvidenceMiss | null;
   /** What a PERMITTED root is still owed a word about (`gateReceiptNotes`). */
   receiptNotes(
@@ -1974,6 +2052,8 @@ export interface GateEvidenceTarget {
    * and re-open HS-1.
    */
   announcesReceipts(command: string): boolean;
+  /** STE-893 — the non-plain construct of a front-door call that is not read as a run (`gateReceiptNearMiss`). */
+  nearMiss?(command: string): string | null;
   /** STE-825 — whether a Bash command ran the outcome verb (`runsGateOutcome`). */
   announcesOutcomes(command: string): boolean;
   /** STE-825 — the outcome announcement prefix (`GATE_OUTCOME_ANNOUNCEMENT_PREFIX`). */
@@ -2024,6 +2104,8 @@ export function gateEvidenceTarget(
     receiptLeg: gateReceiptLeg(subject, sessionId, peerRoots),
     receiptNotes: gateReceiptNoteLeg(subject, sessionId, peerRoots),
     announcesReceipts: announcesGateReceipt,
+    // Scoped like `announcesOutcomes`: another gate's non-plain call never explains this gate's refusal.
+    nearMiss: (command) => gateReceiptNearMiss(command, subject),
     // Scoped like `mentionsOutcomes`: another gate's outcome call is never this gate's pending or unreadable one.
     announcesOutcomes: (command) => runsGateOutcome(command) && namesGateOutcomeFor(command, subject),
     outcomePrefix: GATE_OUTCOME_ANNOUNCEMENT_PREFIX,

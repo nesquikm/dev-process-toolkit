@@ -376,6 +376,7 @@ export interface EvidenceTarget {
     misreads?: readonly AnnouncementMisread[],
     incomplete?: readonly IncompleteRun[],
     outcomes?: readonly ReceiptAnnouncement[],
+    nonPlain?: readonly string[],
   ): EvidenceMiss | null;
   /**
    * What this root is owed a word about although it did NOT refuse — one
@@ -414,6 +415,8 @@ export interface EvidenceTarget {
    * announces nothing.
    */
   announcesReceipts(command: string): boolean;
+  /** STE-893 — the non-plain construct of a front-door call NOT read as a run; explanation only, never an announcement. */
+  nearMiss?(command: string): string | null;
   /**
    * STE-825 — whether a Bash command RAN the front door's `outcome` verb, whose
    * one announcement line (starting `outcomePrefix`) is the only thing that
@@ -481,6 +484,7 @@ function firstReceiptMiss(
   misreads: readonly AnnouncementMisread[] = [],
   incomplete: readonly IncompleteRun[] = [],
   outcomes: readonly ReceiptAnnouncement[] = [],
+  nonPlain: readonly string[] = [],
 ): EvidenceMiss | null {
   // `windows === null` is the fail-open state: no transcript was readable at
   // all, so there is nothing to grade a receipt against and nothing to refuse.
@@ -489,7 +493,7 @@ function firstReceiptMiss(
   }
   const misses: EvidenceMiss[] = [];
   for (const root of target.roots) {
-    const miss = target.receiptLeg(root, windows, announcements, misreads, incomplete, outcomes);
+    const miss = target.receiptLeg(root, windows, announcements, misreads, incomplete, outcomes, nonPlain);
     if (miss !== null) misses.push(miss);
   }
   const first = misses[0];
@@ -598,6 +602,8 @@ function parseRecord(line: string): unknown {
  */
 interface SkillCallScan {
   found: boolean;
+  /** STE-893 — the first non-plain construct of each front-door call seen but not read as a run. */
+  nonPlain?: string[];
   /** The skill WAS called, and every call for it ended in an error or denial. */
   denied: boolean;
   /**
@@ -849,6 +855,7 @@ function scanSkillCalls(
   /** STE-825 — the Bash ids whose command names the outcome verb: the line each call sits on, whether it is a plain outcome call (`strict`, the only kind whose result can count), and whether anything answered it yet. A map, so the graded-ids guard below stays the scanner's only `.has(block.tool_use_id)` set check. */
   const outcomeCalls = new Map<string, { line: number; strict: boolean; answered: boolean }>();
   const outcomes: ReceiptAnnouncement[] = [];
+  const nonPlain: { construct: string; line: number }[] = [];
 
   // STE-695 / STE-696 — one call (or one result) written as more than one
   // record under the same id is read ONCE, through the shared view: a Skill
@@ -878,6 +885,8 @@ function scanSkillCalls(
     // non-error result it printed its `dpt-receipt:` line into.
     if (block.type === "tool_use" && block.name === "Bash" && typeof block.id === "string") {
       const command = block.input === null || typeof block.input !== "object" ? undefined : block.input.command;
+      const near = typeof command === "string" ? target?.nearMiss?.(command) : null;
+      if (near) nonPlain.push({ construct: near, line: index });
       if (
         target !== undefined &&
         typeof command === "string" &&
@@ -991,6 +1000,8 @@ function scanSkillCalls(
     }))
     .sort((a, b) => a.start - b.start);
 
+  // STE-893 — the earliest Skill call's line; Infinity with no call, so no near miss survives.
+  const firstCallLine = Math.min(...calls.map((call) => call.line));
   return {
     found,
     denied: !found && calls.length > 0,
@@ -999,6 +1010,8 @@ function scanSkillCalls(
     misreads,
     incomplete,
     outcomes,
+    // STE-893 — only the near misses at or after the earliest Skill call for the subject explain a refusal.
+    nonPlain: nonPlain.filter((n) => n.line >= firstCallLine).map((n) => n.construct),
   };
 }
 
@@ -1173,7 +1186,7 @@ export function requireSkillToolUse(
     const { scan, miss, lagging } = waitOutReceiptLag(
       first,
       () => scanSkillCalls(skill, payload, target),
-      (s) => firstReceiptMiss(s.windows, target, s.announcements, s.misreads, s.incomplete, s.outcomes),
+      (s) => firstReceiptMiss(s.windows, target, s.announcements, s.misreads, s.incomplete, s.outcomes, s.nonPlain),
       target,
     );
     if (miss === null) {
@@ -1460,7 +1473,7 @@ export function requireTddEvidence(
   // is what places it. Door two is NOT graded against it: a red-before proof
   // names the repository it covers (NF-2), so it carries its own scope.
   const grade = (sc: SkillCallScan): EvidenceMiss | null =>
-    firstReceiptMiss(sc.windows, target, sc.announcements, sc.misreads, sc.incomplete, sc.outcomes);
+    firstReceiptMiss(sc.windows, target, sc.announcements, sc.misreads, sc.incomplete, sc.outcomes, sc.nonPlain);
   const permitDoorOne = (sc: SkillCallScan): { found: boolean } => {
     // Same permit-path report as `requireSkillToolUse`, for the same reason:
     // the finding belongs to the receipt, not to the door it came through.
