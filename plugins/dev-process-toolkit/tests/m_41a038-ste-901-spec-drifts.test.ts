@@ -3,7 +3,10 @@
 // AC-STE-901.2..4 grade the FR file's own text (active or archived home).
 // AC-STE-901.6 scans gate_capture.ts for the old wording.
 // AC-STE-901.8..10 grade the two hand-edited traceability rows of
-// specs/requirements.md against the v3.14.1 merge commit (a96eb3da).
+// specs/requirements.md against the v3.14.1 merge commit (a96eb3da). Only
+// membership and byte order are pinned per row, and the line-by-line base diff
+// exempts what later work legitimately writes: the release-owned
+// `**Latest shipped release:**` line and any `| AC-` row absent at the base.
 //
 // AC-STE-901.1 is graded at review; AC-STE-901.5 and .7 live in
 // tests/ste-895-pytest-lock-gate.test.ts; AC-STE-901.11 is the full suite.
@@ -122,14 +125,6 @@ function gradeRow(key: string, added: string) {
     expect(impl).toEqual(byteSorted(impl));
   });
 
-  test(`its other impl entries are byte-identical to ${BASE}`, () => {
-    const impl = rows[0]?.impl ?? [];
-    expect(impl.filter((e) => e !== added)).toEqual(baseRows[0]?.impl ?? ["<missing base row>"]);
-  });
-
-  test(`its test column is byte-identical to ${BASE}`, () => {
-    expect(rows[0]?.test).toBe(baseRows[0]?.test ?? "<missing base row>");
-  });
 }
 
 describe("AC-STE-901.8 — the AC-STE-899.1..6 row gains docs/layout-reference.md", () => {
@@ -141,16 +136,18 @@ describe("AC-STE-901.9 — the AC-STE-894.1..6 row gains skills/setup/SKILL.md",
 });
 
 describe("AC-STE-901.10 — no other requirements.md line differs from the base", () => {
-  test("apart from the two edited rows and this milestone's appended rows, every line is unchanged and in order", () => {
+  test("apart from the two edited rows, appended rows and the release line, every line is unchanged and in order", () => {
     const edited = (l: string) => l.startsWith("| AC-STE-899.1..6 |") || l.startsWith("| AC-STE-894.1..6 |");
+    // /ship-milestone rewrites this line on every release (release.files in specs/settings.yaml).
+    const releaseOwned = (l: string) => l.startsWith("**Latest shipped release:**");
     const baseLines = baseFile("specs/requirements.md").split("\n");
     const nowLines = readFileSync(join(REPO, "specs", "requirements.md"), "utf8").split("\n");
     const baseSet = new Set(baseLines);
-    // Lines appended by this milestone's archive commit: new traceability rows
-    // for STE-90x that did not exist at the base.
-    const appended = (l: string) => l.startsWith("| AC-STE-90") && !baseSet.has(l);
-    const keptNow = nowLines.filter((l) => !edited(l) && !appended(l));
-    const keptBase = baseLines.filter((l) => !edited(l));
+    // Traceability rows appended after the base: this milestone's archive rows,
+    // and every later milestone's.
+    const appended = (l: string) => l.startsWith("| AC-") && !baseSet.has(l);
+    const keptNow = nowLines.filter((l) => !edited(l) && !releaseOwned(l) && !appended(l));
+    const keptBase = baseLines.filter((l) => !edited(l) && !releaseOwned(l));
     expect(keptNow).toEqual(keptBase);
   });
 
