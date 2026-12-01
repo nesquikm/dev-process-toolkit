@@ -106,3 +106,63 @@ describe("/implement — what it carries from /tdd and the e2e hook", () => {
     expect(read(IMPLEMENT)).toContain("with `M<N>`, `next` or `all` it refuses");
   });
 });
+
+// STE-897: Python reuses cached bytecode when a source file's size and the
+// second of its last change match, so a same-size plant copied in within the
+// second after a run can execute the old body. The defect check stops Python
+// writing bytecode and drops the planted file's cached copy after every copy
+// into place, the trap's restore included.
+describe("the implementer's defect check — compiled-output caches (STE-897)", () => {
+  // Step 5 of the skill: from its heading to step 6.
+  const skillStep5 = () => {
+    const text = read(IMPLEMENTER_SKILL);
+    const start = text.indexOf("5. **Defect check**");
+    const end = text.indexOf("6. **Emit**", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return text.slice(start, end);
+  };
+  // Step 6 of the agent: one numbered item, up to step 7.
+  const agentStep6 = () => {
+    const text = read(IMPLEMENTER_AGENT);
+    const start = text.indexOf("6. **Defect check.**");
+    const end = text.indexOf("\n7. ", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return text.slice(start, end);
+  };
+  const TRAP_WITH_REMOVAL = /trap '[^'\n]*__pycache__\/<stem>\.\*\.pyc[^'\n]*' EXIT/;
+
+  test("AC-STE-897.1: the skill exports PYTHONDONTWRITEBYTECODE=1 inside the check's bash -c", () => {
+    expect(skillStep5()).toContain("export PYTHONDONTWRITEBYTECODE=1");
+  });
+
+  test("AC-STE-897.2: the skill removes the planted file's __pycache__/<stem>.*.pyc after every copy into place", () => {
+    const step = skillStep5();
+    expect(step).toContain("__pycache__/<stem>.*.pyc");
+    expect(step).toContain("after every copy into place");
+  });
+
+  test("AC-STE-897.2: the skill's trap … EXIT text includes the removal", () => {
+    expect(skillStep5()).toMatch(TRAP_WITH_REMOVAL);
+  });
+
+  test("AC-STE-897.3: the agent exports PYTHONDONTWRITEBYTECODE=1", () => {
+    expect(agentStep6()).toContain("export PYTHONDONTWRITEBYTECODE=1");
+  });
+
+  test("AC-STE-897.3: the agent removes __pycache__/<stem>.*.pyc after the Regression git show undo plant", () => {
+    const step = agentStep6();
+    const start = step.indexOf("When the AC's body begins `Regression:`");
+    const end = step.indexOf("The line always names the undo first", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const regression = step.slice(start, end);
+    expect(regression).toContain("git show");
+    expect(regression).toContain("__pycache__/<stem>.*.pyc");
+  });
+
+  test("AC-STE-897.3: the agent's trap clause includes the removal", () => {
+    expect(agentStep6()).toMatch(TRAP_WITH_REMOVAL);
+  });
+});
