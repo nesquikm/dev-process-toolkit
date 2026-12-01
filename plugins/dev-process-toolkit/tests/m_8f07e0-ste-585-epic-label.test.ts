@@ -349,7 +349,7 @@ describe("AC-STE-585.10 — no new capability key", () => {
     // here too (45 -> 47, M_0c14d0's design-reference pair). What the pin
     // forbids is a SILENT move, and what THIS AC claims is that STE-585 added
     // no key of its own — which the two named below carry.
-    expect(CANONICAL_CAPABILITY_KEYS.length).toBe(49); // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49.
+    expect(CANONICAL_CAPABILITY_KEYS.length).toBe(50); // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49. // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok registered, 49 -> 50.
     expect([...CANONICAL_CAPABILITY_KEYS]).toContain("design_references_passed");
     expect([...CANONICAL_CAPABILITY_KEYS]).toContain("design_references_none_cited");
   });

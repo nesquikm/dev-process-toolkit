@@ -212,3 +212,25 @@ export function undoSte884(lines: readonly string[]): { lines: string[] } | { er
   out[at] = step14.replace(STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD);
   return { lines: out };
 }
+
+// RULING (STE-900, M_41a038, operator 2026-12-01): line 49 (index 48), step 0.b″'s Trunk-OK
+// allowlist, names the effective list `trunk_ok.ts` prints and passes it as `trunkOkTypes`
+// (AC-STE-900.8), so it no longer says the list is `ci` only. Admitted only as this one exact
+// in-place substitution on that line, adding zero lines; undoing it gives back the frozen bytes,
+// so any other edit to it, or to any other line, fails. Undone first, on the current file.
+export const STE_900_TRUNK_OK_INDEX = 48;
+export const STE_900_TRUNK_OK_OLD =
+  "**Trunk-OK allowlist (STE-228 supersedes STE-202 AC-STE-202.5):** the trunk-OK list narrows to `TRUNK_OK_TYPES = [\"ci\"]` only — `chore` and `docs` no longer ship directly to trunk. When the type is `ci`, the proposal flow accepts the trunk branch as-is. For every other type (`feat`, `fix`, `refactor`, `perf`, `chore`, `docs`), the derived branch is enforced. The same constant is consumed by `requireCommittableBranch` from `adapters/_shared/src/require_committable_branch.ts`, the universal pre-commit gate every commit-producing skill calls before staging";
+export const STE_900_TRUNK_OK_NEW =
+  "**Trunk-OK allowlist (STE-228 supersedes STE-202 AC-STE-202.5):** the trunk-OK list is the effective list that `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` prints as `trunk_ok_types:` — `TRUNK_OK_TYPES = [\"ci\"]` by default, widened only by the opt-in `branching.trunk_ok_types` setting. When the type is in that list, the proposal flow accepts the trunk branch as-is. For every other type, the derived branch is enforced. The same list, passed as `trunkOkTypes` from `trunk_ok.ts`, is consumed by `requireCommittableBranch` from `adapters/_shared/src/require_committable_branch.ts`, the universal pre-commit gate every commit-producing skill calls before staging";
+
+/** The lines with the STE-900 trunk-OK substitution reversed, or the reason it is not carried exactly. */
+export function undoSte900(lines: readonly string[]): { lines: string[] } | { error: string } {
+  const out = [...lines];
+  const line = out[STE_900_TRUNK_OK_INDEX] ?? "";
+  if (line.split(STE_900_TRUNK_OK_NEW).length !== 2) {
+    return { error: "line 49 does not carry its STE-900 trunk-OK wording exactly once" };
+  }
+  out[STE_900_TRUNK_OK_INDEX] = line.replace(STE_900_TRUNK_OK_NEW, STE_900_TRUNK_OK_OLD);
+  return { lines: out };
+}

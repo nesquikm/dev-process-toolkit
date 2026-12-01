@@ -521,7 +521,7 @@ describe("AC-STE-723.15 the archived STE-722 clause and the get pins", () => {
     const p = spawnSync(process.execPath, ["run", module, "get", section, root], { cwd: root, encoding: "utf-8", timeout: 60_000 });
     return { code: p.status, out: p.stdout ?? "", err: p.stderr ?? "" };
   };
-  const REMEDY = "Remedy: get one of: task_tracking, verification, docs, orchestration, tracking, close_out, retro, release, video, optimizations.";
+  const REMEDY = "Remedy: get one of: task_tracking, verification, docs, orchestration, tracking, close_out, retro, release, video, branching, optimizations."; // Amended by AC-STE-900.3 (M_41a038): branching joins TOP_KEYS immediately before optimizations.
 
   test("the real module: get optimizations prints its run default; the get refusal's Remedy list ends in optimizations", () => {
     const root = tree("ac15-get", null);

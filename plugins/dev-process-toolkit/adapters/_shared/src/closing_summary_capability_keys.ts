@@ -73,6 +73,10 @@ export const CANONICAL_CAPABILITY_KEYS = [
   "branch_gate_edited",
   "branch_gate_declined",
   "branch_gate_remote_probe_skipped",
+  // The on-trunk no-op caused by the effective trunk-OK list
+  // (`branching.trunk_ok_types`): the commit type is trunk-OK, so the gate
+  // creates no branch and the commit lands on trunk.
+  "branch_gate_skipped_trunk_ok",
   "spec_research_invoked",
   "spec_research_no_matches",
   "spec_research_shape_violation",
@@ -225,6 +229,7 @@ export const KEY_OWNER_SKILL: Record<CapabilityKey, string> = {
   branch_gate_edited: "spec-write",
   branch_gate_declined: "spec-write",
   branch_gate_remote_probe_skipped: "spec-write",
+  branch_gate_skipped_trunk_ok: "spec-write",
   spec_research_invoked: "spec-write",
   spec_research_no_matches: "spec-write",
   spec_research_shape_violation: "spec-write",

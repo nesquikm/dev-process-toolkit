@@ -1013,6 +1013,8 @@ const MAPPING: Record<string, Row> = {
   "release.files": { kind: "legacy", replaces: "## Release Files (parseReleaseFiles)" },
   // Amended by AC-STE-883.1 (M_6802bc): the release mode is a new key with no legacy home.
   "release.mode": { kind: "new", fr: "STE-883", note: "no legacy home" },
+  // Amended by AC-STE-900.3 (M_41a038): the trunk-ok commit types are a new key with no legacy home.
+  "branching.trunk_ok_types": { kind: "new", fr: "STE-900", note: "no legacy home" },
   "video.config": { kind: "legacy", replaces: ".dpt/video/config.yaml (parseVideoConfig)" },
   "video.style": { kind: "legacy", replaces: ".dpt/video/style.yaml (parseVideoStyle)" },
 };

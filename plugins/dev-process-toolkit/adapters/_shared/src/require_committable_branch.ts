@@ -115,6 +115,12 @@ export interface RequireCommittableBranchOpts {
    * the caller leaves zero side effects behind.
    */
   stagedPaths: string[];
+  /**
+   * Optional trunk-OK list (AC-STE-900.2), resolved from the
+   * `branching.trunk_ok_types` setting. When omitted, the gate uses
+   * `TRUNK_OK_TYPES` and behaves exactly as before.
+   */
+  trunkOkTypes?: readonly string[];
 }
 
 /** Outcome categories returned by the gate. */
@@ -152,8 +158,13 @@ export interface FindFreeBranchNameResult {
   remoteProbeSkipped?: boolean;
 }
 
-function isTrunkOkType(commitType: string): boolean {
-  return (TRUNK_OK_TYPES as readonly string[]).includes(commitType);
+/**
+ * `trunkOkTypes` is trusted as given: pass the list `readTrunkOkTypes` (trunk_ok.ts) returns,
+ * which the settings validator has already held to the 11 hook types with `ci` required.
+ * Absent means `TRUNK_OK_TYPES`; an empty list exempts nothing, which fails closed.
+ */
+function isTrunkOkType(commitType: string, trunkOkTypes?: readonly string[]): boolean {
+  return (trunkOkTypes ?? (TRUNK_OK_TYPES as readonly string[])).includes(commitType);
 }
 
 /**
@@ -314,7 +325,7 @@ export function requireCommittableBranch(
   }
 
   // AC-STE-228.2 — trunk-OK type bypasses the gate even on main.
-  if (isTrunkOkType(opts.commitType)) {
+  if (isTrunkOkType(opts.commitType, opts.trunkOkTypes)) {
     return { outcome: "no-op" };
   }
 
@@ -335,9 +346,13 @@ export function requireCommittableBranch(
   }
 
   // AC-STE-228.5 — interactive prompt (Y / e / n) with the FINAL name.
+  const allowlistLabel =
+    opts.trunkOkTypes === undefined
+      ? `TRUNK_OK_TYPES (${TRUNK_OK_TYPES.join(", ")})`
+      : `branching.trunk_ok_types (${opts.trunkOkTypes.join(", ")})`;
   const promptMessage =
     `Current branch "${opts.currentBranch}" is protected and commit type ` +
-    `"${opts.commitType}" is not in TRUNK_OK_TYPES (${TRUNK_OK_TYPES.join(", ")}). ` +
+    `"${opts.commitType}" is not in ${allowlistLabel}. ` +
     `Proposed branch: ${finalName}\n` +
     `[Y] create / [e] edit / [n] abort: `;
   const response = deps.prompt(promptMessage).trim();

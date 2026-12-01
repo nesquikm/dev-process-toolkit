@@ -538,7 +538,8 @@ const NAMED_DIFFERENCES: Record<string, { why: string; now: Out }> = {
     now: ok(json(["{", '  "enabled": false,', '  "priority": [', '    "waste",', '    "tokens",', '    "time"', "  ]", "}"])),
   },
   optimizations: { why: "get optimizations exits 0 and prints its gate_commands: run default (STE-723)", now: ok(json(["{", '  "gate_commands": "run"', "}"])) },
-  nosuch: { why: "the Remedy: section list gains retro after close_out and optimizations last", now: notASection("nosuch", NOW_SECTIONS) },
+  // Amended by AC-STE-900.3 (M_41a038): branching joins TOP_KEYS immediately before optimizations.
+  nosuch: { why: "the Remedy: section list gains retro after close_out and optimizations last", now: notASection("nosuch", "task_tracking, verification, docs, orchestration, tracking, close_out, retro, release, video, branching, optimizations") },
 };
 
 const nowGet = (f: Fixture, section: string): Out => NAMED_DIFFERENCES[section]?.now ?? V300_GET[f][section]!;

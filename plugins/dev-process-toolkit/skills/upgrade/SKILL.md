@@ -10,7 +10,7 @@ Heal consumer-artifact debt in a project bootstrapped under older toolkit conven
 
 This skill owns **no migration list of its own**. It walks the shared migration registry at `adapters/_shared/src/migrations/` — a version-ordered list of entries, each pairing a pure detector with either a scripted fix (`kind: "script"`) or an operator-guided transform (`kind: "assisted"`). Adding a migration means adding a registry entry, never editing this file. Registry contract + entry-authoring guide: `docs/upgrade-reference.md`.
 
-This skill is **commit-producing** — call `requireCommittableBranch` before staging anything, exactly as every other commit-producing skill does (STE-228 § Branch-name canonical table is the anchor; don't duplicate it here). The step 4 batch approval is a real commit, so it never lands on trunk unchecked.
+This skill is **commit-producing** — call `requireCommittableBranch` before staging anything, passing `trunkOkTypes` set to the `trunk_ok_types:` list that `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` prints, exactly as every other commit-producing skill does (STE-228 § Branch-name canonical table is the anchor; don't duplicate it here). The step 4 batch approval is a real commit, so it never lands on trunk unchecked.
 
 ## Rails
 

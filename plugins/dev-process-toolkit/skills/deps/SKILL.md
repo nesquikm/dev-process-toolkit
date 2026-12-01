@@ -122,7 +122,7 @@ writeManifest(specsDir, manifest);
 
 ### Step 7 — Commit gate
 
-`/deps add` is commit-producing (it writes `specs/deps.yaml`). After the manifest write, trigger the universal pre-commit branch gate via `requireCommittableBranch` (`adapters/_shared/src/commit_producing_skill_branch_gate.ts`) and capture the `branch_gate_*` outcome row. Then prompt:
+`/deps add` is commit-producing (it writes `specs/deps.yaml`). After the manifest write, trigger the universal pre-commit branch gate via `requireCommittableBranch` (`adapters/_shared/src/commit_producing_skill_branch_gate.ts`) — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row. Then prompt:
 
 ```
 Apply commit "chore(specs): add deps entry <name>"? [y / n / edit]
@@ -158,7 +158,7 @@ Print a tabular summary of every manifest entry to stdout. Read-only: no prompts
 
 - `deps_list_<N>_entries` — entry count, including 0. Fires unconditionally on every successful invocation.
 
-No `branch_gate_*` row — `/deps list` is read-only and skips the universal pre-commit branch gate per the closing-summary contract below.
+No `branch_gate_*` row — `/deps list` is read-only and skips the universal pre-commit branch gate (no `trunk_ok.ts` read, no `trunkOkTypes`) per the closing-summary contract below.
 
 ## edit
 
@@ -208,7 +208,7 @@ Update `entry[field] = newValue` (or `delete entry[field]` when `newValue` is em
 
 ### Step 6 — Commit gate
 
-`/deps edit` is commit-producing. Trigger the universal pre-commit branch gate via `requireCommittableBranch` and capture the `branch_gate_*` outcome row. Then prompt:
+`/deps edit` is commit-producing. Trigger the universal pre-commit branch gate via `requireCommittableBranch` — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row. Then prompt:
 
 ```
 Apply commit "chore(specs): edit deps entry <name>"? [y / n / edit]
@@ -267,7 +267,7 @@ On decline (`No`):
 
 ### Step 4 — Commit gate (only on confirmation)
 
-`/deps delete` (confirmed branch) is commit-producing. Trigger the universal pre-commit branch gate via `requireCommittableBranch` and capture the `branch_gate_*` outcome row. Then prompt:
+`/deps delete` (confirmed branch) is commit-producing. Trigger the universal pre-commit branch gate via `requireCommittableBranch` — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row. Then prompt:
 
 ```
 Apply commit "chore(specs): delete deps entry <name>"? [y / n / edit]

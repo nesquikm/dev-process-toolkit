@@ -552,7 +552,7 @@ describe("AC-STE-587.8 — no new probe, leg or key", () => {
   test("CANONICAL_CAPABILITY_KEYS.length is 47", () => {
     // 45 when this suite landed; 47 since M_0c14d0's declared registration of
     // the design-reference hand-off XOR pair. STE-587 registers none itself.
-    expect(CANONICAL_CAPABILITY_KEYS.length).toBe(49); // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49.
+    expect(CANONICAL_CAPABILITY_KEYS.length).toBe(50); // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49. // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok registered, 49 -> 50.
   });
 
   test("SMOKE_LEGS.length is 3", () => {

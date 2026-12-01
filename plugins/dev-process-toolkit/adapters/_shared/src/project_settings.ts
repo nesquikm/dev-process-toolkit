@@ -42,7 +42,7 @@ export const SETTINGS_FILE = "specs/settings.yaml";
 const MODE_DEFAULTED = new WeakSet<object>();
 
 /** Dotted paths of the keys with no v2.101.4 reader (the AC-STE-706.12 `new` rows). */
-export const NEW_KEYS: readonly string[] = ["close_out.upgrade_offer", "tracking.gate_outcomes", "tracking.tool_calls", "tracking.review_findings", "retro", "optimizations.gate_commands", "verification.test_commands", "release.mode"];
+export const NEW_KEYS: readonly string[] = ["close_out.upgrade_offer", "tracking.gate_outcomes", "tracking.tool_calls", "tracking.review_findings", "retro", "optimizations.gate_commands", "verification.test_commands", "release.mode", "branching.trunk_ok_types"];
 
 /** STE-775: the three retro metrics `retro.priority` orders, and their default order. */
 export const RETRO_METRICS = ["waste", "tokens", "time"] as const;
@@ -68,6 +68,7 @@ export interface ProjectSettings {
   retro: { enabled: boolean; priority: RetroMetric[] };
   release: { files: unknown[]; mode?: ReleaseMode };
   video: { config: VideoConfig | null; style: VideoStyle | null };
+  branching: { trunk_ok_types: string[] };
   optimizations: Record<string, unknown>;
 }
 
@@ -232,6 +233,7 @@ function defaults(): ProjectSettings {
     retro: { enabled: false, priority: [...DEFAULT_RETRO_PRIORITY] },
     release: { files: [] },
     video: { config: null, style: null },
+    branching: { trunk_ok_types: ["ci"] },
     optimizations: Object.fromEntries(OPTIMIZATION_KEYS.map((k) => [k, "run"])),
   };
 }
@@ -253,6 +255,7 @@ const TOP_KEYS = [
   "retro",
   "release",
   "video",
+  "branching",
   "optimizations",
 ] as const;
 // A function, not a const: `CANONICAL_KEYS` may still be uninitialised while an
@@ -330,6 +333,7 @@ export function settingsKeyOrder(path: string): readonly string[] {
     release: ["mode", "files"],
     "release.files[]": RELEASE_ENTRY_KEYS,
     video: ["config", "style"],
+    branching: ["trunk_ok_types"],
     optimizations: OPTIMIZATION_KEYS,
   };
   return orders[path] ?? [];
@@ -390,6 +394,29 @@ export function checkRetroPriority(v: unknown): void {
     v.length === RETRO_METRICS.length &&
     RETRO_METRICS.every((m) => v.filter((x) => x === m).length === 1);
   if (!ok) throw shapeError("retro.priority", `must list ${RETRO_METRICS.join(", ")}, each exactly once, in any order`);
+}
+
+/** STE-900: the Conventional Commits types, in the commit-msg hook's `cc_re` order. */
+export const CONVENTIONAL_COMMIT_TYPES: readonly string[] = ["feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert"];
+
+/** AC-STE-900.5: `branching.trunk_ok_types` — a non-empty, duplicate-free list drawn from the 11 types, holding `ci`. */
+export function checkTrunkOkTypes(v: unknown): void {
+  const path = "branching.trunk_ok_types";
+  const refuse = (reason: string): never => {
+    throw new SettingsShapeError(
+      `${SETTINGS_FILE}: \`${path}\` ${reason}`,
+      `set \`${path}\` to a list drawn from ${CONVENTIONAL_COMMIT_TYPES.join(", ")} (case-sensitive, no duplicates); \`ci\` is required.`,
+      `file=${SETTINGS_FILE}, key=${path}`,
+    );
+  };
+  if (!Array.isArray(v)) refuse("must be a list");
+  const list = v as unknown[];
+  if (list.length === 0) refuse("must not be empty");
+  for (const t of list) {
+    if (typeof t !== "string" || !CONVENTIONAL_COMMIT_TYPES.includes(t)) refuse(`holds \`${String(t)}\`, which is not a Conventional Commits type`);
+  }
+  if (new Set(list).size !== list.length) refuse("must not list a type twice");
+  if (!list.includes("ci")) refuse("must contain `ci`");
 }
 
 function validateBinding(v: unknown, path: string): void {
@@ -542,6 +569,11 @@ const SECTION_VALIDATORS: Record<SectionKey, (v: unknown) => void> = {
   },
   release: validateRelease,
   video: (v) => closeKeys(requireMap(v, "video"), "video", settingsKeyOrder("video")),
+  branching: (v) => {
+    const br = requireMap(v, "branching");
+    closeKeys(br, "branching", settingsKeyOrder("branching"));
+    if ("trunk_ok_types" in br) checkTrunkOkTypes(br.trunk_ok_types);
+  },
   // STE-723: the knob name is closed here; the value is graded by validateOptimizations.
   optimizations: (v) => closeKeys(requireMap(v, "optimizations"), "optimizations", settingsKeyOrder("optimizations")),
 };
@@ -628,6 +660,7 @@ function buildSection<K extends SectionKey>(parsed: Record<string, unknown>, sec
           video.style === undefined ? null : delegateVideo("video.style", () => parseVideoStyle(JSON.stringify(video.style))),
       };
     },
+    branching: () => ({ ...d.branching, ...(isObj(parsed.branching) ? parsed.branching : {}) }) as ProjectSettings["branching"],
     optimizations: () => ({ ...d.optimizations, ...(isObj(parsed.optimizations) ? parsed.optimizations : {}) }),
   };
   return built[section]() as ProjectSettings[K];
@@ -649,6 +682,7 @@ export function loadFromSettingsFile(projectRoot: string): ProjectSettings {
     retro: buildSection(parsed, "retro"),
     release: buildSection(parsed, "release"),
     video: buildSection(parsed, "video"),
+    branching: buildSection(parsed, "branching"),
     optimizations: buildSection(parsed, "optimizations"),
   };
 }
@@ -702,6 +736,7 @@ function loadLegacy(projectRoot: string): ProjectSettings {
     retro: defaults().retro,
     release: loadLegacySection(projectRoot, "release"),
     video: loadLegacySection(projectRoot, "video"),
+    branching: defaults().branching,
     optimizations: defaults().optimizations,
   };
 }

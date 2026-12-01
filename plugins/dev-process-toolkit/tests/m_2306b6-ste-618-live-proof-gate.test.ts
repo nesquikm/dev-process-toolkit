@@ -1234,7 +1234,15 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
   // base and void their own pins. The freeze is exactly {9, 91, 151, 163, 265};
   // a sixth line needs a fresh ruling.
   const SHIP_SETTINGS_HOME_LINES = [9, 151, 163] as const;
-  const SHIP_PERMITTED = [SHIP_PERMITTED_LINE, SHIP_EPIC_CLOSE_LINE, ...SHIP_SETTINGS_HOME_LINES];
+  // RULING (STE-900, M_41a038, operator 2026-12-01): base line 200 (live 204, below the
+  // two admitted regions above step 1) is step 7's universal pre-commit branch gate
+  // sentence, rewritten in place to pass the effective `trunkOkTypes` list from
+  // `trunk_ok.ts` (AC-STE-900.8). Admitted as these exact bytes only, never a range:
+  // the freeze is exactly {9, 91, 151, 163, 200, 265}; a seventh line needs a fresh ruling.
+  const SHIP_TRUNK_OK_GATE_LINE = 200;
+  const SHIP_TRUNK_OK_GATE_TEXT =
+    "**Universal pre-commit branch gate (STE-228):** it runs FIRST, with the effective `trunkOkTypes` list from `trunk_ok.ts`, before the rewrites below put a single byte on disk — the write depends on nothing this gate produces, so ordering it after would leave a declined run with bumped files it cannot take back. Call `requireCommittableBranch({ commitType: \"chore\", proposedBranchName, currentBranch, isAutoMode, trunkOkTypes })` from `adapters/_shared/src/require_committable_branch.ts`, with `trunkOkTypes` set to the `trunk_ok_types:` list that `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` prints and `proposedBranchName` returned by `branchNameFor({ version })` from `skills/ship-milestone/branch_name_for.ts` (release shape → `release/v<X.Y.Z>`; collision-suffix per STE-228 AC-STE-228.11 is exceedingly rare for this skill). On `created` / `edited` the gate runs `git checkout -b <branchName>` so the release commit lands on the new branch; `declined` exits non-zero before any release file is rewritten — no release file is touched, nothing is staged, nothing is written, and the tree is left exactly as the run found it, so a re-run reads the un-bumped version at step 2 instead of double-bumping and inserting a second CHANGELOG section; `no-op` (off-trunk OR `commitType` in that effective list, which is `[\"ci\"]` unless `branching.trunk_ok_types` widens it) is silent. Auto-mode default-apply uses the `<dpt:auto-approve>v1</dpt:auto-approve>` marker per STE-226. See STE-228 § Branch-name canonical table for the full builder catalogue.";
+  const SHIP_PERMITTED = [SHIP_PERMITTED_LINE, SHIP_EPIC_CLOSE_LINE, ...SHIP_SETTINGS_HOME_LINES, SHIP_TRUNK_OK_GATE_LINE];
 
   // RULING (STE-670, M_1e0717, operator 2026-10-12): the ONE admitted new
   // region is the `### 9b. Explainer video offer` section, from its heading up
@@ -1421,6 +1429,9 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     expect(epic).toMatch(/^  3\. Update any external references/);
     expect(epic, "line 265 names closing the milestone Epic by its key").toContain("close the milestone Epic <P>-<N>");
     expect(epic, "and the sharing condition").toMatch(/spans_repos.*shared/);
+    // RULING (STE-900, M_41a038): the admitted gate line carries exactly its pinned bytes.
+    expect(shipAboveBase(now).split("\n")[SHIP_TRUNK_OK_GATE_LINE - 1], "base line 200 is the STE-900 gate sentence, exact bytes").toBe(SHIP_TRUNK_OK_GATE_TEXT);
+    expect(then.split("\n")[SHIP_TRUNK_OK_GATE_LINE - 1]!.startsWith("**Universal pre-commit branch gate (STE-228)."), "base line 200 was the gate sentence at the kickoff").toBe(true);
     const line = now.split("\n")[SHIP_PERMITTED_LINE - 1]!;
     expect(line).toMatch(/^4\. \*\*Sibling not provably idle\*\*/);
     expect(then.split("\n")[SHIP_PERMITTED_LINE - 1]).toMatch(/^4\. \*\*Sibling not provably idle\*\*/);

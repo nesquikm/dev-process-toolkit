@@ -184,7 +184,8 @@ const NAMED_DIFFERENCES: Record<string, { why: string; now: Out }> = {
     now: ok(json(["{", '  "enabled": false,', '  "priority": [', '    "waste",', '    "tokens",', '    "time"', "  ]", "}"])),
   },
   // Amended by AC-STE-723.15 (M_fd9a03): optimizations joins TOP_KEYS last.
-  nosuch: { why: "the Remedy: section list gains retro after close_out", now: notASection("nosuch", `${NOW_SECTIONS}, optimizations`) },
+  // Amended by AC-STE-900.3 (M_41a038): branching joins TOP_KEYS immediately before optimizations.
+  nosuch: { why: "the Remedy: section list gains retro after close_out", now: notASection("nosuch", `${NOW_SECTIONS}, branching, optimizations`) },
 };
 
 // Amended by AC-STE-723.15 (M_fd9a03): optimizations joins TOP_KEYS last.

@@ -20,7 +20,7 @@ import { join } from "node:path";
 // Amended by AC-STE-788.1 (M_870603): line 102's step-11 gate-check line is undone by undoSte788.
 // Amended by AC-STE-878.5 (M_43bc84): line 125's lens-read bullet is undone by undoSte878.
 // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): lines 270 and 282's matrix wording is undone by undoSte884 first.
-import { ADMITTED_INDEXES, LENS_READ_INDEX, LENS_READ_OLD, STEP_11_INDEX, STEP_11_OLD, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, STE_884_PROCEDURE_INDEX, STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD, STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD } from "./_m_5f3c43_ste738_implement_admissions";
+import { ADMITTED_INDEXES, LENS_READ_INDEX, LENS_READ_OLD, STEP_11_INDEX, STEP_11_OLD, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, STE_884_PROCEDURE_INDEX, STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD, STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD } from "./_m_5f3c43_ste738_implement_admissions";
 
 // Amended by AC-STE-774.4 (M_4daa6e): line 213 (index 212), Phase 3 step i, carries one exact append — the
 // record call gated on `review_findings: on`. Undone before the AC-STE-738.13 admissions; a line that does not
@@ -64,7 +64,10 @@ describe("AC-STE-738.4 — /implement SKILL.md is main's bytes", () => {
     // Amended by AC-STE-835.1 (M_d1e7b1): the STE-835 paragraph and Architecture Note move are undone first.
     // Amended by AC-STE-745.1 (M_d1e7b1): the STE-745 step-14 append is undone before everything.
     // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): the matrix-wording edits are undone first of all.
-    const s884 = undoSte884(body.split("\n"));
+    // RULING (STE-900, M_41a038, operator 2026-12-01): line 49's trunk-OK wording is undone before everything.
+    const s900 = undoSte900(body.split("\n"));
+    if ("error" in s900) return `REFUSED: ${s900.error}`;
+    const s884 = undoSte884(s900.lines);
     if ("error" in s884) return `REFUSED: ${s884.error}`;
     const s745 = undoSte745(s884.lines);
     if ("error" in s745) return `REFUSED: ${s745.error}`;

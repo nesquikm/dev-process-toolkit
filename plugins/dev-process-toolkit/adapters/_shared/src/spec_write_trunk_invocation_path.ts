@@ -21,6 +21,11 @@
 //
 // Every git fact a caller feeds the classifier is MEASURED off a real repo
 // through `observeTrunkGitState`, never asserted about text.
+//
+// Scope: this probe grades default-list runs only — the effective trunk-OK
+// list is `["ci"]`. A run whose commit type a project-widened
+// `branching.trunk_ok_types` list admits takes the on-trunk no-op
+// (`branch_gate_skipped_trunk_ok`) and is not a path this module models.
 
 // ---------------------------------------------------------------------------
 // The ordered control path.
