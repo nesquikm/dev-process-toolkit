@@ -969,6 +969,20 @@ export const SETTABLE_KEYS: readonly string[] = ["verification.verify_skill"];
 const FOREIGN_NOTE = `note: ${SETTINGS_FILE} ignored: not a toolkit settings file`;
 
 /**
+ * STE-896 — whether `key` names a real settings key, so the `set` refusal only
+ * calls hand-editing it supported when it is one (a typo is not).
+ */
+function isRecognisedSettingsKey(key: string): boolean {
+  // Walk the loader's own closed key sets (`settingsKeyOrder`): every segment must be a real key.
+  let parent = "";
+  for (const segment of key.split(".")) {
+    if (!settingsKeyOrder(parent).includes(segment)) return false;
+    parent = parent === "" ? segment : `${parent}.${segment}`;
+  }
+  return true;
+}
+
+/**
  * STE-710 — `set <dotted key> <value> <projectRoot>`. A settings-file tree gets
  * the write; a legacy or empty tree gets none (the caller writes the legacy
  * home); a both-homes tree and a key outside `SETTABLE_KEYS` refuse (NFR-10).
@@ -977,7 +991,8 @@ function runSet(key: string, value: string, projectRoot: string): string {
   if (!SETTABLE_KEYS.includes(key)) {
     throw new SettingsShapeError(
       `\`${key}\` is not a key the set verb writes`,
-      `set one of: ${SETTABLE_KEYS.join(", ")}; edit ${SETTINGS_FILE} by hand for any other key.`,
+      `set one of: ${SETTABLE_KEYS.join(", ")}; edit ${SETTINGS_FILE} by hand for any other key.` +
+        (isRecognisedSettingsKey(key) ? ` Hand-editing \`${key}\` in ${SETTINGS_FILE} is supported.` : ""),
       `key=${key}`,
     );
   }

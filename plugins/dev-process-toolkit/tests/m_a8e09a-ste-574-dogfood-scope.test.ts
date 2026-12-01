@@ -296,6 +296,8 @@ const GOLDEN_DEBT_MESSAGE = [
   `plan_ship_coherence: ${GOLDEN_DEBT_REASON}`,
   "Remedy: run the post-merge ship ceremony:",
   SHIP_CEREMONY_RECIPE,
+  // Amended by AC-STE-899.5 (M_8a3c35): the unshipped-debt golden re-based to the --parked remedy line.
+  "If new work superseded M_debt and it will never ship, park it instead: add `ship_state: parked` to the frontmatter of specs/plan/archive/M_debt.md (the field /spec-archive --parked writes at move time)",
   "Context: file=specs/plan/archive/M_debt.md, shipped_in=<absent>, probe=plan_ship_coherence",
 ].join("\n");
 
@@ -362,6 +364,17 @@ describe("AC-STE-574.2 — the diagnostic text is byte-identical", () => {
     // Non-vacuity: a run that collected nothing exits 0 too.
     expect(out, "the sibling run reported no passing tests at all").toMatch(/\b\d+ pass\b/);
     expect(out).not.toMatch(/^\s*0 pass\b/m);
+  });
+
+  // AC-STE-899.5 amends AC-STE-574.2's golden for the unshipped-debt kind only:
+  // the debt remedy ends with one conditional `--parked` line (AC-STE-899.4).
+  test("AC-STE-899.5 — the debt golden carries --parked between the ship recipe and Context:", () => {
+    const recipeAt = GOLDEN_DEBT_MESSAGE.indexOf(SHIP_CEREMONY_RECIPE);
+    const contextAt = GOLDEN_DEBT_MESSAGE.indexOf("\nContext:");
+    expect(recipeAt).toBeGreaterThan(-1);
+    expect(contextAt).toBeGreaterThan(recipeAt);
+    const between = GOLDEN_DEBT_MESSAGE.slice(recipeAt + SHIP_CEREMONY_RECIPE.length, contextAt);
+    expect(between, "GOLDEN_DEBT_MESSAGE is not re-based to the --parked remedy").toContain("--parked");
   });
 });
 

@@ -572,3 +572,37 @@ describe("regression — the shipped CLAUDE.md template does not trip probe #80"
     expect(PROBE_ID).toBe("runnability_declared");
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AC-STE-896.4 — the remedy says what a real run_cmd commits the author to
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("AC-STE-896.4 — probe #80's remedy names the blocking consequence and the verify_mode way out", () => {
+  /** The single `Remedy:` line of the violation message (legacy tree). */
+  async function remedyLine(): Promise<string> {
+    return withFixture(
+      { "package.json": PKG_DEV, "CLAUDE.md": managedClaudeMd() },
+      async (root) => {
+        const { message } = (await runRunnabilityDeclaredProbe(root)).violations[0]!;
+        const lines = message.split("\n").filter((l) => l.startsWith("Remedy: "));
+        expect(lines).toHaveLength(1);
+        return lines[0]!;
+      },
+    );
+  }
+
+  test("the Remedy line carries a blocking/mandatory clause", async () => {
+    expect(await remedyLine()).toMatch(/blocking|mandatory/i);
+  });
+
+  test("the Remedy line names the literal `verify_mode`", async () => {
+    expect(await remedyLine()).toContain("verify_mode");
+  });
+
+  test("the Remedy line still names `run_cmd`, `none` and `## Verification`", async () => {
+    const line = await remedyLine();
+    expect(line).toContain("run_cmd");
+    expect(line).toMatch(/`none`/);
+    expect(line).toContain("## Verification");
+  });
+});

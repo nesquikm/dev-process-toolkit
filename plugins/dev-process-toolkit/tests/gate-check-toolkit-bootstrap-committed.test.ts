@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -319,5 +319,216 @@ describe("AC-STE-139.5 — toolkit-bootstrap-committed runs clean on this repo's
     const repoRoot = join(pluginRoot, "..", "..");
     const report = await runToolkitBootstrapCommittedProbe(repoRoot);
     expect(report.violations).toEqual([]);
+  });
+});
+
+// STE-894 — probe #22 reads both porcelain status columns per line. A file
+// passes when every line for it is staged (A/M/R/C in the index column) with
+// a blank work-tree column; untracked and unstaged states still fail.
+
+function porcelain(cwd: string, file: string): string {
+  // Untrimmed on purpose — the leading column is the index state.
+  return execFileSync("git", ["status", "--porcelain", "--", file], {
+    cwd,
+    encoding: "utf-8",
+  });
+}
+
+function markerRepoWithCommittedClaudeMd(): { root: string; cleanup: () => void } {
+  return makeRepo({
+    initGit: true,
+    claudeMdContent: `${TOOLKIT_MARKER}\n\n# Project\n`,
+    commitClaudeMd: true,
+  });
+}
+
+describe("AC-STE-894.1 staged `A ` CLAUDE.md + FR file → pass", () => {
+  test("marker CLAUDE.md and specs/frs/X.md both staged as added, no later edit → 0 violations", async () => {
+    const ctx = makeRepo({
+      initGit: true,
+      claudeMdContent: `${TOOLKIT_MARKER}\n\n# Project\n`,
+      commitClaudeMd: false,
+      specsFiles: [{ path: "specs/frs/X.md", content: "---\ntitle: x\n---\n# x\n", commit: false }],
+    });
+    try {
+      git(ctx.root, "add", "CLAUDE.md", "specs/frs/X.md");
+      expect(porcelain(ctx.root, "CLAUDE.md")).toBe("A  CLAUDE.md\n");
+      expect(porcelain(ctx.root, "specs/frs/X.md")).toBe("A  specs/frs/X.md\n");
+      const report = await runToolkitBootstrapCommittedProbe(ctx.root);
+      expect(report.violations).toEqual([]);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+});
+
+describe("AC-STE-894.2 committed marker CLAUDE.md with a fully staged edit (`M `) → pass", () => {
+  test("edit staged, work tree matches index → 0 violations", async () => {
+    const ctx = markerRepoWithCommittedClaudeMd();
+    try {
+      writeFileSync(join(ctx.root, "CLAUDE.md"), `${TOOLKIT_MARKER}\n\n# Project (edited)\n`);
+      git(ctx.root, "add", "CLAUDE.md");
+      expect(porcelain(ctx.root, "CLAUDE.md")).toBe("M  CLAUDE.md\n");
+      const report = await runToolkitBootstrapCommittedProbe(ctx.root);
+      expect(report.violations).toEqual([]);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+});
+
+describe("AC-STE-894.3 untracked and unstaged states → exactly 1 violation", () => {
+  test("`??` untracked FR file → 1 violation", async () => {
+    const ctx = markerRepoWithCommittedClaudeMd();
+    try {
+      mkdirSync(join(ctx.root, "specs", "frs"), { recursive: true });
+      writeFileSync(join(ctx.root, "specs/frs/X.md"), "# x\n");
+      expect(porcelain(ctx.root, "specs/frs/X.md")).toBe("?? specs/frs/X.md\n");
+      const report = await runToolkitBootstrapCommittedProbe(ctx.root);
+      expect(report.violations.length).toBe(1);
+      expect(report.violations[0]!.note).toMatch(/specs\/frs\/X\.md/);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
+  test("` M` unstaged edit of CLAUDE.md → 1 violation", async () => {
+    const ctx = markerRepoWithCommittedClaudeMd();
+    try {
+      writeFileSync(join(ctx.root, "CLAUDE.md"), `${TOOLKIT_MARKER}\n\n# Project (edited)\n`);
+      expect(porcelain(ctx.root, "CLAUDE.md")).toBe(" M CLAUDE.md\n");
+      const report = await runToolkitBootstrapCommittedProbe(ctx.root);
+      expect(report.violations.length).toBe(1);
+      expect(report.violations[0]!.note).toMatch(/CLAUDE\.md/);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
+  test("`MM` staged edit plus a later unstaged edit → 1 violation", async () => {
+    const ctx = markerRepoWithCommittedClaudeMd();
+    try {
+      writeFileSync(join(ctx.root, "CLAUDE.md"), `${TOOLKIT_MARKER}\n\n# Project (edit 1)\n`);
+      git(ctx.root, "add", "CLAUDE.md");
+      writeFileSync(join(ctx.root, "CLAUDE.md"), `${TOOLKIT_MARKER}\n\n# Project (edit 2)\n`);
+      expect(porcelain(ctx.root, "CLAUDE.md")).toBe("MM CLAUDE.md\n");
+      const report = await runToolkitBootstrapCommittedProbe(ctx.root);
+      expect(report.violations.length).toBe(1);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
+  test("`AM` added file with a later unstaged edit → 1 violation", async () => {
+    const ctx = markerRepoWithCommittedClaudeMd();
+    try {
+      mkdirSync(join(ctx.root, "specs", "frs"), { recursive: true });
+      writeFileSync(join(ctx.root, "specs/frs/X.md"), "# x\n");
+      git(ctx.root, "add", "specs/frs/X.md");
+      writeFileSync(join(ctx.root, "specs/frs/X.md"), "# x (edited)\n");
+      expect(porcelain(ctx.root, "specs/frs/X.md")).toBe("AM specs/frs/X.md\n");
+      const report = await runToolkitBootstrapCommittedProbe(ctx.root);
+      expect(report.violations.length).toBe(1);
+      expect(report.violations[0]!.note).toMatch(/specs\/frs\/X\.md/);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
+  test("`D ` + `??` after `git rm --cached CLAUDE.md` → exactly 1 violation", async () => {
+    const ctx = markerRepoWithCommittedClaudeMd();
+    try {
+      git(ctx.root, "rm", "--cached", "-q", "CLAUDE.md");
+      expect(porcelain(ctx.root, "CLAUDE.md")).toBe("D  CLAUDE.md\n?? CLAUDE.md\n");
+      const report = await runToolkitBootstrapCommittedProbe(ctx.root);
+      expect(report.violations.length).toBe(1);
+      expect(report.violations[0]!.note).toMatch(/CLAUDE\.md/);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+});
+
+// The columns are printed raw, unquoted: AC-STE-894.6 keeps the pinned
+// `(status: ??)` message of AC-STE-709.15 byte-unchanged.
+describe("AC-STE-894.4 violation message carries the untrimmed status columns", () => {
+  test("unstaged edit reads as `(status:  M)`, not a trimmed `M`", async () => {
+    const ctx = markerRepoWithCommittedClaudeMd();
+    try {
+      writeFileSync(join(ctx.root, "CLAUDE.md"), `${TOOLKIT_MARKER}\n\n# Project (edited)\n`);
+      const report = await runToolkitBootstrapCommittedProbe(ctx.root);
+      expect(report.violations.length).toBe(1);
+      expect(report.violations[0]!.message).toContain("(status:  M)");
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
+  test("staged-then-edited reads as `(status: MM)`, distinct from the unstaged `(status:  M)`", async () => {
+    const ctx = markerRepoWithCommittedClaudeMd();
+    try {
+      writeFileSync(join(ctx.root, "CLAUDE.md"), `${TOOLKIT_MARKER}\n\n# Project (edit 1)\n`);
+      git(ctx.root, "add", "CLAUDE.md");
+      writeFileSync(join(ctx.root, "CLAUDE.md"), `${TOOLKIT_MARKER}\n\n# Project (edit 2)\n`);
+      const report = await runToolkitBootstrapCommittedProbe(ctx.root);
+      expect(report.violations.length).toBe(1);
+      expect(report.violations[0]!.message).toContain("(status: MM)");
+      expect(report.violations[0]!.message).not.toContain("(status:  M)");
+    } finally {
+      ctx.cleanup();
+    }
+  });
+});
+
+describe("AC-STE-894.5 docs say staged-and-clean passes and state stage → /gate-check → commit", () => {
+  const read = (...p: string[]) => readFileSync(join(pluginRoot, ...p), "utf-8");
+  const section = (text: string, start: RegExp, end: RegExp): string => {
+    const from = text.search(start);
+    expect(from).toBeGreaterThanOrEqual(0);
+    const rest = text.slice(text.indexOf("\n", from) + 1);
+    const to = rest.search(end);
+    return to < 0 ? rest : rest.slice(0, to);
+  };
+  // One sentence that names both "staged" and "pass".
+  const STAGED_PASSES = /[^.\n]*\bstaged\b[^.\n]*\bpass(es)?\b|[^.\n]*\bpass(es)?\b[^.\n]*\bstaged\b/i;
+  // One line that orders stage, then /gate-check, then commit.
+  const ORDER = /\bstage\b[^\n]*?\/(dev-process-toolkit:)?gate-check\b[^\n]*?\bcommit\b/i;
+
+  test("gate-check SKILL.md entry 22 says staged-and-clean passes", () => {
+    const entry = read("skills", "gate-check", "SKILL.md")
+      .split("\n")
+      .find((l) => l.startsWith("22. "));
+    expect(entry).toBeString();
+    expect(entry!).toMatch(STAGED_PASSES);
+  });
+
+  test("setup-reference probe #22 paragraph says staged-and-clean passes", () => {
+    const para = read("docs", "setup-reference.md")
+      .split("\n")
+      .find((l) => /gate-check #22/.test(l));
+    expect(para).toBeString();
+    expect(para!).toMatch(STAGED_PASSES);
+  });
+
+  test("setup-reference Step 8b states the order stage → /gate-check → commit", () => {
+    const s = section(read("docs", "setup-reference.md"), /^## Step 8b\b/m, /^## /m);
+    expect(s).toMatch(ORDER);
+  });
+
+  test("spec-write SKILL.md §7a states the order stage → /gate-check → commit", () => {
+    const s = section(read("skills", "spec-write", "SKILL.md"), /^### 7a\./m, /^###? /m);
+    expect(s).toMatch(ORDER);
+  });
+});
+
+// Fix round 1: the setup skill's own probe #22 mention says staged-and-clean passes.
+describe("STE-894 — skills/setup/SKILL.md describes probe #22 as letting staged-and-clean files pass", () => {
+  test("the #22 mention in the setup skill names the staged-and-clean pass", () => {
+    const text = readFileSync(join(import.meta.dir, "..", "skills", "setup", "SKILL.md"), "utf-8");
+    const at = text.indexOf("`toolkit-bootstrap-committed` (#22,");
+    expect(at).toBeGreaterThan(-1);
+    const mention = text.slice(at, text.indexOf(")", at) + 1);
+    expect(mention).toMatch(/staged[^)]*pass/i);
+    expect(mention).not.toMatch(/hard-fails on uncommitted toolkit-managed CLAUDE\.md\)/);
   });
 });

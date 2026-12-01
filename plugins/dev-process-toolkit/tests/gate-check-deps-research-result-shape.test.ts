@@ -296,3 +296,75 @@ describe("deps_research_result_shape — message shape", () => {
     }
   });
 });
+
+// -----------------------------------------------------------------------------
+// STE-898 AC-STE-898.3 / .4 — a JSON-escaped persisted block is decoded
+// before the parser grades it; the shared parser itself stays strict.
+// -----------------------------------------------------------------------------
+
+describe("deps_research_result_shape — escaped persisted block (STE-898)", () => {
+  test("quoted escaped form (JSON.stringify of a canonical block) → no violations", () => {
+    const { root, cleanup } = makeFixture([
+      { ulid: "01H8Q2", content: JSON.stringify(canonicalBlock()) },
+    ]);
+    try {
+      const report = runDepsResearchResultShapeProbe(root);
+      expect(report.violations).toEqual([]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("bare escaped form (outer quotes dropped) → no violations", () => {
+    const { root, cleanup } = makeFixture([
+      { ulid: "01H8B2", content: JSON.stringify(canonicalBlock()).slice(1, -1) },
+    ]);
+    try {
+      const report = runDepsResearchResultShapeProbe(root);
+      expect(report.violations).toEqual([]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("escaped block with sections out of order → single order violation naming the heading", () => {
+    const content = [
+      DEPS_RESEARCH_BANNER,
+      FENCE_OPEN,
+      DEPS_RESEARCH_SECTIONS[1], // out of order — should be section[0]
+      "- (none found)",
+      DEPS_RESEARCH_SECTIONS[0],
+      "- (none found)",
+      DEPS_RESEARCH_SECTIONS[2],
+      "- (none found)",
+      FENCE_CLOSE,
+      "",
+    ].join("\n");
+    const { root, cleanup } = makeFixture([
+      { ulid: "01H8O2", content: JSON.stringify(content) },
+    ]);
+    try {
+      const report = runDepsResearchResultShapeProbe(root);
+      expect(report.violations.length).toBe(1);
+      const v = report.violations[0]!;
+      expect(v.reason).toMatch(/order/i);
+      expect(v.reason).toContain(DEPS_RESEARCH_SECTIONS[1]!);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("escaped file with no fence at all → still `missing opening fence`", () => {
+    const content = JSON.stringify(
+      [DEPS_RESEARCH_BANNER, DEPS_RESEARCH_SECTIONS[0], "- (none found)", ""].join("\n"),
+    );
+    const { root, cleanup } = makeFixture([{ ulid: "01H8N2", content }]);
+    try {
+      const report = runDepsResearchResultShapeProbe(root);
+      expect(report.violations.length).toBe(1);
+      expect(report.violations[0]!.reason).toMatch(/missing opening fence/);
+    } finally {
+      cleanup();
+    }
+  });
+});

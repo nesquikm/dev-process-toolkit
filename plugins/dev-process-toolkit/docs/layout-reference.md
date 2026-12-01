@@ -109,7 +109,7 @@ The read-side parser is `readTokenStatsConfig` in `adapters/_shared/src/token_st
 ### `/spec-archive`
 - Shared code path with `/implement` Phase 4: `git mv` + frontmatter flip.
 - Argument can be a ULID (direct) or `M<N>` (milestone-group; archives all FRs where `milestone == M<N>`). The milestone-group case produces N moves in one commit.
-- `--parked` additionally writes `ship_state: parked` into the plan's frontmatter during the flip (the opt-out the `plan_ship_coherence` gate probe reads); see `skills/spec-archive/SKILL.md` for the flag + exit hints.
+- `--parked` additionally writes `ship_state: parked` into the plan's frontmatter during the flip (the opt-out the `plan_ship_coherence` gate probe reads); see `skills/spec-archive/SKILL.md` for the flag + exit hints. A plan already archived unshipped is parked by adding `ship_state: parked` to its frontmatter by hand, the one write to an archived plan sanctioned after the move.
 
 ### `/ship-milestone`
 - `--partial` additionally writes `ship_partial: true` beside `shipped_in:` in the plan's frontmatter during the release stamp (the downgrade the `plan_ship_coherence` gate probe reads for a sibling holding no plan); see `skills/ship-milestone/SKILL.md` for the flag + the sibling refusal.
@@ -149,7 +149,7 @@ Tracker-less races (two devs committing locks on separate branches without fetch
 
 Once a milestone ships, its FRs and plan are archived, but the branch may not have merged yet. A bug found in that window gets its own milestone: run `/spec-write --bug` on the same branch to open a new milestone, implement it, and ship it as the next patch release.
 
-Archived FRs and plans stay frozen. Do not reopen them, and do not write a new FR into `specs/frs/archive/` — writing there skips every check on active FRs, so the fix would ship with no gate looking at it.
+Archived FRs and plans stay frozen, apart from the hand-added `ship_state: parked` that parks an already-archived unshipped plan. Do not reopen them, and do not write a new FR into `specs/frs/archive/` — writing there skips every check on active FRs, so the fix would ship with no gate looking at it.
 
 ## Test fixtures
 

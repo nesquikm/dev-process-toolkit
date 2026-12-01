@@ -21,6 +21,7 @@
 import { type Stats, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { scratchRoot } from "./dpt_paths";
+import { decodePersistedResearchBlock } from "./research_result_decode";
 
 export type Severity = "error" | "warning";
 
@@ -108,6 +109,7 @@ function scanResultFile(
   } catch {
     return [];
   }
+  content = decodePersistedResearchBlock(content, FENCE_OPEN);
   const lines = content.split("\n");
   if (lines.length > 0 && lines[lines.length - 1] === "") {
     // trailing newline is conventional; drop the synthetic empty entry

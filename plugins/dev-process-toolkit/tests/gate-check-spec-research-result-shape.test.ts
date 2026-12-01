@@ -512,3 +512,78 @@ describe("ordered prose — the token colon touches its token bullets", () => {
     expect(after).not.toMatch(/^\s*(?:[-*]\s|[^\n]{0,80}⇒\s*\*\*MUST emit)/);
   });
 });
+
+// -----------------------------------------------------------------------------
+// STE-898 AC-STE-898.2 / .4 — a JSON-escaped persisted block is decoded
+// before the probe grades it; a block wrong after decoding still fails.
+// -----------------------------------------------------------------------------
+
+describe("spec_research_result_shape — escaped persisted block (STE-898)", () => {
+  test("quoted escaped form (JSON.stringify of a canonical block) → no violations", () => {
+    const { root, cleanup } = makeFixture([
+      { ulid: "01H8Q1", content: JSON.stringify(canonicalBlock()) },
+    ]);
+    try {
+      const report = runSpecResearchResultShapeProbe(root);
+      expect(report.violations).toEqual([]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("bare escaped form (outer quotes dropped) → no violations", () => {
+    const { root, cleanup } = makeFixture([
+      { ulid: "01H8B1", content: JSON.stringify(canonicalBlock()).slice(1, -1) },
+    ]);
+    try {
+      const report = runSpecResearchResultShapeProbe(root);
+      expect(report.violations).toEqual([]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("escaped block with sections out of order → heading-order violation", () => {
+    const content = [
+      SPEC_RESEARCH_BANNER,
+      "```spec-research-result",
+      "## Prior Decisions", // out-of-order
+      "- (none found)",
+      "## Related FRs",
+      "- (none found)",
+      "## Reusable ACs / Patterns",
+      "- (none found)",
+      "```",
+      "",
+    ].join("\n");
+    const { root, cleanup } = makeFixture([
+      { ulid: "01H8O1", content: JSON.stringify(content) },
+    ]);
+    try {
+      const report = runSpecResearchResultShapeProbe(root);
+      const offenders = report.violations.filter((v) =>
+        /heading at this position/i.test(v.reason),
+      );
+      expect(offenders.length).toBeGreaterThan(0);
+      expect(offenders[0]!.reason).toContain("## Prior Decisions");
+      expect(offenders[0]!.reason).toContain("expected `## Related FRs`");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("escaped file with no fence at all → still `missing opening fence`", () => {
+    const content = JSON.stringify(
+      [SPEC_RESEARCH_BANNER, "## Related FRs", "- (none found)", ""].join("\n"),
+    );
+    const { root, cleanup } = makeFixture([{ ulid: "01H8N1", content }]);
+    try {
+      const report = runSpecResearchResultShapeProbe(root);
+      expect(
+        report.violations.some((v) => /missing opening fence/.test(v.reason)),
+      ).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+});
