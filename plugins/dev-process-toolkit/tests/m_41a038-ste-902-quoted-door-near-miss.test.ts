@@ -68,6 +68,13 @@ const MENTION_ROWS: Array<{ label: string; command: string }> = [
     command: `git commit -F - <<'X'\nfix: a thing\n\nrun bun run ${D} gate-check . first\nbun run ${D} gate-check .\nX`,
   },
   { label: "cd prefix, then echo with `\"$PWD\"`", command: `cd /srv && echo bun run ${D} gate-check "$PWD"` },
+  // Fix round 1 (supervisor review): a substitution inside an unquoted `#` comment runs nothing.
+  { label: "`#` comment quoting a backtick call after git status", command: `git status # was: \`bun run ${D} gate-check .\`` },
+  { label: "`#` comment holding a backtick call", command: `true # \`bun run ${D} gate-check .\`` },
+  { label: "`#` comment holding a double-quoted `$(…)`", command: `true # "$(bun run ${D} gate-check .)"` },
+  { label: "`#` comment holding a bare `$(…)`", command: `true # $(bun run ${D} gate-check .)` },
+  { label: "a `#` comment line with a backtick call, then git status", command: `# \`bun run ${D} gate-check .\`\ngit status` },
+  { label: "git status, then a `#` comment line with `$(…)`", command: `git status\n# then: $(bun run ${D} gate-check .)` },
 ];
 
 const catHeredocRow = MENTION_ROWS.find((r) => r.label === "cat heredoc body")!;
@@ -176,6 +183,26 @@ describe("AC-STE-902.1 — a command that only mentions the call is no near miss
       expect(gateReceiptNearMiss(row.command, GATE)).toBeNull();
     });
   }
+
+  test("GUARD: a real `$(…)` run before the `#` is still a near miss", () => {
+    const cmd = `x=$(bun run ${D} gate-check .) # note`;
+    expect([gateReceiptNearMiss(cmd), gateReceiptNearMiss(cmd, GATE)]).toEqual(["commandSubstitution", "commandSubstitution"]);
+  });
+
+  test("GUARD: a real run followed by a trailing `#` comment is still a near miss", () => {
+    const cmd = `bun run "${D}" gate-check "$PWD" # note`;
+    expect([gateReceiptNearMiss(cmd), gateReceiptNearMiss(cmd, GATE)]).toEqual(["variable", "variable"]);
+  });
+
+  // The near miss stays; the construct is the first by position (`#` mid-word is a refused character).
+  test("GUARD: a `#` inside a word or a quote opens no comment", () => {
+    const rows = [
+      `x=a#b$(bun run ${D} gate-check .)`,
+      `echo "a # b" $(bun run ${D} gate-check .)`,
+      `echo 'a # b' $(bun run ${D} gate-check .)`,
+    ];
+    expect(rows.map((c) => gateReceiptNearMiss(c, GATE))).toEqual(["comment", "commandSubstitution", "commandSubstitution"]);
+  });
 
   test("GUARD (already null before the fix): the fully quoted `echo \"bun run D gate-check .\"` stays null", () => {
     const cmd = `echo "bun run ${D} gate-check ."`;
@@ -313,6 +340,11 @@ describe("AC-STE-902.6 — widenings and the accepted loss", () => {
     },
     { label: "backslash-newline continuation", command: `bun run ${D} \\\ngate-check "$PWD"`, expected: "backslash" },
     { label: "ACCEPTED LOSS: bash fed a heredoc", command: `bash <<'X'\nbun run ${D} gate-check ${ABS}\nX`, expected: null },
+    {
+      label: "ACCEPTED LOSS: `$(…)` in an unquoted heredoc body",
+      command: `cat <<EOF\n$(bun run ${D} gate-check ${ABS})\nEOF`,
+      expected: null,
+    },
   ];
   for (const row of rows) {
     test(`${row.label} → ${row.expected}`, () => {
@@ -390,9 +422,10 @@ describe("AC-STE-902.8 — announcesGateReceipt verdicts are unchanged", () => {
     ]).toEqual([false, false, false, false, false, false, false, true, true]);
   });
 
-  test("tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts carries no edit against HEAD", () => {
+  // Against the milestone base, not HEAD: a committed edit must still red this row.
+  test("tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts carries no edit against the base a96eb3da", () => {
     const r = Bun.spawnSync(
-      ["git", "-C", PLUGIN_ROOT, "diff", "--quiet", "HEAD", "--", "tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts"],
+      ["git", "-C", PLUGIN_ROOT, "diff", "--quiet", "a96eb3da", "--", "tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts"],
       { stdout: "pipe", stderr: "pipe" },
     );
     expect({ exit: r.exitCode, stderr: r.stderr.toString() }).toEqual({ exit: 0, stderr: "" });

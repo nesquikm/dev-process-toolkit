@@ -55,7 +55,7 @@ const TDD_SUBJECT = gateSubject("tdd");
 
 /** The reason texts, read here as literals from the FR's Technical Design. */
 const NOT_NORMAL_TEXT = "a `cd` directory that is not an absolute path in normal form";
-const MISSING_TEXT = "a `cd` directory that did not exist when the hook read it";
+const MISSING_TEXT = "a `cd` directory that did not exist, or was not a directory, when the hook read it";
 const REASON_TEXT: Record<string, string> = { cdDirNotNormal: NOT_NORMAL_TEXT, cdDirMissing: MISSING_TEXT };
 
 const NON_PLAIN = /non-?plain/i;
@@ -424,9 +424,9 @@ describe("AC-STE-903.7 — a valid cd plus `\"$PWD\"` gives variable", () => {
     expect(gateReceiptNearMiss(`cd ${E} && bun run "${D}" gate-check "$PWD"`)).toBe("variable");
   });
 
-  test("tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts carries no edit against HEAD", () => {
+  test("tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts carries no edit against a96eb3da", () => {
     const r = Bun.spawnSync(
-      ["git", "-C", PLUGIN_ROOT, "diff", "--quiet", "HEAD", "--", "tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts"],
+      ["git", "-C", PLUGIN_ROOT, "diff", "--quiet", "a96eb3da", "--", "tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts"],
       { stdout: "pipe", stderr: "pipe" },
     );
     expect({ exit: r.exitCode, stderr: r.stderr.toString() }).toEqual({ exit: 0, stderr: "" });
@@ -473,9 +473,9 @@ describe("AC-STE-903.9 — the construct set is unchanged and the cd reasons liv
     });
   });
 
-  test("tests/m_4e7874-ste-875-names-the-construct.test.ts (AC-STE-875.2) carries no edit against HEAD", () => {
+  test("tests/m_4e7874-ste-875-names-the-construct.test.ts (AC-STE-875.2) carries no edit against a96eb3da", () => {
     const r = Bun.spawnSync(
-      ["git", "-C", PLUGIN_ROOT, "diff", "--quiet", "HEAD", "--", "tests/m_4e7874-ste-875-names-the-construct.test.ts"],
+      ["git", "-C", PLUGIN_ROOT, "diff", "--quiet", "a96eb3da", "--", "tests/m_4e7874-ste-875-names-the-construct.test.ts"],
       { stdout: "pipe", stderr: "pipe" },
     );
     expect({ exit: r.exitCode, stderr: r.stderr.toString() }).toEqual({ exit: 0, stderr: "" });
@@ -498,6 +498,9 @@ const TWIN_ROWS: Array<{ label: string; command: () => string; expected: string 
     expected: "variable",
   },
   { label: "valid cd + plain call + a trailing line break", command: () => `cd ${E} && ${plain(ABS)}\n`, expected: "newline" },
+  // Fix round 1 (supervisor review): a later line break never overrides an earlier construct.
+  { label: "valid cd + plain call + `| tee x`, then a line break", command: () => `cd ${E} && ${plain(ABS)} | tee x\necho`, expected: "pipe" },
+  { label: "valid cd + plain call + a heredoc", command: () => `cd ${E} && ${plain(ABS)} <<EOF\nhi\nEOF`, expected: "redirection" },
   { label: "`cd <existing dir with *> && <plain>`", command: () => `cd ${GLOBDIR} && ${plain(ABS)}`, expected: "glob" },
 ];
 
