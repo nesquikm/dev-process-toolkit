@@ -297,7 +297,7 @@ const GOLDEN_DEBT_MESSAGE = [
   "Remedy: run the post-merge ship ceremony:",
   SHIP_CEREMONY_RECIPE,
   // Amended by AC-STE-899.5 (M_8a3c35): the unshipped-debt golden re-based to the --parked remedy line.
-  "If new work superseded M<N> and it will never ship, retire it instead: /spec-archive M<N> --parked",
+  "If new work superseded M<N> and it will never ship, park it instead: add `ship_state: parked` to the frontmatter of specs/plan/archive/M_debt.md (the field /spec-archive --parked writes at move time)",
   "Context: file=specs/plan/archive/M_debt.md, shipped_in=<absent>, probe=plan_ship_coherence",
 ].join("\n");
 

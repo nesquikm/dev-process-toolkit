@@ -57,3 +57,14 @@ describe("AC-STE-899.3 — /spec-archive says --parked covers a superseded miles
     );
   });
 });
+
+describe("STE-899 — /spec-write does not claim an active plan is reported as debt", () => {
+  test("the supersede sentence says the debt report starts once the plan is archived unshipped", () => {
+    const text = SKILL("spec-write");
+    expect(text).not.toMatch(/leaving it active to be reported as unshipped debt/);
+    expect(text).toMatch(/archived unshipped/);
+  });
+  test("/spec-archive names the hand write that parks an already-archived plan", () => {
+    expect(SKILL("spec-archive")).toMatch(/already archived[^.]*ship_state: parked/);
+  });
+});

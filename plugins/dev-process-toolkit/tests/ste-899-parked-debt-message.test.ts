@@ -82,3 +82,21 @@ describe("AC-STE-899.4 — unshipped-debt remedy ends with a conditional --parke
     expect(doc).toContain("```text\n" + SHIP_CEREMONY_RECIPE + "\n```");
   });
 });
+
+// Fix round 1: the debt fires only for an already-archived plan, where /spec-archive cannot run,
+// so the remedy names the write that works there.
+describe("STE-899 — the debt remedy names what works for an already-archived plan", () => {
+  test("the --parked line tells the operator to add `ship_state: parked` to the archived plan", async () => {
+    const fx = makeFixture(CHANGELOG_TWO_RELEASES);
+    try {
+      writePlan(fx.archiveDir, "M100.md");
+      const message = (await runPlanShipCoherenceProbe(fx.root)).violations[0]!.message;
+      const line = message.split("\n").find((l) => l.includes("--parked")) ?? "";
+      expect(line).toContain("ship_state: parked");
+      expect(line).toContain("specs/plan/archive/M100.md");
+      expect(line).not.toMatch(/retire it instead: \/spec-archive/);
+    } finally {
+      fx.cleanup();
+    }
+  });
+});
