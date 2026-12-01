@@ -629,3 +629,17 @@ describe("STE-893 — a near miss names only the refusing gate's own front-door 
     expect(gateReceiptNearMiss(tddCall)).toBe("variable");
   });
 });
+
+// Fix round 1: the shipped skills spell the door through the plugin-root variable.
+describe("STE-893 — a plugin-root spelling of the door is still read as a near miss", () => {
+  const doorTail = FRONT_DOOR.slice(PLUGIN_ROOT.length); // "/adapters/_shared/src/gate_receipt.ts"
+  for (const spelling of ["${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT"]) {
+    test(`bun run "${spelling}…" gate-check "$PWD" → exit 2, names a \`$\` variable`, async () => {
+      const r = await gateRowFor(`bun run "${spelling}${doorTail}" gate-check "$PWD"`);
+      expect(
+        { exit: r.exitCode, nothingRead: NOTHING_READ.test(r.stderr), sentence: NON_PLAIN.test(r.stderr), namesVariable: r.stderr.includes(VARIABLE) },
+        show(r),
+      ).toEqual({ exit: 2, nothingRead: true, sentence: true, namesVariable: true });
+    });
+  }
+});

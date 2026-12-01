@@ -27,7 +27,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { receiptsDir } from "./dpt_paths";
 import { nfr10Message } from "./dpt_version";
-import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
+import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, OWN_PLUGIN_ROOT, pluginRootVarAt, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
 import { isToolkitManaged } from "./toolkit_managed";
 import { dptGitignorePath, writeDptGitignore } from "./setup/dpt_gitignore";
 import { announceReceipt, oneLine, readSessionReceipts, receiptDigest, writeReceipt } from "./tracker_receipts";
@@ -120,7 +120,12 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
   return null;
 }
 
-/** The words of a command, quotes removed, split on blanks and unquoted operators. */
+/**
+ * The words of a command, quotes removed, split on blanks and unquoted operators.
+ * The plugin-root variable is expanded the way `simpleCommandWords` expands it
+ * (bare or inside double quotes), so the door the shipped skills spell through
+ * `${CLAUDE_PLUGIN_ROOT}` is still recognised as this front door.
+ */
 function nearMissWords(text: string): string[] {
   const words: string[] = [];
   let cur: string | null = null;
@@ -128,12 +133,28 @@ function nearMissWords(text: string): string[] {
     if (cur !== null) words.push(cur);
     cur = null;
   };
+  const expand = (body: string): string => {
+    let out = "";
+    for (let j = 0; j < body.length; j++) {
+      const v = body[j] === "$" ? pluginRootVarAt(body, j) : null;
+      if (v !== null) {
+        out += OWN_PLUGIN_ROOT;
+        j += v.length - 1;
+      } else out += body[j];
+    }
+    return out;
+  };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
-    if (ch === "'" || ch === '"') {
+    const rootVar = ch === "$" ? pluginRootVarAt(text, i) : null;
+    if (rootVar !== null) {
+      cur = (cur ?? "") + OWN_PLUGIN_ROOT;
+      i += rootVar.length - 1;
+    } else if (ch === "'" || ch === '"') {
       const end = text.indexOf(ch, i + 1);
       if (end < 0) break;
-      cur = (cur ?? "") + text.slice(i + 1, end);
+      const body = text.slice(i + 1, end);
+      cur = (cur ?? "") + (ch === '"' ? expand(body) : body);
       i = end;
     } else if (/[\s;&|<>()]/.test(ch)) push();
     else cur = (cur ?? "") + ch;
