@@ -117,7 +117,7 @@ Only `/implement` reads `branch_template:`. That is one mechanism; branch CREATI
 
 `/tdd`, `/debug`, `/gate-check`, `/pr`, `/spec-review`, `/visual-check`, `/simplify` and `/brainstorm` neither read the key nor prompt for branch creation — they are read-only with respect to the branch.
 
-`/spec-write`, `/spec-archive`, `/setup`, `/ship-milestone`, `/deps`, `/best-practices` and `/upgrade` do not read `branch_template:` either, but they DO prompt: each calls `requireCommittableBranch`, which on a protected trunk offers `[Y] create / [e] edit / [n] abort` and runs `git checkout -b` on acceptance. They propose a name from their own builder rather than from the key. Measured in `docs/setup-tracker-mode.md` § the branch gate: on a repository carrying no CLAUDE.md the gate returned `created` and moved `HEAD`.
+`/spec-write`, `/spec-archive`, `/setup`, `/ship-milestone`, `/deps`, `/best-practices` and `/upgrade` do not read `branch_template:` either, but they DO prompt: each calls `requireCommittableBranch`, which on a protected trunk offers `[Y] create / [e] edit / [n] abort` and runs `git checkout -b` on acceptance, unless the commit type is in the effective trunk-OK list (`trunk_ok.ts`), where it returns the on-trunk no-op. They propose a name from their own builder rather than from the key. Measured in `docs/setup-tracker-mode.md` § the branch gate: on a repository carrying no CLAUDE.md the gate returned `created` and moved `HEAD`.
 
 ## Milestone Archival Procedure
 

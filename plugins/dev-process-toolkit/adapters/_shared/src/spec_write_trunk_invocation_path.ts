@@ -14,7 +14,8 @@
 // them. A control path shaped like that is satisfiable by doing half of it. So
 // the ordering moves out of prose and into this module: the steps are
 // enumerated with a dense strictly-increasing order, exactly one of them is
-// terminal, and the three terminal states (one committed, two SANCTIONED
+// terminal, and the four terminal states (two committed — on a created branch,
+// or on trunk under the effective trunk-OK list — and two SANCTIONED
 // staged-but-uncommitted exits) are named. The skill quotes this module rather
 // than restating it, so the two sides cannot drift apart silently — the
 // producer/consumer asymmetry this repo has now hit five times.
@@ -128,7 +129,7 @@ export interface TrunkTerminalState {
   /**
    * Tracker items are created in Steps 2–3, well before § 7a — so EVERY
    * terminal below is reachable with live tracker state already sitting in a
-   * real tracker. True on all three; the question is never "could there be
+   * real tracker. True on all four; the question is never "could there be
    * state", only "is the operator told about it".
    */
   trackerStateMayExist: boolean;
