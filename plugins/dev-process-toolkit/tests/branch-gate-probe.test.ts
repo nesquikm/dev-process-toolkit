@@ -1,16 +1,18 @@
-// Tests for /gate-check probe `commit_producing_skill_branch_gate`
-// (STE-228 AC-STE-228.9). Severity: error.
+// Tests for the branch-gate check module `commit_producing_skill_branch_gate`
+// (STE-228 AC-STE-228.9). No numbered /gate-check entry registers it; these
+// tests call it. Severity: error.
 //
-// Globs each commit-producing skill's SKILL.md and refuses any
-// `git commit` reference that is not preceded (in document order) by a
-// documented call to `requireCommittableBranch`. Catches future drift
-// when a new skill is added or an existing skill grows a new commit
-// site.
+// Reads each commit-producing skill's SKILL.md and flags any commit site
+// (a `git commit` reference or an `Apply commit` approval prompt, STE-907)
+// that is not preceded (in document order) by a documented call to
+// `requireCommittableBranch`. Catches future drift when a new skill is
+// added or an existing skill grows a new commit site.
 
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as BRANCH_GATE_MODULE from "../adapters/_shared/src/commit_producing_skill_branch_gate";
 import {
   COMMIT_PRODUCING_SKILLS,
   NON_COMMIT_PRODUCING_SKILLS,
@@ -201,7 +203,7 @@ describe("commit_producing_skill_branch_gate — negative cases", () => {
       const report = runCommitProducingSkillBranchGateProbe(root);
       expect(report.violations.length).toBeGreaterThan(0);
       const v = report.violations[0]!;
-      // Probe IDs are the slug-style key from /gate-check.
+      // The message starts with the module's slug-style id.
       expect(v.message).toContain("commit_producing_skill_branch_gate");
       // Cite the file path + 1-based line number.
       expect(v.message).toContain(":");
@@ -220,9 +222,20 @@ describe("commit_producing_skill_branch_gate — negative cases", () => {
 describe("commit_producing_skill_branch_gate — scope", () => {
   test("the canonical commit-producing skill list is exhaustive", () => {
     // STE-228 called out the first 5; STE-391 added `upgrade`, whose step-4
-    // batch approval is a real commit.
+    // batch approval is a real commit. STE-907 added `deps` and
+    // `best-practices`, which commit through an `Apply commit "..."?`
+    // approval prompt rather than a literal `git commit`.
     expect(new Set(COMMIT_PRODUCING_SKILLS)).toEqual(
-      new Set(["setup", "spec-write", "spec-archive", "ship-milestone", "implement", "upgrade"]),
+      new Set([
+        "setup",
+        "spec-write",
+        "spec-archive",
+        "ship-milestone",
+        "implement",
+        "upgrade",
+        "deps",
+        "best-practices",
+      ]),
     );
   });
 });
@@ -231,8 +244,9 @@ describe("commit_producing_skill_branch_gate — scope", () => {
 // STE-229 AC-STE-229.10 — explicit non-commit-producing allowlist.
 //
 // `NON_COMMIT_PRODUCING_SKILLS` documents skills that are intentionally
-// exempt from the `requireCommittableBranch` contract — they produce no
-// VCS writes. The probe skips these unconditionally so prose mentions
+// exempt from the `requireCommittableBranch` contract — they never
+// commit (retro writes `specs/settings.yaml` on approval but leaves the
+// commit to the operator). The check skips these unconditionally so prose mentions
 // of `git commit` (e.g. in a refusal-message example) do not trigger
 // false positives. Disjointness with `COMMIT_PRODUCING_SKILLS` is
 // asserted so the lists cannot drift into overlap.
@@ -300,6 +314,149 @@ describe("commit_producing_skill_branch_gate — non-commit-producing allowlist 
       const report = runCommitProducingSkillBranchGateProbe(root);
       expect(report.violations.length).toBeGreaterThan(0);
       expect(report.violations[0]!.severity).toBe("error");
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+// -----------------------------------------------------------------------------
+// STE-907 — `deps` and `best-practices` join the list, and an `Apply commit`
+// approval prompt counts as a commit site alongside a `git commit` reference.
+// -----------------------------------------------------------------------------
+
+describe("AC-STE-907.1 — the NON list is unchanged", () => {
+  test("AC-STE-907.1: NON_COMMIT_PRODUCING_SKILLS keeps its 9 entries, still holding retro and report-issue", () => {
+    expect(new Set(NON_COMMIT_PRODUCING_SKILLS)).toEqual(
+      new Set([
+        "report-issue",
+        "spec-research",
+        "deps-research",
+        "spec-review-audit",
+        "tdd-write-test",
+        "tdd-implement",
+        "tdd-refactor",
+        "tdd-spec-review",
+        "retro",
+      ]),
+    );
+    expect(NON_COMMIT_PRODUCING_SKILLS.length).toBe(9);
+  });
+
+  test("AC-STE-907.1: deps and best-practices are on the commit list and off the NON list", () => {
+    const non = new Set(NON_COMMIT_PRODUCING_SKILLS);
+    for (const skill of ["deps", "best-practices"]) {
+      expect(COMMIT_PRODUCING_SKILLS).toContain(skill);
+      expect(non.has(skill)).toBe(false);
+    }
+  });
+});
+
+function commitSiteRe(): RegExp {
+  const re = (BRANCH_GATE_MODULE as Record<string, unknown>).COMMIT_SITE_RE;
+  if (!(re instanceof RegExp)) {
+    throw new Error("commit_producing_skill_branch_gate does not export COMMIT_SITE_RE as a RegExp");
+  }
+  return re;
+}
+
+describe("AC-STE-907.2 — COMMIT_SITE_RE matches both commit-site forms", () => {
+  for (const site of [
+    "git commit -m x",
+    'Apply commit "chore(specs): sync deps checkouts"? [y / n / edit]',
+  ]) {
+    test(`AC-STE-907.2: COMMIT_SITE_RE matches ${JSON.stringify(site)}`, () => {
+      expect(commitSiteRe().test(site)).toBe(true);
+    });
+  }
+
+  for (const notSite of [
+    "Approve and proceed? [y / n / edit]",
+    "fire interactive [y / n / edit] prompt",
+    "=== Apply? [y/N] ===",
+  ]) {
+    test(`AC-STE-907.2: COMMIT_SITE_RE does not match ${JSON.stringify(notSite)}`, () => {
+      expect(commitSiteRe().test(notSite)).toBe(false);
+    });
+  }
+});
+
+const APPLY_PROMPT = 'Apply commit "chore(specs): add dep"? [y / n / edit]';
+
+function ungatedApplyPage(title: string): { content: string; promptLine: number } {
+  const lines = [
+    `# ${title}`,
+    "",
+    "Write the manifest entry, then prompt:",
+    "",
+    "```",
+    APPLY_PROMPT,
+    "```",
+    "",
+  ];
+  return { content: lines.join("\n"), promptLine: lines.indexOf(APPLY_PROMPT) + 1 };
+}
+
+describe("AC-STE-907.2 — an ungated Apply commit prompt is a violation", () => {
+  for (const skill of ["deps", "best-practices"]) {
+    test(`AC-STE-907.2: skills/${skill}/SKILL.md with an ungated Apply commit prompt → exactly 1 error at the prompt's line`, () => {
+      const { content, promptLine } = ungatedApplyPage(`/${skill}`);
+      const { root, cleanup } = makeFixture([{ name: skill, content }]);
+      try {
+        const report = runCommitProducingSkillBranchGateProbe(root);
+        expect(report.violations.length).toBe(1);
+        const v = report.violations[0]!;
+        expect(v.file.endsWith(join("skills", skill, "SKILL.md"))).toBe(true);
+        expect(v.line).toBe(promptLine);
+        expect(v.severity).toBe("error");
+      } finally {
+        cleanup();
+      }
+    });
+  }
+
+  test("AC-STE-907.2: skills/spec-write/SKILL.md with an ungated `Apply commit?` → exactly 1 violation", () => {
+    const content = ["# /spec-write", "", "Then ask: Apply commit? [y / n / edit]", ""].join("\n");
+    const { root, cleanup } = makeFixture([{ name: "spec-write", content }]);
+    try {
+      const report = runCommitProducingSkillBranchGateProbe(root);
+      expect(report.violations.length).toBe(1);
+      expect(report.violations[0]!.line).toBe(3);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("AC-STE-907.2: a gate on the line before the Apply commit prompt → 0 violations", () => {
+    const content = [
+      "# /deps",
+      "",
+      "Call `requireCommittableBranch` first, then prompt:",
+      APPLY_PROMPT,
+      "",
+    ].join("\n");
+    const { root, cleanup } = makeFixture([{ name: "deps", content }]);
+    try {
+      const report = runCommitProducingSkillBranchGateProbe(root);
+      expect(report.violations).toEqual([]);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe("AC-STE-907.10 — an Apply commit violation names both commit-site forms", () => {
+  test("AC-STE-907.10: message starts with the probe prefix and names Apply commit; reason names git commit and Apply commit", () => {
+    const { content } = ungatedApplyPage("/deps");
+    const { root, cleanup } = makeFixture([{ name: "deps", content }]);
+    try {
+      const report = runCommitProducingSkillBranchGateProbe(root);
+      expect(report.violations.length).toBe(1);
+      const v = report.violations[0]!;
+      expect(v.message.startsWith("commit_producing_skill_branch_gate: ")).toBe(true);
+      expect(v.message).toContain("Apply commit");
+      expect(v.reason).toContain("git commit");
+      expect(v.reason).toContain("Apply commit");
     } finally {
       cleanup();
     }

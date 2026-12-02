@@ -98,7 +98,7 @@ writeManifest(specsDir, manifest);
 
 ### Step 6 — Commit gate
 
-`add` is commit-producing (it writes `specs/best-practices.yaml`). After the manifest write, trigger the universal pre-commit branch gate via `requireCommittableBranch` (`adapters/_shared/src/commit_producing_skill_branch_gate.ts`) — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row. Then prompt:
+`add` is commit-producing (it writes `specs/best-practices.yaml`). After the manifest write, trigger the universal pre-commit branch gate via `requireCommittableBranch` (`adapters/_shared/src/require_committable_branch.ts`) — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row. Then prompt:
 
 ```
 Apply commit "chore(specs): add best-practices entry <name>"? [y / n / edit]

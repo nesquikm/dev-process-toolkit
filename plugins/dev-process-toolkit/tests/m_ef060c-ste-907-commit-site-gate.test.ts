@@ -1,0 +1,269 @@
+// STE-907 — the deps and best-practices skills join the commit-producing
+// list, and an `Apply commit` approval prompt counts as a commit site.
+//
+// Rows here: live-copy mutation (AC-STE-907.3), site census (AC-STE-907.4),
+// gate module path on the two pages (AC-STE-907.5), the patterns paragraph
+// (AC-STE-907.7), the caller-list twins (AC-STE-907.8) and the
+// classification completeness check (AC-STE-907.9).
+//
+// Every row reads live files at test time. No row pins a base SHA or a
+// literal line number. Filter by AC with `bun test -t "AC-STE-907.N"`.
+
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as BRANCH_GATE_MODULE from "../adapters/_shared/src/commit_producing_skill_branch_gate";
+import {
+  COMMIT_PRODUCING_SKILLS,
+  NON_COMMIT_PRODUCING_SKILLS,
+  runCommitProducingSkillBranchGateProbe,
+} from "../adapters/_shared/src/commit_producing_skill_branch_gate";
+import { ORDERED_UNREACHABLE_PIN, runModuleReachabilityProbe } from "../adapters/_shared/src/module_reachability";
+
+const PLUGIN_ROOT = join(import.meta.dir, "..");
+const REPO_ROOT = join(PLUGIN_ROOT, "..", "..");
+const SKILLS_DIR = join(PLUGIN_ROOT, "skills");
+
+// The two commit-site forms as the FR spells them, kept test-local so the
+// expected line of a mutated copy is not computed through the module.
+const SITE_FORMS = /\bgit\s+commit\b|\bApply commit\b/;
+
+function readSkill(skill: string): string {
+  return readFileSync(join(SKILLS_DIR, skill, "SKILL.md"), "utf-8");
+}
+
+function commitSiteRe(): RegExp {
+  const re = (BRANCH_GATE_MODULE as Record<string, unknown>).COMMIT_SITE_RE;
+  if (!(re instanceof RegExp)) {
+    throw new Error("commit_producing_skill_branch_gate does not export COMMIT_SITE_RE as a RegExp");
+  }
+  return re;
+}
+
+const tmpRoots: string[] = [];
+afterAll(() => {
+  for (const r of tmpRoots) rmSync(r, { recursive: true, force: true });
+});
+
+function fixtureWith(skill: string, content: string): string {
+  const root = mkdtempSync(join(tmpdir(), "ste-907-live-copy-"));
+  tmpRoots.push(root);
+  const dir = join(root, "plugins", "dev-process-toolkit", "skills", skill);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "SKILL.md"), content);
+  return root;
+}
+
+// -----------------------------------------------------------------------------
+// AC-STE-907.3 — live-copy mutation, no base SHA.
+// -----------------------------------------------------------------------------
+
+describe("AC-STE-907.3 — removing the first gate line from a live page is caught", () => {
+  for (const skill of ["deps", "best-practices"]) {
+    test(`AC-STE-907.3: live skills/${skill}/SKILL.md minus its first requireCommittableBranch line → first violation at the first commit site`, () => {
+      const lines = readSkill(skill).split("\n");
+      const gateIdx = lines.findIndex((l) => l.includes("requireCommittableBranch"));
+      expect(gateIdx).toBeGreaterThanOrEqual(0);
+      const mutated = [...lines.slice(0, gateIdx), ...lines.slice(gateIdx + 1)];
+      const firstSiteIdx = mutated.findIndex((l) => SITE_FORMS.test(l));
+      expect(firstSiteIdx).toBeGreaterThanOrEqual(0);
+
+      const root = fixtureWith(skill, mutated.join("\n"));
+      const report = runCommitProducingSkillBranchGateProbe(root);
+      expect(report.violations.length).toBeGreaterThanOrEqual(1);
+      expect(report.violations[0]!.line).toBe(firstSiteIdx + 1);
+    });
+
+    test(`AC-STE-907.3: an unmutated tmpdir copy of skills/${skill}/SKILL.md → 0 violations`, () => {
+      const root = fixtureWith(skill, readSkill(skill));
+      expect(runCommitProducingSkillBranchGateProbe(root).violations).toEqual([]);
+    });
+  }
+});
+
+// -----------------------------------------------------------------------------
+// AC-STE-907.4 — site census from live files.
+// -----------------------------------------------------------------------------
+
+// Listed skills whose pages hold no visible commit site: the probe certifies
+// them vacuously. Follow-up: give each a visible commit-site marker.
+const NO_LITERAL_SITE: ReadonlySet<string> = new Set(["setup", "spec-archive", "ship-milestone", "upgrade"]);
+
+describe("AC-STE-907.4 — commit-site census over the listed skills", () => {
+  test("AC-STE-907.4: listed skills with ≥ 1 commit site are exactly {spec-write, implement, deps, best-practices}; the rest equal NO_LITERAL_SITE", () => {
+    const re = commitSiteRe();
+    const withSite = new Set<string>();
+    const withoutSite = new Set<string>();
+    for (const skill of COMMIT_PRODUCING_SKILLS) {
+      const count = readSkill(skill).split("\n").filter((l) => re.test(l)).length;
+      (count >= 1 ? withSite : withoutSite).add(skill);
+    }
+    expect(withSite).toEqual(new Set(["spec-write", "implement", "deps", "best-practices"]));
+    expect(
+      withoutSite,
+      `the probe certifies NO_LITERAL_SITE vacuously: ${[...NO_LITERAL_SITE].join(", ")} hold no visible commit site`,
+    ).toEqual(NO_LITERAL_SITE);
+  });
+
+  test("AC-STE-907.4 guard: the probe over the live repo reports no violations", () => {
+    expect(runCommitProducingSkillBranchGateProbe(REPO_ROOT).violations).toEqual([]);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// AC-STE-907.5 — the gate call names require_committable_branch.ts.
+// -----------------------------------------------------------------------------
+
+const GATE_PATH_RE = /`requireCommittableBranch` \(`([^`]+)`\)/g;
+
+describe("AC-STE-907.5 — both pages name the gate module, not the probe module", () => {
+  for (const skill of ["deps", "best-practices"]) {
+    test(`AC-STE-907.5: every module path after the requireCommittableBranch span in skills/${skill}/SKILL.md is require_committable_branch.ts`, () => {
+      const paths = [...readSkill(skill).matchAll(GATE_PATH_RE)].map((m) => m[1]);
+      expect(paths.length).toBeGreaterThanOrEqual(1);
+      for (const p of paths) {
+        expect(p).toBe("adapters/_shared/src/require_committable_branch.ts");
+      }
+    });
+
+    test(`AC-STE-907.5: no line of skills/${skill}/SKILL.md names commit_producing_skill_branch_gate.ts`, () => {
+      const hits = readSkill(skill)
+        .split("\n")
+        .filter((l) => l.includes("commit_producing_skill_branch_gate.ts"));
+      expect(hits).toEqual([]);
+    });
+  }
+
+  test("AC-STE-907.5 guard: live module reachability equals the shipped pin", async () => {
+    const report = await runModuleReachabilityProbe(REPO_ROOT);
+    expect(report.orderedUnreachable).toBe(ORDERED_UNREACHABLE_PIN);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// AC-STE-907.7 — the patterns paragraph.
+// -----------------------------------------------------------------------------
+
+function branchGateSafetyNetParagraph(): string {
+  const text = readFileSync(join(PLUGIN_ROOT, "docs", "patterns.md"), "utf-8");
+  const hits = text
+    .split("\n")
+    .filter((l) => l.startsWith("**Read-side safety net**") && l.includes("requireCommittableBranch"));
+  expect(hits.length).toBe(1);
+  return hits[0]!;
+}
+
+describe("AC-STE-907.7 — the Read-side safety net paragraph in docs/patterns.md", () => {
+  test("AC-STE-907.7: the paragraph no longer says the test references both requireCommittableBranch and STE-228", () => {
+    expect(branchGateSafetyNetParagraph()).not.toContain("references both");
+  });
+
+  test("AC-STE-907.7: the paragraph names both commit-site forms", () => {
+    const para = branchGateSafetyNetParagraph();
+    expect(para).toContain("git commit");
+    expect(para).toContain("Apply commit");
+  });
+
+  test("AC-STE-907.7: the sentence naming the STE-228 anchor limits it to skills with a row in the canonical table", () => {
+    const sentences = branchGateSafetyNetParagraph()
+      .split(/(?<=\.)\s+/)
+      .filter((s) => s.includes("STE-228"));
+    expect(sentences.length).toBeGreaterThanOrEqual(1);
+    expect(sentences.some((s) => /\bonly\b/.test(s) && /\brow\b/.test(s) && /canonical[- ]table|canonical branch-name table/.test(s))).toBe(true);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// AC-STE-907.8 — caller-list twins.
+// -----------------------------------------------------------------------------
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function namesSkill(line: string, skill: string): boolean {
+  return new RegExp(`/${escapeRe(skill)}(?![\\w-])`).test(line);
+}
+
+const TWINS: { label: string; file: string; pick: (l: string) => boolean }[] = [
+  {
+    label: "skills/setup/SKILL.md `called before staging by` line",
+    file: join(PLUGIN_ROOT, "skills", "setup", "SKILL.md"),
+    pick: (l) => l.includes("called before staging by"),
+  },
+  {
+    label: "docs/setup-tracker-mode.md `**Consumer scope` line",
+    file: join(PLUGIN_ROOT, "docs", "setup-tracker-mode.md"),
+    pick: (l) => l.startsWith("**Consumer scope"),
+  },
+];
+
+describe("AC-STE-907.8 — both caller lists name every listed skill but implement", () => {
+  for (const twin of TWINS) {
+    test(`AC-STE-907.8: ${twin.label} names /<skill> for every COMMIT_PRODUCING_SKILLS entry except implement`, () => {
+      const lines = readFileSync(twin.file, "utf-8").split("\n").filter(twin.pick);
+      expect(lines.length).toBe(1);
+      const missing = COMMIT_PRODUCING_SKILLS.filter((s) => s !== "implement").filter((s) => !namesSkill(lines[0]!, s));
+      expect(missing).toEqual([]);
+    });
+  }
+});
+
+// -----------------------------------------------------------------------------
+// AC-STE-907.9 — every skill directory is classified exactly once.
+// -----------------------------------------------------------------------------
+
+// Skills that never commit and carry no prose that would trip the probe.
+const NEVER_COMMITS: ReadonlySet<string> = new Set([
+  "brainstorm",
+  "debug",
+  "deliver",
+  "docs",
+  "gate-check",
+  "setup-template",
+  "simplify",
+  "spec-review",
+  "tdd",
+  "video",
+  "visual-check",
+]);
+
+// Skills that commit but call no branch gate today. Follow-up: /pr commits
+// with no branch gate; a ticket gives it one, then moves it to the list.
+const KNOWN_UNGATED_COMMITTERS: ReadonlySet<string> = new Set(["pr"]);
+
+describe("AC-STE-907.9 — classification completeness over skills/", () => {
+  const sets: [string, ReadonlySet<string>][] = [
+    ["COMMIT_PRODUCING_SKILLS", new Set(COMMIT_PRODUCING_SKILLS)],
+    ["NON_COMMIT_PRODUCING_SKILLS", new Set(NON_COMMIT_PRODUCING_SKILLS)],
+    ["NEVER_COMMITS", NEVER_COMMITS],
+    ["KNOWN_UNGATED_COMMITTERS", KNOWN_UNGATED_COMMITTERS],
+  ];
+
+  test("AC-STE-907.9: every directory under skills/ is in exactly one of the four sets", () => {
+    const dirs = readdirSync(SKILLS_DIR).filter((d) => statSync(join(SKILLS_DIR, d)).isDirectory());
+    expect(dirs.length).toBeGreaterThan(0);
+    const misclassified = dirs
+      .map((d) => ({ dir: d, in: sets.filter(([, s]) => s.has(d)).map(([n]) => n) }))
+      .filter((x) => x.in.length !== 1);
+    expect(misclassified).toEqual([]);
+  });
+
+  test("AC-STE-907.9: the four sets are pairwise disjoint", () => {
+    const overlaps: string[] = [];
+    for (let i = 0; i < sets.length; i++) {
+      for (let j = i + 1; j < sets.length; j++) {
+        for (const s of sets[i]![1]) {
+          if (sets[j]![1].has(s)) overlaps.push(`${s} in ${sets[i]![0]} and ${sets[j]![0]}`);
+        }
+      }
+    }
+    expect(overlaps).toEqual([]);
+  });
+
+  test("AC-STE-907.9: pr is not on NON_COMMIT_PRODUCING_SKILLS", () => {
+    expect(NON_COMMIT_PRODUCING_SKILLS).not.toContain("pr");
+    expect(existsSync(join(SKILLS_DIR, "pr", "SKILL.md"))).toBe(true);
+  });
+});

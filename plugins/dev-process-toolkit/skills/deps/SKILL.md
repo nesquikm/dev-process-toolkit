@@ -122,7 +122,7 @@ writeManifest(specsDir, manifest);
 
 ### Step 7 — Commit gate
 
-`/deps add` is commit-producing (it writes `specs/deps.yaml`). After the manifest write, trigger the universal pre-commit branch gate via `requireCommittableBranch` (`adapters/_shared/src/commit_producing_skill_branch_gate.ts`) — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row. Then prompt:
+`/deps add` is commit-producing (it writes `specs/deps.yaml`). After the manifest write, trigger the universal pre-commit branch gate via `requireCommittableBranch` (`adapters/_shared/src/require_committable_branch.ts`) — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row. Then prompt:
 
 ```
 Apply commit "chore(specs): add deps entry <name>"? [y / n / edit]
@@ -299,7 +299,7 @@ Walk every manifest entry once and reconcile local checkout presence. `/deps syn
 - **Case C — missing AND no `origin`.** No `AskUserQuestion` (cannot clone without origin). Increment `missing_no_origin`; status `missing, no origin — run /deps edit <name> to add one, then re-run /deps sync`.
 
 **Step 4 — Status table.** Print a Markdown table with column order `name | path | status`, one row per manifest entry in declaration order, `status` carrying Step 3 outcomes verbatim.
-**Step 5 — Commit gate.** `/deps sync` is commit-producing (clones land new sibling checkouts). Trigger `requireCommittableBranch` (`adapters/_shared/src/commit_producing_skill_branch_gate.ts`) — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row unconditionally. When ≥ 1 clone succeeded, prompt `Apply commit "chore(specs): sync deps checkouts"? [y / n / edit]`; otherwise skip the prompt (the `branch_gate_*` row still fires). All three `deps_sync_*` rows fire unconditionally with running counters substituted into `<N>` (including 0); plus the `branch_gate_*` row. Byte-checkable literals — narrative paraphrase insufficient.
+**Step 5 — Commit gate.** `/deps sync` is commit-producing (clones land new sibling checkouts). Trigger `requireCommittableBranch` (`adapters/_shared/src/require_committable_branch.ts`) — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row unconditionally. When ≥ 1 clone succeeded, prompt `Apply commit "chore(specs): sync deps checkouts"? [y / n / edit]`; otherwise skip the prompt (the `branch_gate_*` row still fires). All three `deps_sync_*` rows fire unconditionally with running counters substituted into `<N>` (including 0); plus the `branch_gate_*` row. Byte-checkable literals — narrative paraphrase insufficient.
 - MUST emit `deps_sync_cloned_<N>` — Case B entries that completed clone + Diátaxis validation.
 - MUST emit `deps_sync_missing_no_origin_<N>` — Case C entries.
 - MUST emit `deps_sync_ok_<N>` — Case A entries (including `ref drift` warnings).
