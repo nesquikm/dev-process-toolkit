@@ -105,6 +105,36 @@ describe("AC-STE-908.1 — a receipt call run through a heredoc or after a comme
 });
 
 // ===========================================================================
+// AC-STE-908.10 — a nested shell named past an option argument or by an
+// absolute path, fed the receipt call as a heredoc script, is a near miss.
+// ===========================================================================
+
+const OPTION_ARG_ROWS: Array<{ label: string; command: string; expected: string }> = [
+  {
+    label: "bash -O extglob fed a heredoc",
+    command: `bash -O extglob <<'X'\nbun run ${D} gate-check ${ABS}\nX`,
+    expected: "redirection",
+  },
+  {
+    label: "bash --rcfile x fed a heredoc",
+    command: `bash --rcfile x <<'X'\nbun run ${D} gate-check ${ABS}\nX`,
+    expected: "redirection",
+  },
+  { label: "/bin/bash fed a heredoc", command: `/bin/bash <<'X'\nbun run ${D} gate-check ${ABS}\nX`, expected: "redirection" },
+];
+
+describe("AC-STE-908.10 — a shell named past an option argument or by an absolute path, fed a heredoc, is a near miss", () => {
+  for (const row of OPTION_ARG_ROWS) {
+    test(`${row.label} → ${row.expected} with no subject`, () => {
+      expect(gateReceiptNearMiss(row.command)).toBe(row.expected);
+    });
+    test(`${row.label} → ${row.expected} for the gate-check subject`, () => {
+      expect(gateReceiptNearMiss(row.command, GATE)).toBe(row.expected);
+    });
+  }
+});
+
+// ===========================================================================
 // AC-STE-908.2 — subject scoping holds for a heredoc run.
 // ===========================================================================
 
