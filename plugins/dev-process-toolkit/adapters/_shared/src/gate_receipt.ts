@@ -116,8 +116,6 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
   } catch {
     return null; // explanation only: a command the reader cannot read is no near miss
   }
-  /** The `bun [run] <door> <skill>` heads outside a `#` comment, read lazily; null reads no comment (STE-902 fix round 1). */
-  let uncommented: Set<string> | null | undefined;
   for (const { argv } of invocations) {
     // `bun` in command position, spelled literally: an expansion-built program word is not bun.
     if (argv[0] !== "bun") continue;
@@ -126,10 +124,6 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
     const sub = argv[at + 1];
     if (word === undefined || sub === undefined || !isGateSkillName(sub)) continue;
     if (subject !== undefined && gateSubject(sub) !== subject) continue;
-    // The shared reader also reads a substitution inside an unquoted `#` comment, which the
-    // shell never runs: such an invocation is a mention, so no near miss.
-    if (uncommented === undefined) uncommented = uncommentedHeads(command);
-    if (uncommented !== null && !uncommented.has(JSON.stringify(argv.slice(0, at + 2)))) continue;
     let module = expandPluginRoot(word);
     // A relative door behind a `cd` is read against the directory the shell
     // would enter, when it exists, even out of normal form (AC-STE-903.13); a
@@ -152,78 +146,6 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
     return nonPlainConstruct(rest) ?? "other";
   }
   return null;
-}
-
-/**
- * STE-902 fix round 1 — the `bun [run] <module> <word>` head (JSON-encoded) of
- * every invocation the shared reader finds in `command` once each unquoted `#`
- * comment is cut, i.e. of the invocations whose source starts before the first
- * unquoted word-start `#` on its line. Bash's rule: a `#` that begins a word,
- * outside any quote, comments out the rest of its line. Word start is the line
- * start or an unescaped blank or operator character before it. Whether that
- * `#` is unquoted is asked of the shared lexer itself (`unquotedAt`), never of
- * a private tokenizer, and the shared grammar is left as it is, because verdict
- * readers share it. Only the head is compared: the shared reader keeps a
- * trailing comment's words in the argv of the call it follows, and
- * `bun run <door> gate-check "$PWD" # note` is still a run.
- *
- * Null when there is nothing to cut (no `#`) or the reader throws on the cut
- * text: then every invocation stays a candidate, as before the fix. Never throws.
- */
-function uncommentedHeads(command: string): Set<string> | null {
-  if (!command.includes("#")) return null;
-  // One forward walk. After a cut the comment ends at its newline, which also ends
-  // the command, so the lexer state there is fresh: later `#`s are asked about the
-  // text since that newline only, never the whole prefix again (fix round 2: the
-  // re-lex of the full prefix per `#` was quadratic in the number of comments).
-  const kept: string[] = [];
-  let from = 0; // start of the uncut text not yet copied to `kept`
-  let clean = 0; // offset where the lexer state is known fresh (start, or just after a cut comment)
-  for (let i = command.indexOf("#"); i >= 0 && i < command.length; i = command.indexOf("#", i + 1)) {
-    if (i < from || !wordStartAt(command, i) || !unquotedAt(command.slice(clean, i))) continue;
-    kept.push(command.slice(from, i));
-    const eol = command.indexOf("\n", i);
-    if (eol < 0) { from = command.length; break; }
-    // A heredoc opened before this comment keeps reading past the newline, so the
-    // state there is not fresh: keep the older checkpoint in that case.
-    if (!command.slice(clean, i).includes("<<")) clean = eol;
-    from = eol;
-    i = eol;
-  }
-  kept.push(command.slice(from));
-  const text = kept.join("");
-  try {
-    const heads = shellInvocations(text, process.cwd()).map(({ argv }) => argv.slice(0, argv[1] === "run" ? 4 : 3));
-    return new Set(heads.map((head) => JSON.stringify(head)));
-  } catch {
-    return null;
-  }
-}
-
-/** True when `text[i]` begins a shell word: line start, or an unescaped blank or operator before it. */
-function wordStartAt(text: string, i: number): boolean {
-  if (i === 0) return true;
-  if (!/[ \t\n;&|()<>]/.test(text[i - 1]!)) return false;
-  let slashes = 0;
-  for (let j = i - 2; j >= 0 && text[j] === "\\"; j--) slashes++;
-  return slashes % 2 === 0;
-}
-
-/**
- * True when the shared lexer, reading `prefix`, stands outside every quote and
- * heredoc body at its end: a fresh marker word appended there comes back as a
- * word of some invocation. Inside a quote it would join the quoted word; inside
- * a heredoc body it would be skipped. A reader failure answers false (quoted),
- * which keeps the comment text in the reading.
- */
-function unquotedAt(prefix: string): boolean {
-  let mark = "dptcommentprobe";
-  while (prefix.includes(mark)) mark += "x";
-  try {
-    return shellInvocations(`${prefix} ${mark}`, process.cwd()).some(({ argv }) => argv.includes(mark));
-  } catch {
-    return false;
-  }
 }
 
 /**
