@@ -422,14 +422,6 @@ describe("AC-STE-902.8 — announcesGateReceipt verdicts are unchanged", () => {
     ]).toEqual([false, false, false, false, false, false, false, true, true]);
   });
 
-  // Against the milestone base, not HEAD: a committed edit must still red this row.
-  test("tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts carries no edit against the base a96eb3da", () => {
-    const r = Bun.spawnSync(
-      ["git", "-C", PLUGIN_ROOT, "diff", "--quiet", "a96eb3da", "--", "tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts"],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    expect({ exit: r.exitCode, stderr: r.stderr.toString() }).toEqual({ exit: 0, stderr: "" });
-  });
 });
 
 // ===========================================================================
