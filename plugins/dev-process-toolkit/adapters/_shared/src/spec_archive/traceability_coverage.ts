@@ -2,7 +2,8 @@
 //
 // Grades one shipped milestone's Traceability Matrix rows against the fix
 // commits made after its archive commit. A fix commit is a non-merge commit
-// whose `Refs:` lines name an FR of the milestone. Each file it added or
+// with a `Refs:` line (exact case, at the start of the line) naming an FR of
+// the milestone. Each file it added or
 // modified must appear in the row of at least one FR it names; otherwise
 // that file is a gap, owned by the first named FR that has a row.
 //
@@ -17,7 +18,9 @@
 // committed. With a revision, everything is read at that revision.
 //
 // The CLI prints the result and exits 1 on gaps. `--write` merges the gap
-// files into their owners' rows; `--rev <sha>` grades a past revision.
+// files into their owners' rows; `--rev <sha>` (or `--rev=<sha>`) grades a
+// past revision. An unknown flag, a missing positional, a `--rev` with no
+// value, or a revision git cannot resolve to a commit exits 2.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
@@ -114,6 +117,7 @@ export async function traceabilityGaps(
   if (!archiveCommit) return { graded: false, reason: "no-archive-commit" };
 
   const frIds = milestoneFrIds(root, rev, milestone);
+  if (frIds.length === 0) return { graded: false, reason: "no-milestone-frs" };
   const reqPath = join(root, "specs/requirements.md");
   let reqText: string;
   if (rev === undefined) {
@@ -137,10 +141,12 @@ export async function traceabilityGaps(
     "--name-status",
     "--format=%x1e%H%x1f%B%x1d",
     `${archiveCommit}..${end}`,
+    "--",
   ]);
   if (!log.ok) return { graded: false, reason: `git log failed for ${archiveCommit}..${end}` };
 
   const tree = git(root, ["ls-tree", "-r", "--name-only", end]);
+  if (!tree.ok) return { graded: false, reason: "git ls-tree failed" };
   const inTree = new Set(tree.out.split("\n").filter((l) => l.length > 0));
 
   const gapMap = new Map<string, TraceabilityGap>();
@@ -163,7 +169,7 @@ export async function traceabilityGaps(
 
     const named: string[] = [];
     for (const line of body.split("\n")) {
-      const m = /^Refs:\s*(.*)$/i.exec(line.trim());
+      const m = /^Refs:[ \t]*(.*)$/.exec(line.replace(/\r$/, ""));
       if (!m) continue;
       for (const tok of m[1]!.split(/[\s,]+/)) {
         if (frIds.includes(tok) && !named.includes(tok)) named.push(tok);
@@ -188,15 +194,34 @@ export async function traceabilityGaps(
 }
 
 if (import.meta.main) {
-  const args = process.argv.slice(2);
-  const write = args.includes("--write");
-  const revAt = args.indexOf("--rev");
-  const rev = revAt >= 0 ? args[revAt + 1] : undefined;
-  const positional = args.filter((a, i) => !a.startsWith("--") && !(revAt >= 0 && i === revAt + 1));
-  const [root, milestone] = positional;
-  if (!root || !milestone || (revAt >= 0 && (!rev || rev.startsWith("-")))) {
-    process.stderr.write("usage: traceability_coverage.ts <root> <milestone> [--rev <sha>] [--write]\n");
+  function usageError(message: string): never {
+    process.stderr.write(`${message}\n`);
     process.exit(2);
+  }
+  const args = process.argv.slice(2);
+  let write = false;
+  let revGiven = false;
+  let rev: string | undefined;
+  let unknownFlag = false;
+  const positional: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--write") write = true;
+    else if (a === "--rev") {
+      revGiven = true;
+      rev = args[++i];
+    } else if (a.startsWith("--rev=")) {
+      revGiven = true;
+      rev = a.slice("--rev=".length);
+    } else if (a.startsWith("--")) unknownFlag = true;
+    else positional.push(a);
+  }
+  const [root, milestone] = positional;
+  if (!root || !milestone || unknownFlag || (revGiven && (!rev || rev.startsWith("-")))) {
+    usageError("usage: traceability_coverage.ts <root> <milestone> [--rev <sha>] [--write]");
+  }
+  if (rev !== undefined && !git(root, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]).ok) {
+    usageError(`traceability_coverage.ts: --rev ${rev} does not name a commit git can resolve`);
   }
   if (rev !== undefined && write) {
     process.stderr.write(

@@ -947,3 +947,283 @@ describe("AC-STE-906.15 — docs/ship-milestone-reference.md § Refusal #5 trace
     expect(s).toMatch(/Refusal summary[^.]*\bnot\b|\bnot\b[^.]*Refusal summary/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// AC-STE-906.18 — `--rev=<sha>` and unknown flags
+// ---------------------------------------------------------------------------
+
+describe("AC-STE-906.18 — the CLI reads `--rev=<sha>` and refuses unknown flags", () => {
+  const USAGE = "usage: traceability_coverage.ts <root> <milestone> [--rev <sha>] [--write]";
+
+  test("`--rev=<sha>` grades the revision: the gap the row had at C, exit 1", () => {
+    const repo = makeRepo();
+    try {
+      const { fix: c } = gapFixture(repo);
+      repo.write("specs/requirements.md", repo.read("specs/requirements.md").replace("| AC-X.1..3 | src/a.ts | — |", "| AC-X.1..3 | src/a.ts, src/b.ts | — |"));
+      repo.commit("docs(specs): trace b\n");
+      const r = cli(repo.root, ["M_t", `--rev=${c}`]);
+      expect(r.status, r.stdout).toBe(1);
+      expect(lines(r.stderr)[0]).toContain(`X src/b.ts (${c.slice(0, 8)})`);
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  test("`--rev=<sha> --write` is the NFR-10 refusal, exit 1, and requirements.md stays byte-identical", () => {
+    const repo = makeRepo();
+    try {
+      const { fix } = gapFixture(repo);
+      const before = repo.read("specs/requirements.md");
+      const r = cli(repo.root, ["M_t", `--rev=${fix}`, "--write"]);
+      expect(r.status, r.stdout + r.stderr).toBe(1);
+      const ls = lines(r.stderr);
+      expect(ls, r.stderr).toHaveLength(3);
+      expect(ls[0]!.startsWith("/ship-milestone: ")).toBe(true);
+      expect(ls[0]).toContain("--write");
+      expect(ls[1]!.startsWith("Remedy: ")).toBe(true);
+      expect(ls[2]!.startsWith("Context: ")).toBe(true);
+      expect(ls[2]).toContain(`rev=${fix}`);
+      expect(repo.read("specs/requirements.md")).toBe(before);
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  for (const flag of ["--wirte", "--dry-run", "--revision=HEAD"]) {
+    test(`an unknown flag \`${flag}\` prints the usage line to stderr, exits 2, and writes nothing`, () => {
+      const repo = makeRepo();
+      try {
+        gapFixture(repo);
+        const before = repo.read("specs/requirements.md");
+        const r = cli(repo.root, ["M_t", flag, "--write"]);
+        expect(r.status, r.stdout + r.stderr).toBe(2);
+        expect(r.stderr).toBe(`${USAGE}\n`);
+        expect(r.stdout).toBe("");
+        expect(repo.read("specs/requirements.md")).toBe(before);
+      } finally {
+        repo.cleanup();
+      }
+    }, T);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// AC-STE-906.19 — --write appends to the raw file cell
+// ---------------------------------------------------------------------------
+
+describe("AC-STE-906.19 — --write appends to the row's raw file cell", () => {
+  test("a backticked Implementation cell keeps its backticks and spacing and gains `, <new file>`", () => {
+    const repo = makeRepo();
+    try {
+      seed(repo, { rows: ["| AC-X.1..3 | `src/a.ts`,  `src/c.ts` | — |"], extraFiles: { "src/c.ts": "export const c = 1;\n" } });
+      repo.write("src/b.ts", "export const b = 1;\n");
+      repo.commit("fix(src): b\n\nRefs: X\n");
+      const w = cli(repo.root, ["M_t", "--write"]);
+      expect(w.status, w.stderr).toBe(0);
+      const after = repo.read("specs/requirements.md").split("\n");
+      expect(after).toContain("| AC-X.1..3 | `src/a.ts`,  `src/c.ts`, src/b.ts | — |");
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  test("a Tests cell holding only `—` is replaced; the backticked Implementation cell is byte-identical", () => {
+    const repo = makeRepo();
+    try {
+      seed(repo, { rows: ["| AC-X.1..3 | `src/a.ts` | — |"] });
+      repo.write("tests/b.test.ts", "// b\n");
+      repo.commit("test(src): b\n\nRefs: X\n");
+      const w = cli(repo.root, ["M_t", "--write"]);
+      expect(w.status, w.stderr).toBe(0);
+      const after = repo.read("specs/requirements.md").split("\n");
+      expect(after).toContain("| AC-X.1..3 | `src/a.ts` | tests/b.test.ts |");
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+});
+
+// ---------------------------------------------------------------------------
+// AC-STE-906.20 — the Refs footer is matched on the untrimmed line
+// ---------------------------------------------------------------------------
+
+describe("AC-STE-906.20 — an indented or lowercase Refs line names no FR", () => {
+  test("a commit whose only footer is `  Refs: X` adds no gap", async () => {
+    const repo = makeRepo();
+    try {
+      seed(repo, { rows: ["| AC-X.1..3 | src/a.ts | — |"] });
+      repo.write("src/b.ts", "export const b = 1;\n");
+      repo.commit("fix(src): b\n\n  Refs: X\n");
+      const r = await gradedGapsOf(repo.root, "M_t");
+      expect(r.gaps).toEqual([]);
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  test("a commit whose only footer is `refs: X` adds no gap", async () => {
+    const repo = makeRepo();
+    try {
+      seed(repo, { rows: ["| AC-X.1..3 | src/a.ts | — |"] });
+      repo.write("src/b.ts", "export const b = 1;\n");
+      repo.commit("fix(src): b\n\nrefs: X\n");
+      const r = await gradedGapsOf(repo.root, "M_t");
+      expect(r.gaps).toEqual([]);
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+});
+
+// ---------------------------------------------------------------------------
+// AC-STE-906.21 — an unresolvable --rev; every not-graded reason documented
+// ---------------------------------------------------------------------------
+
+describe("AC-STE-906.21 — an unresolvable --rev is a usage error; every not-graded reason is documented", () => {
+  test("`--rev <unknown>` prints a stderr line naming the revision and exits 2, before grading", () => {
+    const repo = makeRepo();
+    try {
+      gapFixture(repo);
+      const bogus = "nosuchrev906";
+      const r = cli(repo.root, ["M_t", "--rev", bogus]);
+      expect(r.status, r.stdout + r.stderr).toBe(2);
+      expect(r.stderr).toContain(bogus);
+      expect(r.stdout).toBe("");
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  test("the Refusal #5 section names all six not-graded reasons, a failed `git log` included", () => {
+    const ls = readFileSync(SHIP_REFERENCE, "utf-8").split("\n");
+    const start = ls.indexOf("## Refusal #5 traceability coverage");
+    expect(start, "the section heading is present").toBeGreaterThanOrEqual(0);
+    let end = start + 1;
+    while (end < ls.length && !/^## /.test(ls[end]!)) end++;
+    const s = ls.slice(start + 1, end).join("\n");
+    const missing = ["shallow-history", "not-repo-root", "no-archive-commit", "no-requirements-file", "no-matrix-heading", "git log"].filter(
+      (reason) => !s.includes(reason),
+    );
+    expect(missing).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-STE-906.22 — Stage B review rows
+// ---------------------------------------------------------------------------
+
+describe("AC-STE-906.22 — Stage B review rows", () => {
+  async function gapsAt(root: string, milestone: string, rev?: string): Promise<Graded | NotGraded> {
+    const mod = (await import(COVERAGE)) as { traceabilityGaps?: (r: string, m: string, rev?: string) => unknown };
+    expect(typeof mod.traceabilityGaps, "traceability_coverage.ts exports traceabilityGaps").toBe("function");
+    return (await mod.traceabilityGaps!(root, milestone, rev)) as Graded | NotGraded;
+  }
+
+  test("a failed `git ls-tree` of the graded tree is not graded (`git ls-tree failed`), never complete", async () => {
+    const repo = makeRepo();
+    try {
+      // lib/ is committed once and never changed, so only a recursive listing
+      // of the whole tree reads its tree object; history and diffs never do.
+      seed(repo, { rows: ["| AC-X.1..3 | src/a.ts | — |"], extraFiles: { "lib/keep.ts": "// keep\n" } });
+      repo.write("src/b.ts", "export const b = 1;\n");
+      repo.commit("fix(src): b\n\nRefs: X\n");
+      const libTree = repo.git("rev-parse", "HEAD:lib").trim();
+      const obj = join(repo.root, ".git/objects", libTree.slice(0, 2), libTree.slice(2));
+      expect(existsSync(obj), "control: lib/'s tree is a loose object").toBe(true);
+      rmSync(obj, { force: true });
+      const ls = spawnSync("git", ["ls-tree", "-r", "--name-only", "HEAD"], { cwd: repo.root, env: GIT_ENV, encoding: "utf-8" });
+      expect(ls.status, "control: git ls-tree -r HEAD fails").not.toBe(0);
+      expect(await gapsAt(repo.root, "M_t")).toEqual({ graded: false, reason: "git ls-tree failed" });
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  test("a milestone with no archived FRs is not graded (`no-milestone-frs`)", async () => {
+    const repo = makeRepo();
+    try {
+      seed(repo, { frs: [], rows: ["| AC-X.1..3 | src/a.ts | — |"] });
+      repo.write("src/b.ts", "export const b = 1;\n");
+      repo.commit("fix(src): b\n\nRefs: X\n");
+      expect(await gapsAt(repo.root, "M_t")).toEqual({ graded: false, reason: "no-milestone-frs" });
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  test("a milestone whose FRs are not yet archived at the graded revision is not graded (`no-milestone-frs`)", async () => {
+    const repo = makeRepo();
+    try {
+      // The plan is archived at A while X stays at specs/frs/X.md; X is archived later.
+      seed(repo, { frs: [], rows: ["| AC-X.1..3 | src/a.ts | — |"], extraFiles: { "specs/frs/X.md": frFile("X", "M_t") } });
+      repo.write("src/b.ts", "export const b = 1;\n");
+      const atA = repo.commit("fix(src): b\n\nRefs: X\n");
+      repo.remove("specs/frs/X.md");
+      repo.write("specs/frs/archive/X.md", frFile("X", "M_t"));
+      repo.commit("docs(specs): archive X\n");
+      expect(await gapsAt(repo.root, "M_t", atA)).toEqual({ graded: false, reason: "no-milestone-frs" });
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  test("`--rev=<unresolvable> --write` exits 2 naming the revision, and requirements.md stays byte-identical", () => {
+    const repo = makeRepo();
+    try {
+      gapFixture(repo);
+      const before = repo.read("specs/requirements.md");
+      const bogus = "nosuchrev906b";
+      const r = cli(repo.root, ["M_t", `--rev=${bogus}`, "--write"]);
+      expect(r.status, r.stdout + r.stderr).toBe(2);
+      expect(r.stderr).toContain(bogus);
+      expect(r.stdout).toBe("");
+      expect(repo.read("specs/requirements.md")).toBe(before);
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  for (const [label, row, expected] of [
+    ["an unpadded first cell `|AC-X.1..3|`", "|AC-X.1..3| src/a.ts | — |", "|AC-X.1..3| src/a.ts, src/b.ts | — |"],
+    ["a padded first cell `| AC-X.1..3   |`", "| AC-X.1..3   | src/a.ts | — |", "| AC-X.1..3   | src/a.ts, src/b.ts | — |"],
+    ["an Implementation cell's trailing padding", "| AC-X.1..3 | src/a.ts   | — |", "| AC-X.1..3 | src/a.ts, src/b.ts   | — |"],
+  ] as const) {
+    test(`--write keeps ${label} byte for byte`, () => {
+      const repo = makeRepo();
+      try {
+        seed(repo, { rows: [row] });
+        repo.write("src/b.ts", "export const b = 1;\n");
+        repo.commit("fix(src): b\n\nRefs: X\n");
+        const w = cli(repo.root, ["M_t", "--write"]);
+        expect(w.status, w.stdout + w.stderr).toBe(0);
+        expect(repo.read("specs/requirements.md").split("\n")).toContain(expected);
+      } finally {
+        repo.cleanup();
+      }
+    }, T);
+  }
+
+  test("--write keeps a Tests cell's trailing padding, appending before it", () => {
+    const repo = makeRepo();
+    try {
+      seed(repo, { rows: ["| AC-X.1..3 | src/a.ts | tests/a.test.ts    |"], extraFiles: { "tests/a.test.ts": "// a\n" } });
+      repo.write("tests/b.test.ts", "// b\n");
+      repo.commit("test(src): b\n\nRefs: X\n");
+      const w = cli(repo.root, ["M_t", "--write"]);
+      expect(w.status, w.stdout + w.stderr).toBe(0);
+      expect(repo.read("specs/requirements.md").split("\n")).toContain("| AC-X.1..3 | src/a.ts | tests/a.test.ts, tests/b.test.ts    |");
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  test("the Refusal #5 section names `git ls-tree failed` and `no-milestone-frs`", () => {
+    const ls = readFileSync(SHIP_REFERENCE, "utf-8").split("\n");
+    const start = ls.indexOf("## Refusal #5 traceability coverage");
+    expect(start, "the section heading is present").toBeGreaterThanOrEqual(0);
+    let end = start + 1;
+    while (end < ls.length && !/^## /.test(ls[end]!)) end++;
+    const s = ls.slice(start + 1, end).join("\n");
+    expect(["git ls-tree failed", "no-milestone-frs"].filter((reason) => !s.includes(reason))).toEqual([]);
+  });
+});

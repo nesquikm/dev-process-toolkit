@@ -217,6 +217,9 @@ Exit 0 lets the release continue. Two kinds of stdout line can come with it. Whe
 - `no-matrix-heading` — `specs/requirements.md` has no Traceability Matrix heading.
 - `shallow-history` — the clone is shallow, so the history cannot be read in full.
 - `not-repo-root` — the project root is not the repository root.
+- `git log failed for <path or range>` — a `git log` the check runs failed, so the history could not be read.
+- `git ls-tree failed` — listing the graded tree failed, so the check cannot tell which files it holds.
+- `no-milestone-frs` — no archived FR names the milestone at the graded revision, so no `Refs:` line can be matched.
 
 When any FR of the milestone has no matrix row at all, it prints `traceability: no row for <ids> (not graded)`. Those FRs are skipped, not refused.
 

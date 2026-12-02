@@ -148,7 +148,8 @@ export function findFrRows(content: string, frId: string): FrRows | null {
 /**
  * Merges each of `files` that no row of `frId` names into the FR's first
  * row. A `.test.` file goes to the Tests cell, any other file to the
- * Implementation cell, and a lone `—` is replaced. Every other line stays
+ * Implementation cell. A cell holding only `—` is replaced; any other cell
+ * keeps its bytes and gains `, <new files>`. Every other line stays
  * byte-identical. An FR with no row, or no matrix, changes nothing.
  */
 export function mergeTraceabilityFiles(repoRoot: string, frId: string, files: string[]): MergeResult {
@@ -163,14 +164,21 @@ export function mergeTraceabilityFiles(repoRoot: string, frId: string, files: st
 
   const first = rows[0]!;
   const cells = lines[first]!.split("|");
-  const impl = cellFiles(cells[2] ?? "");
-  const tests = cellFiles(cells[3] ?? "");
+  const impl: string[] = [];
+  const tests: string[] = [];
   for (const f of merged) (f.includes(".test.") ? tests : impl).push(f);
-  const col = (xs: string[]): string => (xs.length > 0 ? xs.join(", ") : "—");
+  const col = (raw: string, xs: string[]): string => {
+    if (xs.length === 0) return raw;
+    const kept = raw.trim();
+    if (kept === "" || kept === "—") return ` ${xs.join(", ")} `;
+    // The cell's trailing whitespace stays, byte for byte, after the new files.
+    const body = raw.trimEnd();
+    return `${body}, ${xs.join(", ")}${raw.slice(body.length)}`;
+  };
   // Columns past Tests and a CRLF line ending are kept as they were.
   const extra = cells.slice(4, -1).map((c) => `${c}|`).join("");
   const eol = lines[first]!.endsWith("\r") ? "\r" : "";
-  lines[first] = `| ${(cells[1] ?? "").trim()} | ${col(impl)} | ${col(tests)} |${extra}${eol}`;
+  lines[first] = `|${cells[1] ?? ""}|${col(cells[2] ?? " — ", impl)}|${col(cells[3] ?? " — ", tests)}|${extra}${eol}`;
   writeFileSync(reqPath, lines.join("\n"));
   return { merged };
 }
