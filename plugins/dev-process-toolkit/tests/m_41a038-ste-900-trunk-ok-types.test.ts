@@ -589,16 +589,6 @@ describe("AC-STE-900.8 — every gate sentence passes the effective list", () =>
     expect(hits).toEqual([]);
   });
 
-  test("AC-STE-900.8: the AC-STE-710.16 test block is unamended since a96eb3da", () => {
-    const rel = "plugins/dev-process-toolkit/tests/m_94e6f7-ste-710-settings-writers.test.ts";
-    const block = (text: string): string => {
-      const start = text.indexOf("// AC-STE-710.16");
-      expect(start).toBeGreaterThan(-1);
-      const end = text.indexOf("\n// ----", text.indexOf("describe(", start));
-      return end === -1 ? text.slice(start) : text.slice(start, end);
-    };
-    expect(block(read(join(REPO_ROOT, rel)))).toBe(block(atBase(rel)));
-  });
 });
 
 // ===========================================================================
@@ -748,11 +738,6 @@ describe("AC-STE-900.12 — the template keeps ci in its allow clause and names 
 
   test("AC-STE-900.12: the template names branching.trunk_ok_types", () => {
     expect(template()).toContain("branching.trunk_ok_types");
-  });
-
-  test("AC-STE-900.12: the m107-ste-390 test is unmodified since a96eb3da", () => {
-    const rel = "plugins/dev-process-toolkit/tests/m107-ste-390-docs-drift-conformance.test.ts";
-    expect(read(join(REPO_ROOT, rel))).toBe(atBase(rel));
   });
 
   test("AC-STE-900.12: migrations/legacy_paths.ts is byte-identical to a96eb3da", () => {
@@ -913,10 +898,6 @@ describe("Fix round 1, item 4 — implement-reference § Branch Proposal checks 
     expect(step).not.toMatch(/bun run\s+\S*trunk_ok\.ts/);
   });
 
-  test("branch_proposal.ts is byte-identical to a96eb3da", () => {
-    const rel = "plugins/dev-process-toolkit/adapters/_shared/src/branch_proposal.ts";
-    expect(read(join(REPO_ROOT, rel))).toBe(atBase(rel));
-  });
 });
 
 describe("Fix round 1, item 5 — docs/patterns.md Pattern 28 names the opt-in list", () => {

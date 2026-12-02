@@ -442,7 +442,7 @@ describe("AC-STE-478.3 — both tokens emit as literal backticked tokens in assi
 // ---------------------------------------------------------------------------
 
 describe("AC-STE-478.4 — the only sanctioned staged-but-uncommitted exits are the two documented paths", () => {
-  // Amended by STE-900 fix round 1: a fourth, committed terminal `committed_on_trunk`
+  // Amended by AC-STE-900.9 (fix round 1): a fourth, committed terminal `committed_on_trunk`
   // (a trunk-OK commit landed on trunk). The staged pair below is unchanged.
   test("four terminal states; exactly two end staged-but-uncommitted", () => {
     const ids = mod().TRUNK_TERMINAL_STATES.map((s) => s.id);
