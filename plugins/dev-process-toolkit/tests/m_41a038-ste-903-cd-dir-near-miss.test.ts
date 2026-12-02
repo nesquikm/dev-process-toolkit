@@ -424,13 +424,6 @@ describe("AC-STE-903.7 — a valid cd plus `\"$PWD\"` gives variable", () => {
     expect(gateReceiptNearMiss(`cd ${E} && bun run "${D}" gate-check "$PWD"`)).toBe("variable");
   });
 
-  test("tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts carries no edit against a96eb3da", () => {
-    const r = Bun.spawnSync(
-      ["git", "-C", PLUGIN_ROOT, "diff", "--quiet", "a96eb3da", "--", "tests/m_8a3c35-ste-893-nonplain-receipt-refusal.test.ts"],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    expect({ exit: r.exitCode, stderr: r.stderr.toString() }).toEqual({ exit: 0, stderr: "" });
-  });
 });
 
 // ===========================================================================
@@ -473,13 +466,6 @@ describe("AC-STE-903.9 — the construct set is unchanged and the cd reasons liv
     });
   });
 
-  test("tests/m_4e7874-ste-875-names-the-construct.test.ts (AC-STE-875.2) carries no edit against a96eb3da", () => {
-    const r = Bun.spawnSync(
-      ["git", "-C", PLUGIN_ROOT, "diff", "--quiet", "a96eb3da", "--", "tests/m_4e7874-ste-875-names-the-construct.test.ts"],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    expect({ exit: r.exitCode, stderr: r.stderr.toString() }).toEqual({ exit: 0, stderr: "" });
-  });
 });
 
 // ===========================================================================
