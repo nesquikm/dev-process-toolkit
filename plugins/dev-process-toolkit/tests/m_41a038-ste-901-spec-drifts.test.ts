@@ -3,12 +3,10 @@
 // AC-STE-901.2..4 grade the FR file's own text (active or archived home).
 // AC-STE-901.6 scans gate_capture.ts for the old wording.
 // AC-STE-901.8..10 grade the two hand-edited traceability rows of
-// specs/requirements.md against the v3.14.1 merge commit (a96eb3da). Only
-// membership and byte order are pinned per row, and the line-by-line base diff
-// exempts what later work legitimately writes: the release-owned
-// `**Latest shipped release:**` line and any `| AC-` row absent at the base.
+// specs/requirements.md: membership and byte order per edited row, and the six
+// rows this milestone's archive commit appended.
 //
-// AC-STE-901.1 is graded at review; AC-STE-901.5 and .7 live in
+// AC-STE-901.1 and AC-STE-901.10's whole-file diff are graded at review; AC-STE-901.5 and .7 live in
 // tests/ste-895-pytest-lock-gate.test.ts; AC-STE-901.11 is the full suite.
 
 import { describe, expect, test } from "bun:test";
@@ -135,27 +133,16 @@ describe("AC-STE-901.9 — the AC-STE-894.1..6 row gains skills/setup/SKILL.md",
   gradeRow("AC-STE-894.1..6", "plugins/dev-process-toolkit/skills/setup/SKILL.md");
 });
 
-describe("AC-STE-901.10 — no other requirements.md line differs from the base", () => {
-  test("apart from the two edited rows, appended rows and the release line, every line is unchanged and in order", () => {
-    const edited = (l: string) => l.startsWith("| AC-STE-899.1..6 |") || l.startsWith("| AC-STE-894.1..6 |");
-    // /ship-milestone rewrites this line on every release (release.files in specs/settings.yaml).
-    const releaseOwned = (l: string) => l.startsWith("**Latest shipped release:**");
-    const baseLines = baseFile("specs/requirements.md").split("\n");
-    const nowLines = readFileSync(join(REPO, "specs", "requirements.md"), "utf8").split("\n");
-    const baseSet = new Set(baseLines);
-    // Traceability rows appended after the base: this milestone's archive rows,
-    // and every later milestone's.
-    const appended = (l: string) => l.startsWith("| AC-") && !baseSet.has(l);
-    const keptNow = nowLines.filter((l) => !edited(l) && !releaseOwned(l) && !appended(l));
-    const keptBase = baseLines.filter((l) => !edited(l) && !releaseOwned(l));
-    expect(keptNow).toEqual(keptBase);
-  });
-
-  test("the two edited rows stay where they were", () => {
-    const baseLines = baseFile("specs/requirements.md").split("\n");
-    const nowLines = readFileSync(join(REPO, "specs", "requirements.md"), "utf8").split("\n");
-    for (const key of ["| AC-STE-894.1..6 |", "| AC-STE-899.1..6 |"]) {
-      expect(nowLines.findIndex((l) => l.startsWith(key)), key).toBe(baseLines.findIndex((l) => l.startsWith(key)));
-    }
-  });
+// AC-STE-901.10 is graded at review (fix round 2): a permanent whole-file base
+// diff turns red on any later legitimate edit to an existing line. What stays
+// permanent is the edited rows' membership and byte order (AC.8/.9 above) and
+// the rows this milestone's archive commit appended.
+describe("AC-STE-901.10 — this milestone's appended traceability rows are present", () => {
+  const rows = ["| AC-STE-900.1..13 |", "| AC-STE-901.1..11 |", "| AC-STE-902.1..10 |", "| AC-STE-903.1..15 |", "| AC-STE-904.1..11 |", "| AC-STE-905.1..9 |"];
+  for (const key of rows) {
+    test(`exactly one row starts '${key}'`, () => {
+      const nowLines = readFileSync(join(REPO, "specs", "requirements.md"), "utf8").split("\n");
+      expect(nowLines.filter((l) => l.startsWith(key)).length).toBe(1);
+    });
+  }
 });
