@@ -172,12 +172,26 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
  */
 function uncommentedHeads(command: string): Set<string> | null {
   if (!command.includes("#")) return null;
-  let text = command;
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] !== "#" || !wordStartAt(text, i) || !unquotedAt(text.slice(0, i))) continue;
-    const eol = text.indexOf("\n", i);
-    text = text.slice(0, i) + (eol < 0 ? "" : text.slice(eol));
+  // One forward walk. After a cut the comment ends at its newline, which also ends
+  // the command, so the lexer state there is fresh: later `#`s are asked about the
+  // text since that newline only, never the whole prefix again (fix round 2: the
+  // re-lex of the full prefix per `#` was quadratic in the number of comments).
+  const kept: string[] = [];
+  let from = 0; // start of the uncut text not yet copied to `kept`
+  let clean = 0; // offset where the lexer state is known fresh (start, or just after a cut comment)
+  for (let i = command.indexOf("#"); i >= 0 && i < command.length; i = command.indexOf("#", i + 1)) {
+    if (i < from || !wordStartAt(command, i) || !unquotedAt(command.slice(clean, i))) continue;
+    kept.push(command.slice(from, i));
+    const eol = command.indexOf("\n", i);
+    if (eol < 0) { from = command.length; break; }
+    // A heredoc opened before this comment keeps reading past the newline, so the
+    // state there is not fresh: keep the older checkpoint in that case.
+    if (!command.slice(clean, i).includes("<<")) clean = eol;
+    from = eol;
+    i = eol;
   }
+  kept.push(command.slice(from));
+  const text = kept.join("");
   try {
     const heads = shellInvocations(text, process.cwd()).map(({ argv }) => argv.slice(0, argv[1] === "run" ? 4 : 3));
     return new Set(heads.map((head) => JSON.stringify(head)));

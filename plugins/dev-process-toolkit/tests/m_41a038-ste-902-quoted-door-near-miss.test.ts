@@ -455,3 +455,23 @@ describe("AC-STE-902.9 — the STE-893 line in hooks-reference.md names heredocs
 
 // AC-STE-902.10 (full `bun test` from plugins/dev-process-toolkit, 0 failures, skips
 // equal to the trunk baseline by name) is a suite-level gate, not a test here.
+
+// ===========================================================================
+// Fix round 2 — the `#` comment cut is linear, not quadratic
+// ===========================================================================
+
+describe("STE-902 fix round 2 — many comment lines stay fast", () => {
+  test("5000 `true # cK` lines then a real run: the verdict is unchanged and the read stays under 500 ms", () => {
+    const comments = Array.from({ length: 5000 }, (_, k) => `true # c${k}`).join("\n");
+    const command = `${comments}\nbun run "${D}" gate-check "$PWD"`;
+    const t0 = performance.now();
+    const verdict = gateReceiptNearMiss(command);
+    const ms = performance.now() - t0;
+    expect({ verdict, fast: ms < 500 }).toEqual({ verdict: "comment", fast: true });
+  });
+
+  test("a heredoc opened before a comment still hides its body", () => {
+    const command = `cat <<EOF # note\nbun run ${D} gate-check "$PWD"\nEOF`;
+    expect(gateReceiptNearMiss(command)).toBeNull();
+  });
+});
