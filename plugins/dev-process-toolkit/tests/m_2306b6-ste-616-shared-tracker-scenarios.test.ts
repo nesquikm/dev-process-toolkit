@@ -865,7 +865,7 @@ describe("AC-STE-616.16 — no new probe, capability key or smoke leg", () => {
       // Amended by M_94e6f7/STE-706: the ledger head moved 119 -> 117.
       // Amended by M_7bc805/STE-717: the ledger head moved 117 -> 116.
       // Amended by M_d1b4b7/STE-719: the ledger head moved 116 -> 115.
-      expect(JSON.parse(p.stdout.trim())).toEqual({ keys: 50, legs: ["linear", "jira", "none"], head: { value: 52, commit: "uncommitted" } }); // Amended by AC-STE-756.10 (M_d1e7b1): the ledger head moved 115 -> 54. // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49. // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok registered, 49 -> 50. // Amended by STE-906 (M_ef060c): the traceability CLI made two ordered references reachable, ledger head 54 -> 52.
+      expect(JSON.parse(p.stdout.trim())).toEqual({ keys: 50, legs: ["linear", "jira", "none"], head: { value: 52, commit: "65a23e7" } }); // Amended by AC-STE-756.10 (M_d1e7b1): the ledger head moved 115 -> 54. // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49. // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok registered, 49 -> 50. // Amended by STE-906 (M_ef060c): the traceability CLI made two ordered references reachable, ledger head 54 -> 52.
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

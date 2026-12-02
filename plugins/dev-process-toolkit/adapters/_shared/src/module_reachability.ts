@@ -448,7 +448,7 @@ export interface UnreachablePinMove {
 export const ORDERED_UNREACHABLE_PIN_LEDGER: readonly UnreachablePinMove[] = [
   {
     value: 52,
-    commit: "uncommitted",
+    commit: "65a23e7",
     rationale:
       "STE-906: the traceability coverage front door `traceability_coverage.ts` " +
       "(which has a front door) imports `append_traceability_row.ts` and " +
