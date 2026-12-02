@@ -457,3 +457,40 @@ describe("AC-STE-909.16 — the STE-909 sentence is conditional and states the r
     expect(overbroad).toEqual([]);
   });
 });
+
+// ===========================================================================
+// AC-STE-909.17 — fix round 2: the residual sentence says the directory is
+// "missing or not a directory", as the STE-903 sentence of the same paragraph
+// does, and no sentence names the residual with "missing" alone.
+// ===========================================================================
+
+describe("AC-STE-909.17 — the residual says missing or not a directory", () => {
+  const doc = readFileSync(join(PLUGIN_ROOT, "docs", "hooks-reference.md"), "utf-8");
+  const paragraph = doc.split("\n").find((l) => l.includes("**A non-plain receipt call is named (STE-893).**")) ?? "";
+  // Sentences end at a period followed by blanks and a capital letter or a backtick.
+  const sentences = paragraph.split(/(?<=\.)\s+(?=[A-Z`])/);
+  const residual = sentences.filter((s) => s.includes("cannot be identified"));
+
+  test("every residual sentence says missing or not a directory, a relative front door, and nothing is named", () => {
+    expect({
+      paragraphFound: paragraph.length > 0,
+      residualFound: residual.length >= 1,
+      missingOrNotADirectory: residual.length >= 1 && residual.every((s) => s.includes("missing or not a directory")),
+      relativeDoor: residual.length >= 1 && residual.every((s) => s.includes("relative front door")),
+      nothingIsNamed: residual.length >= 1 && residual.every((s) => s.includes("nothing is named")),
+    }).toEqual({
+      paragraphFound: true,
+      residualFound: true,
+      missingOrNotADirectory: true,
+      relativeDoor: true,
+      nothingIsNamed: true,
+    });
+  });
+
+  test("no residual sentence names the directory as missing alone", () => {
+    const missingAlone = residual.filter(
+      (s) => s.includes("missing") && !s.includes("missing or not a directory"),
+    );
+    expect(missingAlone).toEqual([]);
+  });
+});
