@@ -4,7 +4,8 @@
 // Rows here: live-copy mutation (AC-STE-907.3), site census (AC-STE-907.4),
 // gate module path on the two pages (AC-STE-907.5), the patterns paragraph
 // (AC-STE-907.7), the caller-list twins (AC-STE-907.8) and the
-// classification completeness check (AC-STE-907.9).
+// classification completeness check (AC-STE-907.9), plus the fix-round-1
+// doc rows (AC-STE-907.12).
 //
 // Every row reads live files at test time. No row pins a base SHA or a
 // literal line number. Filter by AC with `bun test -t "AC-STE-907.N"`.
@@ -220,18 +221,26 @@ const NEVER_COMMITS: ReadonlySet<string> = new Set([
   "debug",
   "deliver",
   "docs",
-  "gate-check",
   "setup-template",
   "simplify",
   "spec-review",
   "tdd",
-  "video",
   "visual-check",
 ]);
 
-// Skills that commit but call no branch gate today. Follow-up: /pr commits
-// with no branch gate; a ticket gives it one, then moves it to the list.
-const KNOWN_UNGATED_COMMITTERS: ReadonlySet<string> = new Set(["pr"]);
+// Skills that commit but call no branch gate today. A follow-up ticket is
+// filed for each: it gives the skill a branch gate, then moves it to
+// COMMIT_PRODUCING_SKILLS.
+const KNOWN_UNGATED_COMMITTERS: ReadonlySet<string> = new Set([
+  // /pr commits with no branch gate. Follow-up filed.
+  "pr",
+  // skills/video/SKILL.md commits through `video_commit_nudge.ts --commit`
+  // with no branch gate. Follow-up filed.
+  "video",
+  // gate-check's SKILL `--cleanup-stale-locks` deletes stale locks in a
+  // single commit with no branch gate. Follow-up filed.
+  "gate-check",
+]);
 
 describe("AC-STE-907.9 — classification completeness over skills/", () => {
   const sets: [string, ReadonlySet<string>][] = [
@@ -267,3 +276,77 @@ describe("AC-STE-907.9 — classification completeness over skills/", () => {
     expect(existsSync(join(SKILLS_DIR, "pr", "SKILL.md"))).toBe(true);
   });
 });
+
+// -----------------------------------------------------------------------------
+// AC-STE-907.12 — fix round 1 docs: the workflow-overview caller cell and the
+// Consumer-scope paragraph.
+// -----------------------------------------------------------------------------
+
+function consumerScopeParagraph(): string {
+  const hits = readFileSync(join(PLUGIN_ROOT, "docs", "setup-tracker-mode.md"), "utf-8")
+    .split("\n")
+    .filter((l) => l.startsWith("**Consumer scope"));
+  expect(hits.length).toBe(1);
+  return hits[0]!;
+}
+
+describe("AC-STE-907.12 — fix round 1 docs", () => {
+  test("AC-STE-907.12: docs/workflow-overview.md requireCommittableBranch row lists ship/archive/setup/spec-write/deps/best-practices/upgrade", () => {
+    const rows = readFileSync(join(PLUGIN_ROOT, "docs", "workflow-overview.md"), "utf-8")
+      .split("\n")
+      .filter((l) => l.startsWith("| requireCommittableBranch (STE-228) |"));
+    expect(rows.length).toBe(1);
+    const cells = rows[0]!.split("|").map((c) => c.trim());
+    expect(cells[2]).toBe("ship/archive/setup/spec-write/deps/best-practices/upgrade");
+  });
+
+  test("AC-STE-907.12: the Consumer-scope read-only list no longer names /pr", () => {
+    const m = consumerScopeParagraph().match(/read-only skills \(([^)]*)\)/);
+    expect(m).not.toBeNull();
+    expect(m![1]!.length).toBeGreaterThan(0);
+    expect(namesSkill(m![1]!, "pr")).toBe(false);
+  });
+
+  test("AC-STE-907.12: the Consumer-scope paragraph says /pr, /video and /gate-check --cleanup-stale-locks commit with no branch gate", () => {
+    const sentences = consumerScopeParagraph()
+      .split(/(?<=\.)\s+/)
+      .filter(
+        (s) =>
+          namesSkill(s, "pr") &&
+          namesSkill(s, "video") &&
+          s.includes("/gate-check --cleanup-stale-locks") &&
+          /\bno branch gate\b/.test(s),
+      );
+    expect(sentences.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("AC-STE-907.12: docs/implement-reference.md read-only-with-respect-to-the-branch sentence no longer names /pr", () => {
+    const sentences = implementReferenceReadOnlyLine()
+      .split(/(?<=\.)\s+/)
+      .filter((s) => s.includes("read-only with respect to the branch"));
+    expect(sentences.length).toBe(1);
+    expect(namesSkill(sentences[0]!, "tdd")).toBe(true);
+    expect(namesSkill(sentences[0]!, "pr")).toBe(false);
+  });
+
+  test("AC-STE-907.12: docs/implement-reference.md read-only line says /pr, /video and /gate-check --cleanup-stale-locks commit with no branch gate", () => {
+    const sentences = implementReferenceReadOnlyLine()
+      .split(/(?<=\.)\s+/)
+      .filter(
+        (s) =>
+          namesSkill(s, "pr") &&
+          namesSkill(s, "video") &&
+          s.includes("/gate-check --cleanup-stale-locks") &&
+          /\bno branch gate\b/.test(s),
+      );
+    expect(sentences.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+function implementReferenceReadOnlyLine(): string {
+  const hits = readFileSync(join(PLUGIN_ROOT, "docs", "implement-reference.md"), "utf-8")
+    .split("\n")
+    .filter((l) => l.includes("read-only with respect to the branch"));
+  expect(hits.length).toBe(1);
+  return hits[0]!;
+}

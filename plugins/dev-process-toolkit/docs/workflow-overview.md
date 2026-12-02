@@ -290,7 +290,7 @@ flowchart TD
 | Docs human approval | /docs --commit/--full | y/yes | else no writes |
 | Ship preflight | /ship-milestone | unshipped FR / dirty / tests red | refuse; remedy /spec-archive or /implement |
 | Ship unified-diff approval | /ship-milestone | one y/yes | else exit0 no commit |
-| requireCommittableBranch (STE-228) | ship/archive/setup/spec-write/deps | created/edited→checkout -b | declined → git reset rollback |
+| requireCommittableBranch (STE-228) | ship/archive/setup/spec-write/deps/best-practices/upgrade | created/edited→checkout -b | declined → git reset rollback |
 | Archive diff-preview approval | /spec-archive | explicit y | reject → restart step 0a |
 | Archive drift Pass A/B | /spec-archive (post-commit) | high/medium rows | advisory only, never blocks |
 | /setup Socratic prompt loop | /setup 7b-7e, 7g | one Q/turn, 5 fixed sites | requires-input → RequiresInputRefusedError |
