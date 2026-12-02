@@ -92,7 +92,10 @@ export interface ReadingRules {
  *   that runs to (not past) the newline; nothing in it runs.
  * - **Heredoc delimiters** — the delimiter word is compared after quote
  *   removal of the whole word (`<<\EOF`, `<<E"O"F`, `<<'EOF'` all end at a
- *   line `EOF`), and the body is quoted when the raw word held `'`, `"` or `\`.
+ *   line `EOF`; `$'…'` escapes are decoded first and a backslash-newline is
+ *   dropped), and the body is quoted when the raw word held `'`, `"` or `\`.
+ *   An unquoted body joins a backslash-newline before a line is tested as the
+ *   terminator.
  * - **Heredoc bodies** — a body is data, but an unquoted one still runs its
  *   `$(…)` and backtick spans in the directory of the segment that opened it,
  *   and a body fed to a nested shell's stdin is walked as a script, like `-c`.
@@ -146,7 +149,12 @@ export function isUnexpanded(word: string): boolean {
  */
 export function argv0Is(word: string | undefined, name: string): boolean {
   if (word === undefined) return false;
-  return word.slice(word.lastIndexOf("/") + 1) === name;
+  return programName(word) === name;
+}
+
+/** A program word's final path segment: `/usr/bin/env` → `env`, a bare `bash` → `bash`. */
+function programName(word: string): string {
+  return word.slice(word.lastIndexOf("/") + 1);
 }
 
 /**
@@ -579,10 +587,12 @@ type LexItem =
       /** Words that carry a QUOTED `$` (`'$B'`, `\$B`): never variable-expanded. */
       literal: Set<string>;
       /**
-       * Words whose redirection operator is QUOTED (`'>/dev/null; git x'`, `2'>'x`):
-       * bash passes them on as arguments, so they are never skipped as a redirection.
+       * Indexes into `words` of the words whose redirection operator is QUOTED
+       * (`'>/dev/null; git x'`, `2'>'x`): bash passes them on as arguments, so
+       * they are never skipped as a redirection. Kept per word, not per text:
+       * `2>&1 … '2>&1'` holds one redirection and one argument.
        */
-      quotedOperator: Set<string>;
+      quotedOperator: Set<number>;
       /** The heredocs this segment opened, their `body` filled once the lexer reaches it. */
       heredocs: PendingHeredoc[];
     }
@@ -638,6 +648,63 @@ const DELIMITER_END = /[\s;&|()<>]/;
 /** Characters a backslash escapes inside double quotes. */
 const DQ_ESCAPABLE = new Set(['"', "\\", "$", "`", "\n"]);
 
+/** Single-character escapes of `$'…'` quoting. */
+const ANSI_C_ESCAPES: Readonly<Record<string, string>> = {
+  a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v",
+  "\\": "\\", "'": "'", '"': '"', "?": "?",
+};
+
+/**
+ * Decode a `$'…'` span whose contents start at `command[from]`, the way bash
+ * does: `\xHH`, `\nnn` (octal), `\uHHHH`, `\UHHHHHHHH`, `\cX` and the
+ * single-character escapes. The text ends at a decoded NUL, where bash cuts
+ * it, and an escape past U+10FFFF decodes to nothing. Returns the decoded
+ * text and the index just past the closing `'`, or null when the quote is
+ * never closed.
+ */
+function readAnsiC(command: string, from: number): { text: string; end: number } | null {
+  let text = "";
+  let i = from;
+  while (i < command.length && command[i] !== "'") {
+    const ch = command[i] as string;
+    if (ch !== "\\" || i + 1 >= command.length) {
+      text += ch;
+      i += 1;
+      continue;
+    }
+    const next = command[i + 1] as string;
+    const numeric = (re: RegExp, start: number, radix: number): void => {
+      const digits = re.exec(command.slice(start))?.[0] ?? "";
+      if (digits === "") {
+        text += "\\" + next;
+        i += 2;
+        return;
+      }
+      const code = parseInt(digits, radix);
+      // Past U+10FFFF there is no character: bash drops it, and so does this.
+      if (code <= 0x10ffff) text += String.fromCodePoint(code);
+      i = start + digits.length;
+    };
+    if (next === "x") numeric(/^[0-9a-fA-F]{1,2}/, i + 2, 16);
+    else if (next === "u") numeric(/^[0-9a-fA-F]{1,4}/, i + 2, 16);
+    else if (next === "U") numeric(/^[0-9a-fA-F]{1,8}/, i + 2, 16);
+    else if (/[0-7]/.test(next)) numeric(/^[0-7]{1,3}/, i + 1, 8);
+    else if (next === "c" && i + 2 < command.length) {
+      text += String.fromCharCode((command.charCodeAt(i + 2) & 0x1f));
+      i += 3;
+    } else if (next in ANSI_C_ESCAPES) {
+      text += ANSI_C_ESCAPES[next] as string;
+      i += 2;
+    } else {
+      text += "\\" + next;
+      i += 2;
+    }
+  }
+  // bash keeps a decoded string only up to its first NUL.
+  const nul = text.indexOf("\0");
+  return i < command.length ? { text: nul === -1 ? text : text.slice(0, nul), end: i + 1 } : null;
+}
+
 /**
  * Read the heredoc redirection starting at `command[at]` (`at` points at `<<`).
  *
@@ -647,7 +714,10 @@ const DQ_ESCAPABLE = new Set(['"', "\\", "$", "`", "\n"]);
  * `EOF`, and `<<"EOF"x` ends at a line `EOFx`. Quoting may sit anywhere in the
  * word — single quotes keep their contents literally, a backslash outside
  * quotes keeps the next character, and inside double quotes a backslash is
- * removed only before `"`, `\`, `$`, `` ` `` or a newline. The body is quoted
+ * removed only before `"`, `\`, `$`, `` ` `` or a newline. A `$'…'` span is
+ * decoded (`readAnsiC`) before its quotes are removed, `$"…"` loses its `$`,
+ * and a backslash-newline, inside double quotes or out, is a line
+ * continuation and drops out of the word. The body is quoted
  * (`quoted: true`) when the raw word held any `'`, `"` or `\`.
  *
  * Returns the parsed delimiter and the index just past it, or null when what
@@ -674,9 +744,23 @@ function readHeredocOperator(
   let quoted = false;
   while (i < command.length && !DELIMITER_END.test(command[i] as string)) {
     const ch = command[i] as string;
-    // `$'…'` (ANSI-C) and `$"…"` (locale) quoting: quote removal drops the `$`.
-    if (ch === "$" && (command[i + 1] === "'" || command[i + 1] === '"')) {
+    // `$'…'` (ANSI-C) quoting: the escapes are decoded, then the quotes removed.
+    if (ch === "$" && command[i + 1] === "'") {
+      const ansi = readAnsiC(command, i + 2);
+      if (ansi === null) return null; // Unterminated quote: not a delimiter.
+      quoted = true;
+      delimiter += ansi.text;
+      i = ansi.end;
+      continue;
+    }
+    // `$"…"` (locale) quoting: quote removal drops the `$`.
+    if (ch === "$" && command[i + 1] === '"') {
       i += 1;
+      continue;
+    }
+    // A backslash-newline is a line continuation, removed before the word is read.
+    if (ch === "\\" && command[i + 1] === "\n") {
+      i += 2;
       continue;
     }
     if (ch === "'") {
@@ -689,6 +773,10 @@ function readHeredocOperator(
       quoted = true;
       i += 1;
       while (i < command.length && command[i] !== '"') {
+        if (command[i] === "\\" && command[i + 1] === "\n") {
+          i += 2;
+          continue;
+        }
         if (command[i] === "\\" && DQ_ESCAPABLE.has(command[i + 1] as string)) i += 1;
         delimiter += command[i] as string;
         i += 1;
@@ -714,7 +802,10 @@ function readHeredocOperator(
  *
  * `from` is the index of the first character of the body. Each body runs to a
  * line that IS the delimiter — never one that merely contains it — and the
- * return value is the index where live command text resumes.
+ * return value is the index where live command text resumes. In an UNQUOTED
+ * body a line ending in an unescaped `\` is joined with the next before that
+ * test, as bash joins it, so `EO\` + `F` ends the body and a `\`-continued
+ * delimiter-looking line does not.
  *
  * Skipping to END OF INPUT instead would be a blanket amnesty: a real commit
  * written after the terminator would go unseen, which is the very bypass this
@@ -735,11 +826,17 @@ function skipHeredocBodies(
 ): number {
   let pos = from;
   for (const heredoc of heredocs) {
-    const { delimiter, stripTabs } = heredoc;
+    const { delimiter, stripTabs, quoted } = heredoc;
     const lines: string[] = [];
     while (pos < command.length) {
-      const newline = command.indexOf("\n", pos);
-      const raw = newline === -1 ? command.slice(pos) : command.slice(pos, newline);
+      let newline = command.indexOf("\n", pos);
+      let raw = newline === -1 ? command.slice(pos) : command.slice(pos, newline);
+      // An unquoted body joins a backslash-newline before the terminator test.
+      while (!quoted && newline !== -1 && /(^|[^\\])(\\\\)*\\$/.test(raw)) {
+        const following = command.indexOf("\n", newline + 1);
+        raw = raw.slice(0, -1) + (following === -1 ? command.slice(newline + 1) : command.slice(newline + 1, following));
+        newline = following;
+      }
       const line = stripTabs ? raw.replace(/^\t+/, "") : raw;
       pos = newline === -1 ? command.length : newline + 1;
       if (line === delimiter) break;
@@ -824,7 +921,7 @@ function lex(
   let literal = new Set<string>();
   /** Where the current word's first quoted or escaped character sits, or -1. */
   let quotedAt = -1;
-  let quotedOperator = new Set<string>();
+  let quotedOperator = new Set<number>();
   let quote: '"' | "'" | null = null;
   let depth = 0;
   let balanced = true;
@@ -871,7 +968,7 @@ function lex(
   const endWord = (): void => {
     if (started && (quotedDollar || quotedTilde)) literal.add(word);
     // A redirection needs its operator unquoted: only the head before the first quote counts.
-    if (started && quotedAt !== -1 && !REDIRECTION.test(word.slice(0, quotedAt))) quotedOperator.add(word);
+    const operatorQuoted = started && quotedAt !== -1 && !REDIRECTION.test(word.slice(0, quotedAt));
     quotedAt = -1;
     quotedDollar = false;
     quotedTilde = false;
@@ -880,7 +977,9 @@ function lex(
         // `esac` closes the innermost case, whether it follows `;;` or ends the last arm.
         cases.pop();
         words = [];
+        quotedOperator = new Set();
       } else {
+        if (operatorQuoted) quotedOperator.add(words.length);
         words.push(word);
         // `case WORD in` — the header runs nothing; what follows is a pattern.
         const k = leadingReservedWords(words);
@@ -963,9 +1062,14 @@ function lex(
    * The substitutions an unquoted heredoc body runs: every `$(…)` and backtick
    * span not escaped by a `\`. The rest of the body is data and is not lexed.
    * Only REAL substitutions count, as bash reads them: `$$` is the PID
-   * parameter (so `$$(x)` is text), `$((` opens arithmetic, not a command,
-   * and a span that never closes fails the whole expansion, so nothing from
-   * it on runs.
+   * parameter (so `$$(x)` is text); a `$((` span follows bash's rule — it is
+   * arithmetic only when the parenthesis closing its inner `(` is followed at
+   * once by `)` (`$((1+2))`, `$(( (git commit) ))`) — parentheses counted
+   * with backslash escapes and '…' / "…" spans skipped — and otherwise bash
+   * re-parses it as a command substitution, read through `substitutionAt`
+   * (`$((true); git commit)`, `$((git commit) )`); an arithmetic span's
+   * `$((` is skipped, so a `$(…)` inside it is still read; and a span that
+   * never closes fails the whole expansion, so nothing from it on runs.
    */
   const bodySubstitutions = (body: string): Lexed[] => {
     const found: Lexed[] = [];
@@ -975,7 +1079,7 @@ function lex(
         j += 1;
         continue;
       }
-      if (c === "$" && body[j + 1] === "(" && body[j + 2] === "(") {
+      if (c === "$" && isArithmetic(body, j)) {
         j += 2;
         continue;
       }
@@ -988,6 +1092,27 @@ function lex(
     }
     return found;
   };
+  /**
+   * True when the `$((` at `body[at]` is arithmetic: the parenthesis closing
+   * its inner `(` is followed at once by `)`. Parentheses are counted with
+   * backslash escapes and '…' / "…" spans skipped, so a quoted `(` is text.
+   */
+  function isArithmetic(body: string, at: number): boolean {
+    if (body[at + 2] !== "(") return false;
+    let depth = 0;
+    for (let k = at + 2; k < body.length; k += 1) {
+      const c = body[k];
+      if (c === "\\") k += 1;
+      else if (c === "'" || c === '"') {
+        // A quoted parenthesis is text: skip the span (a `\` escapes inside "…").
+        let q = k + 1;
+        while (q < body.length && body[q] !== c) q += c === '"' && body[q] === "\\" ? 2 : 1;
+        k = q;
+      } else if (c === "(") depth += 1;
+      else if (c === ")" && --depth === 0) return body[k + 1] === ")";
+    }
+    return false;
+  }
 
   for (let i = start; i < text.length; i += 1) {
     const ch = text[i] as string;
@@ -1146,6 +1271,13 @@ function lex(
         pending.push(operator.heredoc);
         opened.push(operator.heredoc);
         i = operator.end - 1;
+        continue;
+      }
+      if (text[i + 2] === "<") {
+        // A here-string `<<<` is one operator word, never `<` and then a heredoc `<<`.
+        word += "<<<";
+        started = true;
+        i += 2;
         continue;
       }
     }
@@ -1487,25 +1619,35 @@ interface Stripped {
 
 /**
  * Strip wrappers off a segment. Usually one command comes back; an unplaced
- * wrapper may run several (`find -exec a \; -exec b \;`).
+ * wrapper may run several (`find -exec a \; -exec b \;`). Redirections before
+ * the command name — at the start, or after an assignment or a wrapper — are
+ * skipped with their targets, as bash does.
  */
-function stripWrappers(words: readonly string[]): Stripped[] {
+function stripWrappers(words: readonly string[], quotedOperator: ReadonlySet<number> = new Set()): Stripped[] {
   const wrappers: string[] = [];
   const chdirs: string[] = [];
   const assignments: string[] = [];
   let i = 0;
   while (i < words.length) {
     const w = words[i] as string;
+    // A redirection before the command name (`env 2>/dev/null git …`) is not argv.
+    const width = redirectionWidth(words, i, quotedOperator);
+    if (width > 0) {
+      i += width;
+      continue;
+    }
     if (ASSIGNMENT.test(w)) {
       assignments.push(w);
       i += 1;
       continue;
     }
-    const reader = rowOf(WRAPPERS, w);
+    // A wrapper named by its path (`/usr/bin/env`) is the same wrapper.
+    const name = programName(w);
+    const reader = rowOf(WRAPPERS, name);
     if (reader === undefined) break;
     const step = reader(words, i);
     if (step === null) break;
-    wrappers.push(w);
+    wrappers.push(name);
     chdirs.push(...(step.chdirs ?? []));
     assignments.push(...(step.assignments ?? []));
     if (step.unplaced !== undefined) {
@@ -1543,8 +1685,49 @@ interface NestedString {
 /** A redirection word: an optional fd, the operator, and the target if attached (`2>&1`, `>`, `2>/dev/null`). */
 const REDIRECTION = /^(?:\d+|&)?(?:>>|>&|>\||<>|<&|>|<)(.*)$/;
 
+/** A here-string word (`<<< x`, `0<<<x`): a bare operator needs its target word. */
+const HERE_STRING = /^\d*<<<(.*)$/;
+
+/** The words of `words` from `start` on, with the quoted-operator indexes moved to match. */
+function shiftOperators(quotedOperator: ReadonlySet<number>, start: number): Set<number> {
+  return new Set([...quotedOperator].filter((i) => i >= start).map((i) => i - start));
+}
+
+/**
+ * How many words the redirection at `words[k]` spans: 1 for one with its target
+ * attached (`2>&1`, `>/dev/null`), 2 for a bare operator and its target
+ * (`> out.txt`), 0 when `words[k]` is no redirection — including one whose
+ * operator is quoted (`quotedOperator`), which is an argument. A here-string
+ * counts the same way: `<<<x` spans 1, a bare `<<<` and its word span 2.
+ */
+function redirectionWidth(words: readonly string[], k: number, quotedOperator: ReadonlySet<number>): number {
+  const word = words[k] as string;
+  const redirection = quotedOperator.has(k) ? null : (HERE_STRING.exec(word) ?? REDIRECTION.exec(word));
+  return redirection === null ? 0 : redirection[1] === "" ? 2 : 1;
+}
+
+/**
+ * How many leading words are redirections (`2>&1`, `>/dev/null`, `> o`): an
+ * unquoted redirection word, plus the target of a bare operator, is not argv[0].
+ */
+function leadingRedirections(words: readonly string[], quotedOperator: ReadonlySet<number>): number {
+  let k = 0;
+  while (k < words.length) {
+    const width = redirectionWidth(words, k, quotedOperator);
+    if (width === 0) break;
+    k += width;
+  }
+  return Math.min(k, words.length);
+}
+
 /** A redirection word on stdin (`<`, `0<file`, `<&3`, `<>f`, `<<<word`). */
 const STDIN_REDIRECTION = /^0?(?:<&|<>|<)/;
+
+/** `<&0` / `0<&0` duplicate fd 0 onto itself: stdin stays the heredoc. */
+const STDIN_SELF_DUP = /^0?<&0$/;
+
+/** A bare `<&` / `0<&`: followed by the word `0` (`<& 0`), it too duplicates fd 0 onto itself. */
+const STDIN_BARE_DUP = /^0?<&$/;
 
 /**
  * How a nested shell's options read: `-c` and `-s` seen, whether it only
@@ -1560,15 +1743,18 @@ interface ShellOptions {
 
 /**
  * Walk a nested shell's argv (`argv[0]` is the shell) the way it reads its
- * options: single-letter clusters (`-ec`, `+x`), `-o opt` / `+o opt`, `--long`
- * options, up to `--` or the first operand. Redirection words are not
+ * options: single-letter clusters (`-ec`, `+x`), each `o` of a cluster taking
+ * the next word in order (`-o opt`, `+o opt`, `-euo pipefail`, `-oc opt
+ * STRING`), `-O opt` / `+O opt` with their option name, `--rcfile FILE` /
+ * `--init-file FILE` with their file, other
+ * `--long` options, up to `--` or the first operand. Redirection words are not
  * arguments at all — the outer shell consumes them — so an UNQUOTED fd-prefixed
  * or bare operator is skipped with its target (`2>&1`, `2>/dev/null`, `> out.txt`)
  * wherever it sits, and never read as an operand. Only an unquoted redirection
  * word is skipped: one whose operator is quoted (`quotedOperator`, as in
  * `bash -c '>/dev/null; git x'`) is an argument the child shell receives.
  */
-function readShellOptions(argv: readonly string[], quotedOperator: ReadonlySet<string>): ShellOptions {
+function readShellOptions(argv: readonly string[], quotedOperator: ReadonlySet<number>): ShellOptions {
   let sawC = false;
   let sawS = false;
   let noRun = false;
@@ -1576,9 +1762,9 @@ function readShellOptions(argv: readonly string[], quotedOperator: ReadonlySet<s
   let i = 1;
   while (i < argv.length) {
     const a = argv[i] as string;
-    const redirection = quotedOperator.has(a) ? null : REDIRECTION.exec(a);
-    if (redirection !== null) {
-      i += redirection[1] === "" ? 2 : 1;
+    const width = redirectionWidth(argv, i, quotedOperator);
+    if (width > 0) {
+      i += width;
       continue;
     }
     if (optionsDone) return { sawC, sawS, noRun, operand: i };
@@ -1587,8 +1773,7 @@ function readShellOptions(argv: readonly string[], quotedOperator: ReadonlySet<s
       i += 1;
       continue;
     }
-    if (a === "-o" || a === "+o") {
-      if (a === "-o" && argv[i + 1] === "noexec") noRun = true;
+    if (a === "-O" || a === "+O") {
       i += 2;
       continue;
     }
@@ -1596,12 +1781,19 @@ function readShellOptions(argv: readonly string[], quotedOperator: ReadonlySet<s
       if (a.startsWith("-") && a.includes("c")) sawC = true;
       if (a.startsWith("-") && a.includes("s")) sawS = true;
       if (a.startsWith("-") && a.includes("n")) noRun = true;
+      // Each `o` in a cluster (`-o`, `+o`, `-euo`, `-oc`) takes the next word as its option name, in order.
+      const os = a.split("o").length - 1;
+      if (os > 0) {
+        for (let j = 1; j <= os; j += 1) if (a.startsWith("-") && argv[i + j] === "noexec") noRun = true;
+        i += 1 + os;
+        continue;
+      }
       i += 1;
       continue;
     }
     if (a.startsWith("--")) {
       if (a === "--version" || a === "--help") noRun = true;
-      i += 1;
+      i += a === "--rcfile" || a === "--init-file" ? 2 : 1;
       continue;
     }
     return { sawC, sawS, noRun, operand: i };
@@ -1609,12 +1801,33 @@ function readShellOptions(argv: readonly string[], quotedOperator: ReadonlySet<s
   return { sawC, sawS, noRun, operand: -1 };
 }
 
-function nestedString(argv: readonly string[], quotedOperator: ReadonlySet<string>): NestedString | null {
+/** A nested shell by name or by path (`bash`, `/bin/bash`): matched on its basename. */
+function isNestedShell(word: string): boolean {
+  return NESTED_SHELLS.has(programName(word));
+}
+
+/**
+ * The segment's quoted-operator word indexes, re-indexed onto `argv`. An argv
+ * is a run of the segment's words — its tail, once leading redirections and
+ * wrappers are stripped — so the run's start maps one onto the other; one an
+ * unplaced wrapper rebuilt falls back to matching word text.
+ */
+function argvOperators(words: readonly string[], quotedOperator: ReadonlySet<number>, argv: readonly string[]): Set<number> {
+  for (let start = words.length - argv.length; start >= 0; start--) {
+    if (argv.every((w, k) => words[start + k] === w)) {
+      return new Set([...quotedOperator].filter((i) => i >= start && i < start + argv.length).map((i) => i - start));
+    }
+  }
+  const texts = new Set([...quotedOperator].map((i) => words[i]));
+  return new Set(argv.flatMap((w, k) => (texts.has(w) ? [k] : [])));
+}
+
+function nestedString(argv: readonly string[], quotedOperator: ReadonlySet<number>): NestedString | null {
   const argv0 = argv[0] as string;
   if (argv0 === "eval") {
     return argv.length > 1 ? { text: argv.slice(1).join(" "), inPlace: true } : null;
   }
-  if (!NESTED_SHELLS.has(argv0)) return null;
+  if (!isNestedShell(argv0)) return null;
   const { sawC, operand } = readShellOptions(argv, quotedOperator);
   if (!sawC || operand === -1) return null;
   return { text: argv[operand] as string, inPlace: false };
@@ -1626,7 +1839,8 @@ function nestedString(argv: readonly string[], quotedOperator: ReadonlySet<strin
  * is set (`bash -s a <<X`); an operand without `-s` is a script FILE, and the
  * heredoc is that script's data (`bash x.sh <<X`). The last stdin heredoc wins,
  * and only while no later unquoted stdin redirection in the segment's `words`
- * replaces it (`bash <<X </dev/null`: redirections apply left to right). A
+ * replaces it (`bash <<X </dev/null`: redirections apply left to right); `<&0`,
+ * `0<&0` and `<& 0` duplicate fd 0 onto itself and leave it in place. A
  * shell that only parses or reports (`-n`, `--version`) runs none of it, and
  * neither does one run by `xargs`, which consumes the stdin itself.
  */
@@ -1634,14 +1848,14 @@ function heredocScript(
   argv: readonly string[],
   words: readonly string[],
   heredocs: readonly PendingHeredoc[],
-  quotedOperator: ReadonlySet<string>,
+  quotedOperator: ReadonlySet<number>,
   unplaced: UnplacedWrapper | null,
 ): PendingHeredoc | null {
-  if (!NESTED_SHELLS.has(argv[0] as string) || unplaced?.by === "xargs") return null;
+  if (!isNestedShell(argv[0] as string) || unplaced?.by === "xargs") return null;
   const last = heredocs[heredocs.length - 1];
   if (last === undefined || last.body === null) return null;
-  if (words.slice(last.word).some((w) => !quotedOperator.has(w) && STDIN_REDIRECTION.test(w))) return null;
-  const { sawC, sawS, noRun, operand } = readShellOptions(argv, quotedOperator);
+  if (words.some((w, k) => k >= last.word && !quotedOperator.has(k) && STDIN_REDIRECTION.test(w) && !STDIN_SELF_DUP.test(w) && !(STDIN_BARE_DUP.test(w) && words[k + 1] === "0"))) return null;
+  const { sawC, sawS, noRun, operand } = readShellOptions(argv, argvOperators(words, quotedOperator, argv));
   if (sawC || noRun || (operand !== -1 && !sawS)) return null;
   return last;
 }
@@ -1716,9 +1930,12 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
       }
     }
 
-    let words = item.words;
+    let skip = leadingRedirections(item.words, item.quotedOperator);
+    // A redirection after a reserved word (`then 2>/dev/null git …`) is left
+    // for `stripWrappers`, which skips redirections before the command name.
+    if (rules.reservedWords) skip += leadingReservedWords(item.words.slice(skip));
+    let words = item.words.slice(skip);
     if (rules.reservedWords) {
-      words = words.slice(leadingReservedWords(words));
       if (HEADER_WORDS.has(words[0] as string)) {
         // `for NAME in …`: the loop variable takes a value per iteration.
         const name = words[1];
@@ -1731,7 +1948,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
       }
     }
     const strippedList: Stripped[] = rules.wrappers
-      ? stripWrappers(words)
+      ? stripWrappers(words, shiftOperators(item.quotedOperator, skip))
       : [{ argv: words.slice(), wrappers: [], chdirs: [], assignments: [], unplaced: null }];
     for (const stripped of strippedList) {
       const { argv } = stripped;
@@ -1756,7 +1973,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
         continue;
       }
 
-      const nested = rules.nestedShells ? nestedString(argv, item.quotedOperator) : null;
+      const nested = rules.nestedShells ? nestedString(argv, argvOperators(item.words, item.quotedOperator, argv)) : null;
       if (nested !== null) {
         const carried: Carrier = { level: down, chain: [...wrappers, argv[0] as string], caseArm, unplaced };
         // A child shell (`sh -c`) sees only exported variables; a string the
@@ -1789,14 +2006,18 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
         if (walkString(script.body as string, inherited, carried, state) !== null) continue;
       }
 
+      // An unread heredoc script is carried as the shell's last word, as an
+      // unread `-c` string is, so a reader can still see what it spells.
+      const shown = script !== null ? [...argv, script.body as string] : argv;
       out.push({
-        argv: unplaced === null ? expandGitDirectories(argv, at, item.literal, roots) : argv,
+        argv: unplaced === null ? expandGitDirectories(shown, at, item.literal, roots) : shown,
         dir: here.dir,
         unexpanded: here.dir === null ? here.word : null,
         wrappers,
         moved: here.moved,
         assignments: [...frame.exported, ...stripped.assignments],
-        nestingExceeded: nested !== null,
+        // A nested string or heredoc script deeper than MAX_NESTING went unread.
+        nestingExceeded: nested !== null || script !== null,
         caseArm,
         unplaced,
       });
@@ -2133,7 +2354,7 @@ export function nonPlainConstruct(command: string): NonPlainConstruct | null {
   const words = simpleCommandWords(text.replace(/^[ \t]+|[ \t]+$/g, ""), OWN_PLUGIN_ROOT);
   if (words === null) return "other";
   if (words[0] !== "bun") {
-    const shell = NESTED_SHELLS.has((words[0] ?? "").split("/").pop()!) && words.includes("-c");
+    const shell = isNestedShell(words[0] ?? "") && words.includes("-c");
     return shell ? "shellBody" : "leadingWord";
   }
   return "modulePath";

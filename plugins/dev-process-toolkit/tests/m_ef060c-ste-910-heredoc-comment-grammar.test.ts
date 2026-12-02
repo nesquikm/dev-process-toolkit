@@ -287,6 +287,87 @@ describe("AC-STE-910.9 — a call inside a comment never runs", () => {
 });
 
 // ===========================================================================
+// Fix round 1 — the shapes of AC-STE-910.18 to AC-STE-910.24, with `{C}`
+// standing for the hidden call. Every one was measured against /bin/bash 3.2
+// with an `echo` marker in place of the call: bash runs it.
+// ===========================================================================
+
+/** AC-STE-910.18 — a redirection word before the command name. */
+const REDIRECTION_PREFIX_SHAPES: readonly string[] = ["2>&1 {C}", ">/dev/null {C}", "> o {C}", "2>/dev/null > o {C}"];
+
+/** AC-STE-910.19 — a shell given an option argument, or named by an absolute path. */
+const OPTION_ARGUMENT_SHAPES: readonly string[] = [
+  "/bin/bash -c '{C}'",
+  "/usr/bin/env bash -c '{C}'",
+  "bash -euo pipefail -c '{C}'",
+  "bash -eo pipefail -c '{C}'",
+  "bash -O extglob -c '{C}'",
+  "bash +O extglob -c '{C}'",
+  "bash --rcfile /dev/null -c '{C}'",
+  "bash --init-file /dev/null -c '{C}'",
+  "bash -O extglob <<'X'\n{C}\nX",
+  "bash --rcfile x <<'X'\n{C}\nX",
+  "/bin/bash <<'X'\n{C}\nX",
+  "bash -euo pipefail <<'X'\n{C}\nX",
+];
+
+/** AC-STE-910.21 — `$((` in an unquoted heredoc body that closes as a subshell. */
+const ARITH_SUBSHELL_SHAPES: readonly string[] = [
+  "cat <<EOF\n$((true); {C})\nEOF",
+  "cat <<EOF\n$(({C}) )\nEOF",
+  // Ends in `))` but the `)` closing the inner `(` is followed by `;`: bash re-parses it as a substitution.
+  "cat <<EOF\n$(({C}); (true))\nEOF",
+];
+
+/** AC-STE-910.22 — a quoted word whose text equals an unquoted redirection word. */
+const QUOTED_TWIN_SHAPES: readonly string[] = ["bash -c 2>&1 '{C}' '2>&1'"];
+
+/** AC-STE-910.23 — `<&0` and `0<&0` leave a nested shell's heredoc stdin in place. */
+const FD0_DUP_SHAPES: readonly string[] = ["bash <<'X' <&0\n{C}\nX", "bash <<'X' 0<&0\n{C}\nX"];
+
+/** AC-STE-910.24 — delimiter edge cases that terminate a body where bash does. */
+const EDGE_DELIMITER_SHAPES: readonly string[] = [
+  "cat <<$'E\\x4fF'\nx\nEOF\n{C}",
+  "cat <<\\\nEOF\nx\nEOF\n{C}",
+  "cat <<E\\\nOF\nx\nEOF\n{C}",
+  "cat <<EOF\nx\nE\\\nOF\n{C}",
+];
+
+/**
+ * AC-STE-910.27 — Stage B review shapes. Each gives `isCommit: false` at 777c9c0c,
+ * and /bin/bash 3.2 with a PATH-shim git runs the git call in each.
+ */
+const STAGE_B_SHAPES: readonly string[] = [
+  // A redirection after a reserved word, `!`, an assignment or a wrapper.
+  "if true; then 2>/dev/null {C}; fi",
+  "{ 2>/dev/null {C}; }",
+  "! 2>/dev/null {C}",
+  "FOO=1 2>/dev/null {C}",
+  "env 2>/dev/null {C}",
+  "nohup 2>/dev/null {C}",
+  "time 2>/dev/null {C}",
+  // A bare here-string operator before the command name.
+  "<<< x {C}",
+  // A quoted parenthesis inside a `$((` body span, double- and single-quoted.
+  'cat <<EOF\n$((echo "(" ; {C}) ))\nEOF',
+  "cat <<EOF\n$((echo '(' ; {C}) ))\nEOF",
+  // An ANSI-C heredoc delimiter cut at a decoded NUL.
+  "cat <<$'EOF\\x00x'\nx\nEOF\n{C}",
+  // A bare `<& 0` after a nested shell's heredoc.
+  "bash <<'X' <& 0\n{C}\nX",
+  // An `o` anywhere in an option cluster, each `o` taking the next word in order.
+  "bash -oc pipefail '{C}'",
+  "bash -co pipefail '{C}'",
+];
+
+/** AC-STE-910.20 — `call` wrapped in `depth` nested `bash <<'Dk'` (or `bash <<Dk`) levels. */
+const nestHeredoc = (depth: number, quoted: boolean, call: string): string => {
+  let s = call;
+  for (let k = depth; k >= 1; k--) s = `bash <<${quoted ? `'D${k}'` : `D${k}`}\n${s}\nD${k}`;
+  return s;
+};
+
+// ===========================================================================
 // AC-STE-910.13 — the CHANGED_VERDICTS table.
 //
 // Each row: the command, the reader, its value on main bce8fc80, its new value,
@@ -349,6 +430,40 @@ export const CHANGED_VERDICTS: readonly ChangedVerdict[] = [
   // escaped `\$(` inside a substitution is literal text (bash runs only the echo).
   { command: `cat <<$'EOF'\nx\nEOF\n${COMMIT_CALL}`, reader: "commit", main: false, now: true, bashRuns: true },
   { command: `echo $(echo \\$(${COMMIT_CALL}))`, reader: "commit", main: true, now: false, bashRuns: false },
+  // AC-STE-910.26 — fix round 1 (AC-STE-910.18 to AC-STE-910.24). Main is 777c9c0c;
+  // every shape was run under /bin/bash 3.2 with an `echo` marker: bash runs the call.
+  ...READERS.flatMap((reader) =>
+    [
+      ...REDIRECTION_PREFIX_SHAPES,
+      ...OPTION_ARGUMENT_SHAPES,
+      ...ARITH_SUBSHELL_SHAPES,
+      ...QUOTED_TWIN_SHAPES,
+      ...FD0_DUP_SHAPES,
+      ...EDGE_DELIMITER_SHAPES,
+    ].map((shape) => ({ command: fill(shape, callFor(reader)), reader, main: false, now: true, bashRuns: true })),
+  ),
+  // The literal `git commit -m x` rows of AC-STE-910.21 and AC-STE-910.22 change the commit verdict too.
+  { command: "cat <<EOF\n$((true); git commit -m x)\nEOF", reader: "commit", main: false, now: true, bashRuns: true },
+  { command: "cat <<EOF\n$((git commit -m x) )\nEOF", reader: "commit", main: false, now: true, bashRuns: true },
+  // AC-STE-910.21 amended: a `$((` whose inner `(` closes without a `)` at once is a substitution.
+  { command: "cat <<EOF\n$((git commit -m x); (true))\nEOF", reader: "commit", main: false, now: true, bashRuns: true },
+  { command: "bash -c 2>&1 'git commit -m x' '2>&1'", reader: "commit", main: false, now: true, bashRuns: true },
+  // AC-STE-910.27 (differential run 3): a here-string word made the old lexer open a heredoc that swallowed every later line.
+  { command: "read a <<<\"x\"; cat > f <<EOF\nbody\nEOF\ngit -C /s/b commit -m x", reader: "commit", main: false, now: true, bashRuns: true },
+  // AC-STE-910.27 guard: main read the -c string as the commit; with each `o` taking the next word it is `-o`'s argument, and bash refuses the call.
+  { command: "bash -co 'git -C /s/b commit -m x' pipefail", reader: "commit", main: true, now: false, bashRuns: false },
+  // AC-STE-910.20 — nine heredoc levels: main read nothing; now a commit, unplaced.
+  { command: nestHeredoc(9, true, COMMIT_CALL), reader: "commit", main: false, now: true, bashRuns: true },
+  { command: nestHeredoc(9, false, COMMIT_CALL), reader: "commit", main: false, now: true, bashRuns: true },
+  // AC-STE-910.27 — Stage B review shapes, commit reader. Main is 777c9c0c; each was
+  // run under /bin/bash 3.2 with a PATH-shim git: bash runs the git call.
+  ...STAGE_B_SHAPES.map((shape) => ({
+    command: fill(shape, COMMIT_CALL),
+    reader: "commit" as const,
+    main: false,
+    now: true,
+    bashRuns: true,
+  })),
 ];
 
 function readNow(row: ChangedVerdict): boolean | string | null {
@@ -566,5 +681,259 @@ describe("Review round 1 — only a real substitution in an unquoted heredoc bod
   ]);
   describe("guard — a real substitution", () => {
     reviewRows([{ shape: "cat <<EOF\n$({C})\nEOF", runs: true }]);
+  });
+});
+
+// ===========================================================================
+// Fix round 1 — AC-STE-910.18 to AC-STE-910.25.
+// ===========================================================================
+
+/** The `Recognised command shapes` table rows, read the way the shapes grader reads them. */
+const shapeRows = (): Array<{ example: string; verdict: string }> => {
+  const lines = readFileSync(DOC, "utf8").split("\n");
+  const h = lines.findIndex((l) => /^#+\s+Recognised command shapes\s*$/.test(l));
+  if (h < 0) return [];
+  let i = h + 1;
+  while (i < lines.length && !lines[i]!.trim().startsWith("|")) i++;
+  const cells = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = "";
+    for (let j = 0; j < line.length; j++) {
+      if (line[j] === "\\" && line[j + 1] === "|") {
+        cur += "|";
+        j++;
+      } else if (line[j] === "|") {
+        out.push(cur);
+        cur = "";
+      } else cur += line[j];
+    }
+    out.push(cur);
+    return out.slice(1, -1).map((s) => s.trim());
+  };
+  const rows: Array<{ example: string; verdict: string }> = [];
+  for (i += 2; i < lines.length && lines[i]!.trim().startsWith("|"); i++) {
+    const [, example, verdict] = cells(lines[i]!);
+    const m = (example ?? "").match(/^(`+)\s?([\s\S]*?)\s?\1$/);
+    rows.push({ example: (m ? m[2]! : (example ?? "")).replaceAll("\\n", "\n"), verdict: (verdict ?? "").toLowerCase() });
+  }
+  return rows;
+};
+
+/** A commit-gate `recognised` row (not a `(PR)` row) whose example satisfies `has`. */
+const hasRecognisedRow = (has: (ex: string) => boolean): boolean =>
+  shapeRows().some((r) => r.verdict.startsWith("recognised") && !r.verdict.includes("(pr)") && has(r.example));
+
+describe("AC-STE-910.18 — a redirection word before the command name is not argv[0]", () => {
+  for (const cmd of ["2>&1 git status", ">/dev/null git status", "> o git status", "2>/dev/null > o git status"]) {
+    test(`${JSON.stringify(cmd)} → contains [git status]`, () => {
+      expect(hasArgv(cmd, ["git", "status"])).toBe(true);
+    });
+  }
+
+  for (const shape of ["2>&1 {C}", ">/dev/null {C}", "> o {C}"]) {
+    const cmd = fill(shape, COMMIT_CALL);
+    test(`resolveCommitTarget: ${JSON.stringify(cmd)} → isCommit, repoRoot /s/b`, () => {
+      const t = commitOf(cmd);
+      expect({ isCommit: t.isCommit, repoRoot: t.repoRoot }).toEqual({ isCommit: true, repoRoot: "/s/b" });
+    });
+  }
+
+  for (const shape of ["2>&1 {C}", "> o {C}"]) {
+    const cmd = fill(shape, PR_CALL);
+    test(`resolvePrTarget: ${JSON.stringify(cmd)} → isPr`, () => {
+      expect(prOf(cmd).isPr).toBe(true);
+    });
+  }
+
+  for (const s of SKILL_WORDS) {
+    test(`namesGateOutcomeFor(${s}): \`2>&1 <outcome call>\` → true`, () => {
+      expect(namesGateOutcomeFor(`2>&1 ${outcomeCall(s)}`, gateSubject(s))).toBe(true);
+    });
+  }
+
+  describe("guards — a quoted redirection word, or one after the command name, changes nothing", () => {
+    for (const cmd of [`'2>&1' ${COMMIT_CALL}`, `echo 2>&1 ${COMMIT_CALL}`]) {
+      test(`${JSON.stringify(cmd)} → no commit`, () => {
+        expect(commitOf(cmd).isCommit).toBe(false);
+      });
+    }
+  });
+
+  test("the shapes table has a `recognised` row for a redirection before the command name", () => {
+    const LEADING_REDIRECTION = /^(?:\d+|&)?(?:>>|>&|>\||<>|<&|>|<)/;
+    expect(hasRecognisedRow((ex) => LEADING_REDIRECTION.test(ex.trimStart()) && ex.trimEnd().endsWith(COMMIT_CALL))).toBe(
+      true,
+    );
+  });
+});
+
+describe("AC-STE-910.19 — the option walk knows option arguments and absolute shell paths", () => {
+  for (const shape of OPTION_ARGUMENT_SHAPES) {
+    const cmd = fill(shape, COMMIT_CALL);
+    test(`resolveCommitTarget: ${JSON.stringify(cmd)} → isCommit, repoRoot /s/b`, () => {
+      const t = commitOf(cmd);
+      expect({ isCommit: t.isCommit, repoRoot: t.repoRoot }).toEqual({ isCommit: true, repoRoot: "/s/b" });
+    });
+    test(`resolvePrTarget: ${JSON.stringify(fill(shape, PR_CALL))} → isPr`, () => {
+      expect(prOf(fill(shape, PR_CALL)).isPr).toBe(true);
+    });
+    for (const s of SKILL_WORDS) {
+      test(`namesGateOutcomeFor(${s}): ${JSON.stringify(fill(shape, "<outcome call>"))} → true`, () => {
+        expect(namesGateOutcomeFor(fill(shape, outcomeCall(s)), gateSubject(s))).toBe(true);
+      });
+    }
+  }
+
+  describe("guards — a script operand after the option argument keeps the heredoc data", () => {
+    for (const shape of ["bash -O extglob x.sh <<'X'\n{C}\nX", "bash --rcfile x x.sh <<'X'\n{C}\nX"]) {
+      test(`${JSON.stringify(shape)} → no commit`, () => {
+        expect(commitOf(fill(shape, COMMIT_CALL)).isCommit).toBe(false);
+      });
+    }
+  });
+
+  test("the shapes table has a `recognised` row for a shell given an option argument or an absolute path", () => {
+    const SHELL = /^(?:sh|bash|zsh|dash|ksh)$/;
+    const has = (ex: string): boolean => {
+      const words = ex.trimStart().split(/\s+/);
+      const w0 = words[0] ?? "";
+      const absShell = w0.startsWith("/") && SHELL.test(w0.slice(w0.lastIndexOf("/") + 1));
+      const optArg =
+        SHELL.test(w0) && words.slice(1).some((w) => /^[-+][A-Za-z]*o$/.test(w) || /^[-+]O$/.test(w) || /^--(?:rcfile|init-file)$/.test(w));
+      return (absShell || optArg) && ex.includes(COMMIT_CALL);
+    };
+    expect(hasRecognisedRow(has)).toBe(true);
+  });
+});
+
+describe("AC-STE-910.20 — a heredoc script nested past MAX_NESTING fails closed", () => {
+  for (const quoted of [true, false]) {
+    test(`9 nested \`bash <<${quoted ? "'Dk'" : "Dk"}\` levels → isCommit, repoRoot null`, () => {
+      const t = commitOf(nestHeredoc(9, quoted, COMMIT_CALL));
+      expect({ isCommit: t.isCommit, repoRoot: t.repoRoot }).toEqual({ isCommit: true, repoRoot: null });
+    });
+    test(`guard: 8 nested \`bash <<${quoted ? "'Dk'" : "Dk"}\` levels → repoRoot /s/b`, () => {
+      const t = commitOf(nestHeredoc(8, quoted, COMMIT_CALL));
+      expect({ isCommit: t.isCommit, repoRoot: t.repoRoot }).toEqual({ isCommit: true, repoRoot: "/s/b" });
+    });
+  }
+
+  test("CONTROL — 9 nested `bash -c` levels → isCommit, repoRoot null", () => {
+    let s = COMMIT_CALL;
+    for (let k = 0; k < 9; k++) s = `bash -c '${s.replaceAll("'", "'\\''")}'`;
+    const t = commitOf(s);
+    expect({ isCommit: t.isCommit, repoRoot: t.repoRoot }).toEqual({ isCommit: true, repoRoot: null });
+  });
+});
+
+describe("AC-STE-910.21 — `$((` in an unquoted heredoc body follows bash's arithmetic-or-substitution rule", () => {
+  for (const cmd of [
+    "cat <<EOF\n$((true); git commit -m x)\nEOF",
+    "cat <<EOF\n$((git commit -m x) )\nEOF",
+    "cat <<EOF\n$((git commit -m x); (true))\nEOF",
+  ]) {
+    test(`${JSON.stringify(cmd)} → contains [git commit -m x]`, () => {
+      expect(hasArgv(cmd, ["git", "commit", "-m", "x"])).toBe(true);
+    });
+  }
+
+  test("guard: `cat <<EOF\\n$((1+2))\\nEOF` names no git", () => {
+    expect(argvsOf("cat <<EOF\n$((1+2))\nEOF").filter((a) => a[0] === "git")).toEqual([]);
+  });
+
+  // bash evaluates these as arithmetic: the `)` closing the inner `(` is followed at once by `)`.
+  for (const cmd of ["cat <<EOF\n$(( (git commit -m x) ))\nEOF", "cat <<EOF\n$(( git commit -m x ))\nEOF"]) {
+    test(`guard: ${JSON.stringify(cmd)} names no git`, () => {
+      expect(argvsOf(cmd).filter((a) => a[0] === "git")).toEqual([]);
+    });
+  }
+});
+
+describe("AC-STE-910.22 — quoted-operator status is kept per word, not per word text", () => {
+  test("`bash -c 2>&1 'git commit -m x' '2>&1'` → contains [git commit -m x]", () => {
+    expect(hasArgv("bash -c 2>&1 'git commit -m x' '2>&1'", ["git", "commit", "-m", "x"])).toBe(true);
+  });
+});
+
+describe("AC-STE-910.23 — `<&0` and `0<&0` leave a nested shell's heredoc stdin in place", () => {
+  for (const cmd of ["bash <<'X' <&0\ngit status\nX", "bash <<'X' 0<&0\ngit status\nX"]) {
+    test(`${JSON.stringify(cmd)} → contains [git status]`, () => {
+      expect(hasArgv(cmd, ["git", "status"])).toBe(true);
+    });
+  }
+
+  test("guard: `bash <<'X' <in.txt` stays data", () => {
+    expect(hasArgv("bash <<'X' <in.txt\ngit status\nX", ["git", "status"])).toBe(false);
+  });
+});
+
+describe("AC-STE-910.24 — delimiter edge cases terminate a body where bash does", () => {
+  for (const cmd of [
+    "cat <<$'E\\x4fF'\nx\nEOF\ngit status",
+    "cat <<\\\nEOF\nx\nEOF\ngit status",
+    "cat <<E\\\nOF\nx\nEOF\ngit status",
+    "cat <<EOF\nx\nE\\\nOF\ngit status",
+  ]) {
+    test(`${JSON.stringify(cmd)} → git status runs, the body does not`, () => {
+      const got = argvsOf(cmd);
+      expect({
+        status: got.some((a) => a.join(" ") === "git status"),
+        x: got.some((a) => a.join(" ") === "x"),
+      }).toEqual({ status: true, x: false });
+    });
+  }
+
+  test("the limits line after the shapes table names a delimiter built by a substitution (`<<$(…)`)", () => {
+    const lines = readFileSync(DOC, "utf8").split("\n");
+    const limits = lines.filter((l) => /^Stated limits\b/.test(l) && /<<</.test(l));
+    expect({ found: limits.length, names: limits.some((l) => /<<\$\(/.test(l)) }).toEqual({ found: 1, names: true });
+  });
+});
+
+describe("AC-STE-910.27 — Stage B review shapes give the commit verdict bash gives", () => {
+  for (const shape of STAGE_B_SHAPES) {
+    const cmd = fill(shape, COMMIT_CALL);
+    test(`resolveCommitTarget: ${JSON.stringify(cmd)} → isCommit`, () => {
+      expect(commitOf(cmd).isCommit).toBe(true);
+    });
+  }
+
+  test("guard: `bash -co 'git -C /s/b commit -m x' pipefail` (bash refuses it) → no commit", () => {
+    expect(commitOf(fill("bash -co '{C}' pipefail", COMMIT_CALL)).isCommit).toBe(false);
+  });
+
+  // A thrown RangeError fails this test before its assertion; the input holds no commit.
+  test("`cat <<$'\\UFFFFFFFF'\\nx\\n` (an escape past U+10FFFF) does not throw and names no commit", () => {
+    expect(commitOf("cat <<$'\\UFFFFFFFF'\nx\n").isCommit).toBe(false);
+  });
+});
+
+describe("AC-STE-910.25 — the STE-825 paragraph says which heredoc bodies are calls", () => {
+  const para = readFileSync(DOC, "utf8")
+    .split("\n")
+    .find((l) => l.includes("**A failed run refuses too (STE-825).**")) ?? "";
+
+  test("CONTROL — the paragraph is found and still names the quoting bodies", () => {
+    expect({
+      found: para.length > 0,
+      notes: para.includes("cat > notes.md <<'EOF'"),
+      commitF: para.includes("git commit -F - <<'EOF'"),
+    }).toEqual({ found: true, notes: true, commitF: true });
+  });
+
+  test("it no longer says, unqualified, that a heredoc body is never a call", () => {
+    expect(para.includes("a heredoc body (`cat > notes.md <<'EOF'`, `git commit -F - <<'EOF'`) is never a call")).toBe(false);
+  });
+
+  test("it names a body fed to a shell (`bash <<'EOF'`) as read", () => {
+    expect(para.includes("bash <<'EOF'")).toBe(true);
+  });
+
+  test("it names a substitution in an unquoted body as read", () => {
+    expect(/substitution[^.]*unquoted|unquoted[^.]*substitution/i.test(para)).toBe(true);
+  });
+
+  test("it names STE-910", () => {
+    expect(para.includes("STE-910")).toBe(true);
   });
 });
