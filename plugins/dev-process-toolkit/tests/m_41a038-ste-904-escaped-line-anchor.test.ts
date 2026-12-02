@@ -3,7 +3,7 @@
 //
 // An escaped research block sits on one physical line of the file. When the
 // probe decoded it before grading, each violation reports that physical line
-// and names the decoded line in its reason. A file that is not decoded reports
+// and names the decoded line in its reason. A plain LF file that is not decoded reports
 // byte-identically to a96eb3da. Both probes grade a CRLF file like its LF
 // twin, and ignore one leading BOM on the decoded text's first line.
 
