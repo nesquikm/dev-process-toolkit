@@ -82,7 +82,25 @@ export interface ReadingRules {
   substitutions: boolean;
 }
 
-/** Every rule on: the recogniser as `shellInvocations` exposes it. */
+/**
+ * Every rule on: the recogniser as `shellInvocations` exposes it.
+ *
+ * Beyond the four switches, the grammar always applies its lexing rules, which
+ * no switch turns off:
+ *
+ * - **Comments** — a `#` that begins a word outside quotes starts a comment
+ *   that runs to (not past) the newline; nothing in it runs.
+ * - **Heredoc delimiters** — the delimiter word is compared after quote
+ *   removal of the whole word (`<<\EOF`, `<<E"O"F`, `<<'EOF'` all end at a
+ *   line `EOF`), and the body is quoted when the raw word held `'`, `"` or `\`.
+ * - **Heredoc bodies** — a body is data, but an unquoted one still runs its
+ *   `$(…)` and backtick spans in the directory of the segment that opened it,
+ *   and a body fed to a nested shell's stdin is walked as a script, like `-c`.
+ *
+ * Four readers share this grammar, so each gets every rule: the commit reader
+ * `resolveCommitTarget`, the PR reader `resolvePrTarget`, the outcome reader
+ * `namesGateOutcomeFor` and the near miss `gateReceiptNearMiss`.
+ */
 export const FULL_READING: ReadingRules = {
   wrappers: true,
   reservedWords: true,
@@ -560,6 +578,13 @@ type LexItem =
       caseArm: boolean;
       /** Words that carry a QUOTED `$` (`'$B'`, `\$B`): never variable-expanded. */
       literal: Set<string>;
+      /**
+       * Words whose redirection operator is QUOTED (`'>/dev/null; git x'`, `2'>'x`):
+       * bash passes them on as arguments, so they are never skipped as a redirection.
+       */
+      quotedOperator: Set<string>;
+      /** The heredocs this segment opened, their `body` filled once the lexer reaches it. */
+      heredocs: PendingHeredoc[];
     }
   | { kind: "open" }
   | { kind: "close" };
@@ -581,6 +606,30 @@ interface PendingHeredoc {
   delimiter: string;
   /** True for `<<-`, where leading tabs are stripped before the line is compared. */
   stripTabs: boolean;
+  /**
+   * True when the raw delimiter word held any `'`, `"` or `\` — anywhere in the
+   * word, not only around it. Such a body is literal text: nothing in it expands.
+   */
+  quoted: boolean;
+  /**
+   * The body text, null until the lexer reaches it. The heredoc object is shared
+   * with the segment that opened it, so a body read after that segment ended —
+   * `bash <<X | tail`, where the pipe ends it first — still reaches the segment.
+   */
+  body: string | null;
+  /**
+   * The `$(…)` and backtick substitutions in an UNQUOTED body, lexed once the
+   * body is read; always empty for a quoted one. They run in the running
+   * directory of the segment that opened the heredoc.
+   */
+  subs: Lexed[];
+  /** How many of its segment's words precede the operator: a later stdin redirection replaces it. */
+  word: number;
+}
+
+/** True when `src[at]` opens a command substitution: a `$(` or a backtick. */
+function opensSubstitution(src: string, at: number): boolean {
+  return src[at] === "`" || (src[at] === "$" && src[at + 1] === "(");
 }
 
 /** Characters that end an unquoted heredoc delimiter word. */
@@ -592,9 +641,19 @@ const DQ_ESCAPABLE = new Set(['"', "\\", "$", "`", "\n"]);
 /**
  * Read the heredoc redirection starting at `command[at]` (`at` points at `<<`).
  *
+ * The delimiter is one shell word, read up to the first unquoted metacharacter
+ * or blank, and compared after quote removal of the WHOLE word, the way bash
+ * does it: `<<\EOF`, `<<E"O"F`, `<<E'OF'` and `<<'EOF'` all end at a line
+ * `EOF`, and `<<"EOF"x` ends at a line `EOFx`. Quoting may sit anywhere in the
+ * word — single quotes keep their contents literally, a backslash outside
+ * quotes keeps the next character, and inside double quotes a backslash is
+ * removed only before `"`, `\`, `$`, `` ` `` or a newline. The body is quoted
+ * (`quoted: true`) when the raw word held any `'`, `"` or `\`.
+ *
  * Returns the parsed delimiter and the index just past it, or null when what
- * follows is not a heredoc at all — a here-STRING (`<<<`) or a `<<` with no
- * delimiter word behind it. Both are left to the caller as ordinary text.
+ * follows is not a heredoc at all — a here-STRING (`<<<`), a `<<` with no
+ * delimiter word behind it, or a word whose quote is never closed. All are
+ * left to the caller as ordinary text.
  */
 function readHeredocOperator(
   command: string,
@@ -610,25 +669,44 @@ function readHeredocOperator(
   }
   while (command[i] === " " || command[i] === "\t") i += 1;
 
+  const wordStart = i;
   let delimiter = "";
-  const opener = command[i];
-  if (opener === "'" || opener === '"') {
-    i += 1;
-    while (i < command.length && command[i] !== opener) {
-      delimiter += command[i] as string;
+  let quoted = false;
+  while (i < command.length && !DELIMITER_END.test(command[i] as string)) {
+    const ch = command[i] as string;
+    // `$'…'` (ANSI-C) and `$"…"` (locale) quoting: quote removal drops the `$`.
+    if (ch === "$" && (command[i + 1] === "'" || command[i + 1] === '"')) {
       i += 1;
+      continue;
     }
-    if (command[i] !== opener) return null; // Unterminated quote: not a delimiter.
-    i += 1;
-  } else {
-    while (i < command.length && !DELIMITER_END.test(command[i] as string)) {
-      delimiter += command[i] as string;
+    if (ch === "'") {
+      quoted = true;
+      const close = command.indexOf("'", i + 1);
+      if (close === -1) return null; // Unterminated quote: not a delimiter.
+      delimiter += command.slice(i + 1, close);
+      i = close + 1;
+    } else if (ch === '"') {
+      quoted = true;
+      i += 1;
+      while (i < command.length && command[i] !== '"') {
+        if (command[i] === "\\" && DQ_ESCAPABLE.has(command[i + 1] as string)) i += 1;
+        delimiter += command[i] as string;
+        i += 1;
+      }
+      if (command[i] !== '"') return null; // Unterminated quote: not a delimiter.
+      i += 1;
+    } else if (ch === "\\") {
+      quoted = true;
+      if (i + 1 < command.length) delimiter += command[i + 1] as string;
+      i += 2;
+    } else {
+      delimiter += ch;
       i += 1;
     }
   }
-  if (delimiter.length === 0) return null;
+  if (i === wordStart || delimiter.length === 0) return null;
 
-  return { heredoc: { delimiter, stripTabs }, end: i };
+  return { heredoc: { delimiter, stripTabs, quoted, body: null, subs: [], word: 0 }, end: i };
 }
 
 /**
@@ -642,6 +720,13 @@ function readHeredocOperator(
  * written after the terminator would go unseen, which is the very bypass this
  * module exists to close. The delimiter line is therefore the stopping point,
  * and end-of-input is only the fallback for a heredoc nobody terminated.
+ *
+ * Each heredoc's `body` is filled with the lines skipped for it (tabs already
+ * stripped for `<<-`), so the segment that opened it can read it as a script.
+ * The body stays data, with one exception the lexer applies after this skip:
+ * in an UNQUOTED body (no `'`, `"` or `\` in the delimiter word) the shell
+ * still runs `$(…)` and backtick substitutions, so those spans — and only
+ * those, never one behind a `\` — are lexed into the heredoc's `subs`.
  */
 function skipHeredocBodies(
   command: string,
@@ -649,14 +734,18 @@ function skipHeredocBodies(
   heredocs: readonly PendingHeredoc[],
 ): number {
   let pos = from;
-  for (const { delimiter, stripTabs } of heredocs) {
+  for (const heredoc of heredocs) {
+    const { delimiter, stripTabs } = heredoc;
+    const lines: string[] = [];
     while (pos < command.length) {
       const newline = command.indexOf("\n", pos);
       const raw = newline === -1 ? command.slice(pos) : command.slice(pos, newline);
       const line = stripTabs ? raw.replace(/^\t+/, "") : raw;
       pos = newline === -1 ? command.length : newline + 1;
       if (line === delimiter) break;
+      lines.push(line);
     }
+    heredoc.body = lines.join("\n");
   }
   return pos;
 }
@@ -717,10 +806,12 @@ function lex(
   start: number,
   inSubstitution: boolean,
   level: number,
-): { lexed: Lexed; end: number } {
+): { lexed: Lexed; end: number; closed: boolean } {
   const items: LexItem[] = [];
   let words: string[] = [];
   let subs: Lexed[] = [];
+  /** Heredocs the current segment opened. */
+  let opened: PendingHeredoc[] = [];
   let word = "";
   let started = false;
   /** True once the current word holds a `$` the shell will not expand. */
@@ -731,11 +822,22 @@ function lex(
    */
   let quotedTilde = false;
   let literal = new Set<string>();
+  /** Where the current word's first quoted or escaped character sits, or -1. */
+  let quotedAt = -1;
+  let quotedOperator = new Set<string>();
   let quote: '"' | "'" | null = null;
   let depth = 0;
   let balanced = true;
   /** Heredocs opened on the line being lexed; their bodies start after it. */
   let pending: PendingHeredoc[] = [];
+  /** Unclosed `${` expansions: a `#` inside one is part of the word, never a comment. */
+  let braces = 0;
+  /**
+   * The paren depth an arithmetic `((`/`$((`, a `[[ … =~ ]]` regex group or an
+   * extglob group opened at, or null: bash reads those parens as part of ONE
+   * word, so a `#` inside them begins no comment.
+   */
+  let wordParens: number | null = null;
   /**
    * The open `case` statements, innermost last: each is reading either its
    * arm PATTERNS (words up to the `)`, which run nothing) or an arm BODY.
@@ -758,14 +860,19 @@ function lex(
 
   const pushSegment = (): void => {
     if (words.length > 0 || subs.length > 0) {
-      items.push({ kind: "segment", words, subs, caseArm: cases.length > 0, literal });
+      items.push({ kind: "segment", words, subs, caseArm: cases.length > 0, literal, quotedOperator, heredocs: opened });
     }
     words = [];
     subs = [];
+    opened = [];
     literal = new Set();
+    quotedOperator = new Set();
   };
   const endWord = (): void => {
     if (started && (quotedDollar || quotedTilde)) literal.add(word);
+    // A redirection needs its operator unquoted: only the head before the first quote counts.
+    if (started && quotedAt !== -1 && !REDIRECTION.test(word.slice(0, quotedAt))) quotedOperator.add(word);
+    quotedAt = -1;
     quotedDollar = false;
     quotedTilde = false;
     if (started) {
@@ -789,10 +896,12 @@ function lex(
   };
   const flush = (): void => {
     endWord();
-    if (words.length > 0) items.push({ kind: "segment", words, subs, caseArm: cases.length > 0, literal });
+    if (words.length > 0) items.push({ kind: "segment", words, subs, caseArm: cases.length > 0, literal, quotedOperator, heredocs: opened });
     words = [];
     subs = [];
+    opened = [];
     literal = new Set();
+    quotedOperator = new Set();
   };
 
   /**
@@ -806,41 +915,78 @@ function lex(
    *
    * An unterminated span consumes to end of input rather than reporting an
    * imbalance, because the thing that is unterminated is a word, not a scope.
+   *
+   * A backtick substitution is the older spelling of `$(...)`, and it scopes the
+   * same way: an operator inside it splits INSIDE the substitution, and a `cd`
+   * inside it moves only the substitution. Inside backticks a backslash quotes
+   * only `` ` ``, `\` and `$`; the body is un-escaped before it is lexed as a
+   * command of its own.
+   *
+   * Keeps the span `text[at, end)` in the word, notes its body, and returns the
+   * index to resume the scan from.
    */
   const readSub = (at: number): number => {
-    if (level + 1 > MAX_NESTING) return spliceSub(at, readSubstitution(text, at), UNREAD);
-    const inner = lex(text, at + 2, true, level + 1);
-    return spliceSub(at, inner.end, inner.lexed);
-  };
-  /** Keep the span `text[at, end)` in the word, note its body, resume at its end. */
-  const spliceSub = (at: number, end: number, body: Lexed): number => {
+    const { end, body } = substitutionAt(text, at);
     subs.push(body);
     word += text.slice(at, end);
     started = true;
     return end - 1;
   };
-
   /**
-   * A backtick substitution is the older spelling of `$(...)`, and it scopes the
-   * same way: an operator inside it splits INSIDE the substitution, and a `cd`
-   * inside it moves only the substitution. Inside backticks a backslash quotes
-   * only `` ` ``, `\` and `$`; the body is un-escaped before it is lexed as a
-   * command of its own. An unterminated span consumes to end of input.
+   * Read the substitution opening at `src[at]` — a `$(` or a backtick — and
+   * return the index just past it with its lexed body (`UNREAD` past
+   * `MAX_NESTING`). The one span reader for command text and heredoc bodies.
+   * `closed` is false when the span runs to the end of `src` unterminated.
    */
-  const readBacktick = (at: number): number => {
+  function substitutionAt(src: string, at: number): { end: number; body: Lexed; closed: boolean } {
+    if (src[at] !== "`") {
+      if (level + 1 > MAX_NESTING) return { end: readSubstitution(src, at), body: UNREAD, closed: true };
+      const inner = lex(src, at + 2, true, level + 1);
+      return { end: inner.end, body: inner.lexed, closed: inner.closed };
+    }
     let body = "";
     let i = at + 1;
-    while (i < text.length && text[i] !== "`") {
-      if (text[i] === "\\" && ["`", "\\", "$"].includes(text[i + 1] as string)) {
-        body += text[i + 1] as string;
+    while (i < src.length && src[i] !== "`") {
+      if (src[i] === "\\" && ["`", "\\", "$"].includes(src[i + 1] as string)) {
+        body += src[i + 1] as string;
         i += 2;
         continue;
       }
-      body += text[i] as string;
+      body += src[i] as string;
       i += 1;
     }
-    const end = Math.min(i + 1, text.length);
-    return spliceSub(at, end, level + 1 > MAX_NESTING ? UNREAD : lex(body, 0, false, level + 1).lexed);
+    const end = Math.min(i + 1, src.length);
+    const closed = i < src.length;
+    return { end, body: level + 1 > MAX_NESTING ? UNREAD : lex(body, 0, false, level + 1).lexed, closed };
+  }
+  /**
+   * The substitutions an unquoted heredoc body runs: every `$(…)` and backtick
+   * span not escaped by a `\`. The rest of the body is data and is not lexed.
+   * Only REAL substitutions count, as bash reads them: `$$` is the PID
+   * parameter (so `$$(x)` is text), `$((` opens arithmetic, not a command,
+   * and a span that never closes fails the whole expansion, so nothing from
+   * it on runs.
+   */
+  const bodySubstitutions = (body: string): Lexed[] => {
+    const found: Lexed[] = [];
+    for (let j = 0; j < body.length; j += 1) {
+      const c = body[j];
+      if (c === "\\" || (c === "$" && body[j + 1] === "$")) {
+        j += 1;
+        continue;
+      }
+      if (c === "$" && body[j + 1] === "(" && body[j + 2] === "(") {
+        j += 2;
+        continue;
+      }
+      if (opensSubstitution(body, j)) {
+        const span = substitutionAt(body, j);
+        if (!span.closed) break;
+        found.push(span.body);
+        j = span.end - 1;
+      }
+    }
+    return found;
   };
 
   for (let i = start; i < text.length; i += 1) {
@@ -866,12 +1012,8 @@ function lex(
         i += 1;
         continue;
       }
-      if (ch === "$" && text[i + 1] === "(") {
+      if (opensSubstitution(text, i)) {
         i = readSub(i);
-        continue;
-      }
-      if (ch === "`") {
-        i = readBacktick(i);
         continue;
       }
       if (ch === "~" && word === "") quotedTilde = true;
@@ -881,8 +1023,20 @@ function lex(
 
     // Quote removal runs before any word is read, so `\git` is `git`.
     if (ch === "\\") {
+      // Inside a substitution an escaped `\$(` opens nothing: the `$(…)` after
+      // the backslash is literal text, parens and all, and runs no command.
+      if (inSubstitution && text[i + 1] === "$" && text[i + 2] === "(") {
+        const close = readSubstitution(text, i + 1);
+        if (quotedAt === -1) quotedAt = word.length;
+        quotedDollar = true;
+        word += text.slice(i + 1, close);
+        started = true;
+        i = close - 1;
+        continue;
+      }
       if (i + 1 < text.length) {
         if (text[i + 1] !== "\n") {
+          if (quotedAt === -1) quotedAt = word.length;
           if (text[i + 1] === "$") quotedDollar = true;
           if (text[i + 1] === "~" && word === "") quotedTilde = true;
           word += text[i + 1] as string;
@@ -896,19 +1050,30 @@ function lex(
       continue;
     }
     if (ch === '"' || ch === "'") {
+      if (quotedAt === -1) quotedAt = word.length;
       quote = ch;
       started = true;
       continue;
     }
 
-    // Before any paren handling: a `$(` opens a WORD, not a scope. Swallowing
-    // the whole span here is what keeps `git -C $(pwd) commit` in one segment.
-    if (ch === "$" && text[i + 1] === "(") {
-      i = readSub(i);
+    // A comment, as bash's read_token reads one: a `#` that BEGINS a word
+    // outside quotes, running to (not past) the newline. Nothing in it runs —
+    // no `$(…)`, no `<<` — and no case pattern is exempt. Stopping before the
+    // newline keeps a heredoc opened earlier on the line starting its body there.
+    // Inside `${…}`, `((…))`, a `=~` regex group or an extglob group the `#` is
+    // still part of one word, as bash reads it, so no comment starts there.
+    if (ch === "#" && !started && braces === 0 && !(wordParens !== null && depth > wordParens)) {
+      const newline = text.indexOf("\n", i);
+      i = (newline === -1 ? text.length : newline) - 1;
       continue;
     }
-    if (ch === "`") {
-      i = readBacktick(i);
+    if (ch === "$" && text[i + 1] === "{") braces += 1;
+    else if (ch === "}" && braces > 0) braces -= 1;
+
+    // Before any paren handling: a `$(` opens a WORD, not a scope. Swallowing
+    // the whole span here is what keeps `git -C $(pwd) commit` in one segment.
+    if (opensSubstitution(text, i)) {
+      i = readSub(i);
       continue;
     }
 
@@ -941,6 +1106,10 @@ function lex(
     // a commit followed by a scope close rather than as a subcommand nobody
     // recognises.
     if (ch === "(") {
+      const arithmetic = (!started && text[i + 1] === "(") || (inSubstitution && i === start);
+      const extglob = started && /[@!*+?]$/.test(word);
+      const regex = words[words.length - 1] === "=~" && words.lastIndexOf("[[") > words.lastIndexOf("]]");
+      if (wordParens === null && (arithmetic || extglob || regex)) wordParens = depth;
       flush();
       items.push({ kind: "open" });
       listStarts.push(items.length);
@@ -950,12 +1119,13 @@ function lex(
     if (ch === ")") {
       flush();
       if (inSubstitution && depth === 0) {
-        return { lexed: { items, balanced, exceeded: false }, end: i + 1 };
+        return { lexed: { items, balanced, exceeded: false }, end: i + 1, closed: true };
       }
       items.push({ kind: "close" });
       if (listStarts.length > 1) listStarts.pop();
       if (depth === 0) balanced = false;
       else depth -= 1;
+      if (wordParens !== null && depth <= wordParens) wordParens = null;
       continue;
     }
 
@@ -964,12 +1134,18 @@ function lex(
     // A heredoc BODY is data being written to a file, not command text. The
     // operator is noted here and the body skipped at the newline, because the
     // rest of THIS line still runs (`cat <<EOF > out.md` redirects after it).
+    // An UNQUOTED body still runs its `$(…)` and backtick spans: those are
+    // lexed into the heredoc's `subs` and run in the opening segment's
+    // directory. A quoted body (`<<'EOF'`, `<<\EOF`, `<<E"O"F`) runs nothing.
+    // A body on a nested shell's stdin (`bash <<EOF`) is walked as a script.
     if (ch === "<" && next === "<") {
-      const opened = readHeredocOperator(text, i);
-      if (opened !== null) {
+      const operator = readHeredocOperator(text, i);
+      if (operator !== null) {
         endWord();
-        pending.push(opened.heredoc);
-        i = opened.end - 1;
+        operator.heredoc.word = words.length;
+        pending.push(operator.heredoc);
+        opened.push(operator.heredoc);
+        i = operator.end - 1;
         continue;
       }
     }
@@ -997,6 +1173,9 @@ function lex(
       if (ch !== "|") newList();
       if (ch === "\n" && pending.length > 0) {
         i = skipHeredocBodies(text, i + 1, pending) - 1;
+        for (const heredoc of pending) {
+          if (!heredoc.quoted && heredoc.body !== null) heredoc.subs = bodySubstitutions(heredoc.body);
+        }
         pending = [];
       }
       continue;
@@ -1012,7 +1191,7 @@ function lex(
   flush();
   if (depth !== 0) balanced = false;
 
-  return { lexed: { items, balanced, exceeded: false }, end: text.length };
+  return { lexed: { items, balanced, exceeded: false }, end: text.length, closed: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -1361,37 +1540,110 @@ interface NestedString {
   inPlace: boolean;
 }
 
-function nestedString(argv: readonly string[]): NestedString | null {
-  const argv0 = argv[0] as string;
-  if (argv0 === "eval") {
-    return argv.length > 1 ? { text: argv.slice(1).join(" "), inPlace: true } : null;
-  }
-  if (!NESTED_SHELLS.has(argv0)) return null;
+/** A redirection word: an optional fd, the operator, and the target if attached (`2>&1`, `>`, `2>/dev/null`). */
+const REDIRECTION = /^(?:\d+|&)?(?:>>|>&|>\||<>|<&|>|<)(.*)$/;
+
+/** A redirection word on stdin (`<`, `0<file`, `<&3`, `<>f`, `<<<word`). */
+const STDIN_REDIRECTION = /^0?(?:<&|<>|<)/;
+
+/**
+ * How a nested shell's options read: `-c` and `-s` seen, whether it only
+ * parses or reports (`-n`, `-o noexec`, `--version`, `--help`) and runs no
+ * script at all, and the index of its first operand (or -1).
+ */
+interface ShellOptions {
+  sawC: boolean;
+  sawS: boolean;
+  noRun: boolean;
+  operand: number;
+}
+
+/**
+ * Walk a nested shell's argv (`argv[0]` is the shell) the way it reads its
+ * options: single-letter clusters (`-ec`, `+x`), `-o opt` / `+o opt`, `--long`
+ * options, up to `--` or the first operand. Redirection words are not
+ * arguments at all — the outer shell consumes them — so an UNQUOTED fd-prefixed
+ * or bare operator is skipped with its target (`2>&1`, `2>/dev/null`, `> out.txt`)
+ * wherever it sits, and never read as an operand. Only an unquoted redirection
+ * word is skipped: one whose operator is quoted (`quotedOperator`, as in
+ * `bash -c '>/dev/null; git x'`) is an argument the child shell receives.
+ */
+function readShellOptions(argv: readonly string[], quotedOperator: ReadonlySet<string>): ShellOptions {
   let sawC = false;
+  let sawS = false;
+  let noRun = false;
+  let optionsDone = false;
   let i = 1;
   while (i < argv.length) {
     const a = argv[i] as string;
+    const redirection = quotedOperator.has(a) ? null : REDIRECTION.exec(a);
+    if (redirection !== null) {
+      i += redirection[1] === "" ? 2 : 1;
+      continue;
+    }
+    if (optionsDone) return { sawC, sawS, noRun, operand: i };
     if (a === "--") {
+      optionsDone = true;
       i += 1;
-      break;
+      continue;
     }
     if (a === "-o" || a === "+o") {
+      if (a === "-o" && argv[i + 1] === "noexec") noRun = true;
       i += 2;
       continue;
     }
     if (/^[-+][A-Za-z]+$/.test(a)) {
       if (a.startsWith("-") && a.includes("c")) sawC = true;
+      if (a.startsWith("-") && a.includes("s")) sawS = true;
+      if (a.startsWith("-") && a.includes("n")) noRun = true;
       i += 1;
       continue;
     }
     if (a.startsWith("--")) {
+      if (a === "--version" || a === "--help") noRun = true;
       i += 1;
       continue;
     }
-    break;
+    return { sawC, sawS, noRun, operand: i };
   }
-  if (!sawC || i >= argv.length) return null;
-  return { text: argv[i] as string, inPlace: false };
+  return { sawC, sawS, noRun, operand: -1 };
+}
+
+function nestedString(argv: readonly string[], quotedOperator: ReadonlySet<string>): NestedString | null {
+  const argv0 = argv[0] as string;
+  if (argv0 === "eval") {
+    return argv.length > 1 ? { text: argv.slice(1).join(" "), inPlace: true } : null;
+  }
+  if (!NESTED_SHELLS.has(argv0)) return null;
+  const { sawC, operand } = readShellOptions(argv, quotedOperator);
+  if (!sawC || operand === -1) return null;
+  return { text: argv[operand] as string, inPlace: false };
+}
+
+/**
+ * The script a nested shell reads from a heredoc on its stdin, or null. With
+ * no `-c`, a shell runs its stdin when it has no operand (`bash <<X`) or `-s`
+ * is set (`bash -s a <<X`); an operand without `-s` is a script FILE, and the
+ * heredoc is that script's data (`bash x.sh <<X`). The last stdin heredoc wins,
+ * and only while no later unquoted stdin redirection in the segment's `words`
+ * replaces it (`bash <<X </dev/null`: redirections apply left to right). A
+ * shell that only parses or reports (`-n`, `--version`) runs none of it, and
+ * neither does one run by `xargs`, which consumes the stdin itself.
+ */
+function heredocScript(
+  argv: readonly string[],
+  words: readonly string[],
+  heredocs: readonly PendingHeredoc[],
+  quotedOperator: ReadonlySet<string>,
+  unplaced: UnplacedWrapper | null,
+): PendingHeredoc | null {
+  if (!NESTED_SHELLS.has(argv[0] as string) || unplaced?.by === "xargs") return null;
+  const last = heredocs[heredocs.length - 1];
+  if (last === undefined || last.body === null) return null;
+  if (words.slice(last.word).some((w) => !quotedOperator.has(w) && STDIN_REDIRECTION.test(w))) return null;
+  const { sawC, sawS, noRun, operand } = readShellOptions(argv, quotedOperator);
+  if (sawC || noRun || (operand !== -1 && !sawS)) return null;
+  return last;
 }
 
 // ---------------------------------------------------------------------------
@@ -1456,7 +1708,8 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
     // A substitution runs first, in a subshell of the running directory, and
     // never under the unplaced wrapper of the command it is spliced into.
     if (rules.substitutions) {
-      for (const sub of item.subs) {
+      // An unquoted heredoc body's substitutions run in this same directory.
+      for (const sub of [...item.subs, ...item.heredocs.flatMap((h) => h.subs)]) {
         if (sub.exceeded) continue;
         if (!sub.balanced) state.balanced = false;
         walk(sub, frame, { ...carrier, level: down, caseArm, unplaced: null }, state);
@@ -1503,7 +1756,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
         continue;
       }
 
-      const nested = rules.nestedShells ? nestedString(argv) : null;
+      const nested = rules.nestedShells ? nestedString(argv, item.quotedOperator) : null;
       if (nested !== null) {
         const carried: Carrier = { level: down, chain: [...wrappers, argv[0] as string], caseArm, unplaced };
         // A child shell (`sh -c`) sees only exported variables; a string the
@@ -1521,6 +1774,19 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
           }
           continue;
         }
+      }
+
+      // `bash <<X`: a heredoc on a nested shell's stdin is its script, read
+      // like `-c` in this segment's running directory. A quoted body reaches
+      // the child unexpanded, so it sees only exported variables.
+      const script =
+        rules.nestedShells && nested === null
+          ? heredocScript(argv, item.words, item.heredocs, item.quotedOperator, stripped.unplaced)
+          : null;
+      if (script !== null) {
+        const carried: Carrier = { level: down, chain: [...wrappers, argv[0] as string], caseArm, unplaced };
+        const inherited = script.quoted ? { ...at, vars: new Map([...at.vars].filter(([, v]) => v.exported)) } : at;
+        if (walkString(script.body as string, inherited, carried, state) !== null) continue;
       }
 
       out.push({

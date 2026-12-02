@@ -339,7 +339,12 @@ The directory-change rows (STE-613) follow the running directory through `cd` op
 | `sh`/`bash`/`zsh`/`dash`/`ksh` with options (combined `-lc`/`-ec`/`-xc` included) and `-c STRING` | `bash -lc 'git -C /s/b commit -m x'` | recognised — STRING is read recursively, starting in the running directory |
 | `eval STRING` | `eval 'git -C /s/b commit -m x'` | recognised — read recursively like `-c` |
 | `-c "$CMD"` or `eval "$CMD"`, where the whole string is one unexpanded word | `bash -c "$CMD"` | out of scope — no literal commit exists in the command |
-| `$(…)` and backtick command substitutions | `x=$(git -C /s/b commit -m y)` | recognised — the commands inside run in the running directory; heredocs inside them are still skipped |
+| `$(…)` and backtick command substitutions | `x=$(git -C /s/b commit -m y)` | recognised — the commands inside run in the running directory; a heredoc body inside them is read by the heredoc rows below |
+| a shell fed a heredoc (`sh`/`bash`/`zsh`/`dash`/`ksh` reading its script from stdin) | `bash <<'X'\ngit -C /s/b commit -m x\nX` | recognised — the body is read as a script, like `-c`, starting in the running directory, so the commit targets `/s/b` |
+| a `$(…)` or backtick substitution in an unquoted heredoc body | `cat <<X\n$(git -C /s/b commit -m x)\nX` | recognised — an unquoted body expands its substitutions, so the commit targets `/s/b` |
+| a `#` comment holding a quote | `# don't\ngit -C /s/b commit -m x` | recognised — a comment ends at the newline, so its quote opens nothing and the commit targets `/s/b` |
+| a quoted or backslashed heredoc delimiter (`<<'X'`, `<<"X"`, `<<\X`, `<<E"O"F`) | `cat <<\X\nhi\nX\ngit -C /s/b commit -m x` | recognised — quotes are removed from the whole delimiter word, so the body ends at `X` and the commit targets `/s/b` |
+| a substitution inside a `#` comment | `true # $(git -C /s/b commit -m x)` | out of scope — a comment runs nothing |
 | `xargs`, `find -exec`/`-execdir`/`-ok`, `parallel`, `watch`, `sudo` wrapping a git commit | `sudo git -C /s/b commit -m x` | unplaced — the wrapper is named, and `/s/b` is a candidate root |
 | `bash FILE`, `./FILE`, `source FILE`, `. FILE` | `bash f.sh` | out of scope — file contents are not read |
 | `ssh HOST 'git commit'` | `ssh h 'git commit -m x'` | out of scope — not a commit in any local checkout |
@@ -385,6 +390,8 @@ The directory-change rows (STE-613) follow the running directory through `cd` op
 | `hub pull-request` | `hub pull-request -m x` | out of scope (PR) — the argv0 is not gh |
 | GitLab's push option | `git push -o merge_request.create origin HEAD` | out of scope (PR) — not a gh request; also no commit, so the commit gates pass it too |
 | a mention of the command in text | `echo 'gh pr create' >> notes.md` | out of scope (PR) — the words are an argument to `echo`, not an invocation |
+
+Stated limits — shapes the shared reader does not read, so a commit, pull request or gate outcome call inside one goes unseen: here-strings (`<<<`), piped scripts (`cat <<X | bash`, `echo … | bash`), `source /dev/stdin <<X`, fd-numbered heredocs (`0<<X`, `3<<X`) and `bash - <<X`.
 
 ---
 

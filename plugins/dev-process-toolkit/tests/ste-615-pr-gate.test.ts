@@ -229,6 +229,15 @@ describe("AC-STE-615.3 — with NO evidence, every HS-2 row is refused", () => {
   }, T);
 });
 
+// AC-STE-910.10 — a request hidden in a heredoc fed to a shell is refused as
+// the plain P00 row is.
+describe("AC-STE-910.10 — a hidden request through the shipped PR wrapper", () => {
+  test("`bash <<'X'\\ngh pr create --fill\\nX` with no evidence → exit 2", async () => {
+    const r = await run("bash <<'X'\ngh pr create --fill\nX", NO_EVIDENCE);
+    expect(r.exitCode).toBe(2);
+  }, T);
+});
+
 describe("AC-STE-615.3 — with evidence for FE only", () => {
   for (const key of TO_FE) {
     test(`${key} resolves to FE and exits 0 with empty stderr`, async () => {
