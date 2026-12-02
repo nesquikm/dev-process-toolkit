@@ -1,7 +1,7 @@
 ---
 milestone: M_ef060c
-status: active
-archived_at: null
+status: archived
+archived_at: 2026-12-02T10:39:03Z
 kickoff_branch: null
 frozen_at: null
 migration: none
@@ -36,17 +36,17 @@ codename: Read Like Bash
 
 ### Tasks
 
-- [ ] The shared reader learns bash's heredoc, delimiter-quoting and comment rules (STE-910)
+- [x] The shared reader learns bash's heredoc, delimiter-quoting and comment rules (STE-910)
   verify: per-shape verdict rows fail on main; quoted and non-shell heredocs stay data; the verdict differential table with bash ground truth; the hook row
-- [ ] The near miss follows the new reading (STE-908)
+- [x] The near miss follows the new reading (STE-908)
   verify: the accepted-null rows now explained; the speed pin and the AC-STE-902.7 pins green
-- [ ] The cd into the plugin-root variable is named (STE-909)
+- [x] The cd into the plugin-root variable is named (STE-909)
   verify: the row table; verdicts unchanged; the docstrings amended
-- [ ] deps and best-practices on the commit-producing list (STE-907)
+- [x] deps and best-practices on the commit-producing list (STE-907)
   verify: the completeness test over skills; the vacuity census; prose twins
-- [ ] Ship-time traceability coverage, its merge writer and refusal #5 (STE-906)
+- [x] Ship-time traceability coverage, its merge writer and refusal #5 (STE-906)
   verify: the history rows with --rev; the freeze admission; ship SKILL at most 358 lines
-- [ ] One full suite run, then /gate-check
+- [x] One full suite run, then /gate-check
   verify: 0 fail; skip identities equal main's baseline by name
 
 ### Dependency graph
