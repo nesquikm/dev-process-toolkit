@@ -232,13 +232,13 @@ const NEVER_COMMITS: ReadonlySet<string> = new Set([
 // filed for each: it gives the skill a branch gate, then moves it to
 // COMMIT_PRODUCING_SKILLS.
 const KNOWN_UNGATED_COMMITTERS: ReadonlySet<string> = new Set([
-  // /pr commits with no branch gate. Follow-up filed.
+  // /pr commits with no branch gate: follow-up STE-911.
   "pr",
   // skills/video/SKILL.md commits through `video_commit_nudge.ts --commit`
-  // with no branch gate. Follow-up filed.
+  // with no branch gate: follow-up STE-911.
   "video",
   // gate-check's SKILL `--cleanup-stale-locks` deletes stale locks in a
-  // single commit with no branch gate. Follow-up filed.
+  // single commit with no branch gate: follow-up STE-912.
   "gate-check",
 ]);
 
@@ -350,3 +350,87 @@ function implementReferenceReadOnlyLine(): string {
   expect(hits.length).toBe(1);
   return hits[0]!;
 }
+
+// -----------------------------------------------------------------------------
+// AC-STE-907.13 — fix round 2 follow-up ids: the KNOWN_UNGATED_COMMITTERS
+// comments and the FR Notes name the filed tickets, not "filed".
+// -----------------------------------------------------------------------------
+
+// Built from pieces so this file's own source does not carry the phrase.
+const FILED_NEEDLE = "Follow-up" + " filed";
+
+function ownSource(): string {
+  return readFileSync(import.meta.path, "utf-8");
+}
+
+/** The contiguous `//` comment lines directly above `"<member>",` inside the set literal. */
+function commentAboveMember(member: string): string {
+  const lines = ownSource().split("\n");
+  const start = lines.findIndex((l) => l.startsWith("const KNOWN_UNGATED_COMMITTERS"));
+  expect(start).toBeGreaterThanOrEqual(0);
+  const end = lines.findIndex((l, i) => i > start && l.trim() === "]);");
+  expect(end).toBeGreaterThan(start);
+  const at = lines.findIndex((l, i) => i > start && i < end && l.trim() === `"${member}",`);
+  expect(at).toBeGreaterThan(start);
+  const comment: string[] = [];
+  for (let i = at - 1; i > start && lines[i]!.trim().startsWith("//"); i--) {
+    comment.unshift(lines[i]!.trim().replace(/^\/\/\s?/, ""));
+  }
+  expect(comment.length).toBeGreaterThan(0);
+  return comment.join(" ");
+}
+
+function fr907Notes(): string {
+  const text = readFileSync(join(REPO_ROOT, "specs", "frs", "archive", "STE-907.md"), "utf-8");
+  const lines = text.split("\n");
+  const start = lines.findIndex((l) => l.trim() === "## Notes");
+  expect(start).toBeGreaterThanOrEqual(0);
+  const rel = lines.slice(start + 1).findIndex((l) => l.startsWith("## "));
+  const body = rel === -1 ? lines.slice(start + 1) : lines.slice(start + 1, start + 1 + rel);
+  return body.join("\n").trim();
+}
+
+function notesClauses(): string[] {
+  return fr907Notes().split(/[.;]\s+|\n+/).map((s) => s.trim()).filter((s) => s.length > 0);
+}
+
+describe("AC-STE-907.13 — fix round 2 follow-up ids", () => {
+  test("AC-STE-907.13: the comment above \"pr\" names follow-up STE-911", () => {
+    expect(commentAboveMember("pr")).toMatch(/\bfollow-up STE-911\b/i);
+  });
+
+  test("AC-STE-907.13: the comment above \"video\" names follow-up STE-911", () => {
+    expect(commentAboveMember("video")).toMatch(/\bfollow-up STE-911\b/i);
+  });
+
+  test("AC-STE-907.13: the comment above \"gate-check\" names follow-up STE-912", () => {
+    expect(commentAboveMember("gate-check")).toMatch(/\bfollow-up STE-912\b/i);
+  });
+
+  test("AC-STE-907.13: this test file does not contain the filed-follow-up phrase", () => {
+    expect(ownSource().includes(FILED_NEEDLE)).toBe(false);
+  });
+
+  test("AC-STE-907.13: the STE-907 Notes do not contain the filed-follow-up phrase", () => {
+    expect(fr907Notes().includes(FILED_NEEDLE)).toBe(false);
+  });
+
+  test("AC-STE-907.13: the Notes name STE-911 for pr and video", () => {
+    const hits = notesClauses().filter(
+      (s) => s.includes("STE-911") && /(^|[\s/(])pr\b/.test(s) && /\bvideo\b/.test(s),
+    );
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("AC-STE-907.13: the Notes name STE-912 for the gate-check cleanup commit", () => {
+    const hits = notesClauses().filter(
+      (s) => s.includes("STE-912") && /\bgate-check\b/.test(s) && /\bcleanup\b/.test(s),
+    );
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("AC-STE-907.13: the STE-907 Notes stay within 60 words", () => {
+    const words = fr907Notes().split(/\s+/).filter((w) => w.length > 0);
+    expect(words.length).toBeLessThanOrEqual(60);
+  });
+});
