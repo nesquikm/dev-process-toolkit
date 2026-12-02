@@ -232,6 +232,26 @@ describe("AC-STE-601.13 — every recognised shape aimed at B is refused by both
   }, T);
 });
 
+// AC-STE-910.10 — a commit hidden in a heredoc fed to a shell, or after a
+// comment holding a quote, is refused by the shipped gate-check wrapper exactly
+// as the plain `git -C B commit` CONTROL above is.
+describe("AC-STE-910.10 — hidden commits through the shipped gate-check wrapper", () => {
+  test("`bash <<'X'\\ngit -C B commit -m x\\nX` with no evidence → exit 2", async () => {
+    const r = await run("gate", `bash <<'X'\ngit -C ${B} commit -m x\nX`, NO_EVIDENCE);
+    expect(r.exitCode).toBe(2);
+  }, T);
+
+  test("`true # it's here\\ngit -C B commit -m x` with no evidence → exit 2", async () => {
+    const r = await run("gate", `true # it's here\ngit -C ${B} commit -m x`, NO_EVIDENCE);
+    expect(r.exitCode).toBe(2);
+  }, T);
+
+  test("guard: `cat > n.md <<'X'\\ngit -C B commit -m x\\nX` with no evidence → exit 0", async () => {
+    const r = await run("gate", `cat > n.md <<'X'\ngit -C ${B} commit -m x\nX`, NO_EVIDENCE);
+    expect(r.exitCode).toBe(0);
+  }, T);
+});
+
 describe("AC-STE-601.7 — an unplaced wrapper through the shipped wrappers", () => {
   for (const [cmd, wrapper] of [
     ["sudo git -C {B} commit -m x", "sudo"],

@@ -199,7 +199,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.15.0 — "Trunk by Choice"** (M_41a038, trunk by choice, and refusals that read true. The opt-in `branching.trunk_ok_types` setting lets a project choose which commit types land on trunk, near-miss refusals no longer explain a quoted or commented call as a run and name a bad `cd` directory, probes #41 and #64 point at real lines of an escaped, CRLF or BOM file, and the `set` refusal recognises real keys under delegated settings)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.16.0 — "Read Like Bash"** (M_ef060c, gates that read what bash runs. The commit, PR and outcome gates see calls run through heredocs, unquoted heredoc substitutions and partly quoted delimiters, a comment no longer counts as a call, a release refuses when its traceability rows miss a file the fixes touched, and the deps and best-practices skills join the commit-producing list)
 
 ## Core Philosophy
 

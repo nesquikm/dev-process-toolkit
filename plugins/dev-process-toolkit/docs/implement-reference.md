@@ -115,7 +115,7 @@ Fires at Phase 1 entry, **between resolver (0.b′) and `claimLock` (0.c)** — 
 
 Only `/implement` reads `branch_template:`. That is one mechanism; branch CREATION is a second, and the two are independent.
 
-`/tdd`, `/debug`, `/gate-check`, `/pr`, `/spec-review`, `/visual-check`, `/simplify` and `/brainstorm` neither read the key nor prompt for branch creation — they are read-only with respect to the branch.
+`/tdd`, `/debug`, `/gate-check`, `/spec-review`, `/visual-check`, `/simplify` and `/brainstorm` neither read the key nor prompt for branch creation — they are read-only with respect to the branch. Three entry points fit neither this list nor the one below: `/pr`, `/video` and `/gate-check --cleanup-stale-locks` are not read-only, yet each commits with no branch gate, on whatever branch it is invoked from.
 
 `/spec-write`, `/spec-archive`, `/setup`, `/ship-milestone`, `/deps`, `/best-practices` and `/upgrade` do not read `branch_template:` either, but they DO prompt: each calls `requireCommittableBranch`, which on a protected trunk offers `[Y] create / [e] edit / [n] abort` and runs `git checkout -b` on acceptance, unless the commit type is in the effective trunk-OK list (`trunk_ok.ts`), where it returns the on-trunk no-op. They propose a name from their own builder rather than from the key. Measured in `docs/setup-tracker-mode.md` § the branch gate: on a repository carrying no CLAUDE.md the gate returned `created` and moved `HEAD`.
 

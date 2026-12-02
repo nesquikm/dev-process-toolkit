@@ -82,7 +82,7 @@ export function parseShapesTable(markdown: string): Row[] {
   const rows: Row[] = [];
   for (i += 2; i < lines.length && lines[i]!.trim().startsWith("|"); i++) {
     const [shape, example, verdict] = splitCells(lines[i]!);
-    rows.push({ shape: shape ?? "", example: stripCodeSpan(example ?? ""), verdict: (verdict ?? "").toLowerCase() });
+    rows.push({ shape: shape ?? "", example: stripCodeSpan(example ?? "").replaceAll("\\n", "\n"), verdict: (verdict ?? "").toLowerCase() });
   }
   return rows;
 }
@@ -398,5 +398,77 @@ describe("AC-STE-615.6 — the manual's PR rows are graded by running them", () 
     expect(only.filter(isPrRow).length).toBe(1);
     // The commit grader sees one row here, and it is the commit one.
     expect(gradeRows(only)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-STE-910.14 — an Example cell spells a line break as the two characters
+// `\n`, and parseShapesTable turns them into a newline. The table gains a
+// `recognised` row per STE-910 shape and an `out of scope` row for a
+// substitution inside a comment.
+// ---------------------------------------------------------------------------
+
+describe("AC-STE-910.14 — multi-line examples and the STE-910 shape rows", () => {
+  const TABLE = "## Recognised command shapes\n\n| Shape | Example | Verdict |\n|---|---|---|\n";
+
+  test("CONTROL — `\\n` in an Example cell becomes a newline", () => {
+    const only = parseShapesTable(TABLE + "| x | `bash <<'X'\\ngit -C /s/b commit -m x\\nX` | recognised |\n");
+    expect(only.map((r) => r.example)).toEqual(["bash <<'X'\ngit -C /s/b commit -m x\nX"]);
+  });
+
+  test("CONTROL — an Example cell without `\\n` is unchanged", () => {
+    const only = parseShapesTable(TABLE + "| x | `git -C /s/b commit -m x` | recognised |\n");
+    expect(only.map((r) => r.example)).toEqual(["git -C /s/b commit -m x"]);
+  });
+
+  const rows = parseShapesTable(readFileSync(DOC, "utf8"));
+  const COMMIT = "git -C /s/b commit -m x";
+  const firstWord = (ex: string): string => ex.trimStart().split(/\s+/)[0] ?? "";
+  const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "env"]);
+  const recognised: Array<[string, (ex: string) => boolean]> = [
+    [
+      "a shell fed a heredoc",
+      (ex) => SHELLS.has(firstWord(ex)) && /<<-?\S/.test(ex) && ex.split("\n").slice(1).includes(COMMIT),
+    ],
+    [
+      "a substitution in an unquoted heredoc body",
+      (ex) => /<<-?[A-Za-z_]\w*(\s|\n)/.test(ex) && (ex.includes(`$(${COMMIT})`) || ex.includes("`" + COMMIT + "`")),
+    ],
+    [
+      "a comment holding a quote",
+      (ex) => /(^|\s)#[^\n]*['"][^\n]*\n/.test(ex) && ex.split("\n").includes(COMMIT),
+    ],
+    [
+      "a quoted or backslashed delimiter",
+      (ex) =>
+        !SHELLS.has(firstWord(ex)) &&
+        /<<-?\S*(\\|["'])/.test(ex) &&
+        ex.split("\n").at(-1) === COMMIT,
+    ],
+  ];
+  for (const [label, has] of recognised) {
+    test(`a \`recognised\` row exemplifies ${label} with \`${COMMIT}\``, () => {
+      expect({
+        label,
+        present: rows.some((r) => r.verdict.startsWith("recognised") && !isPrRow(r) && has(r.example)),
+      }).toEqual({ label, present: true });
+    });
+  }
+
+  test("an `out of scope` row exemplifies a substitution inside a comment", () => {
+    const has = (ex: string): boolean => /(^|\s)#[^\n]*(\$\(|`)git -C \/s\/b commit -m x/.test(ex);
+    expect(rows.some((r) => r.verdict.startsWith("out of scope") && !isPrRow(r) && has(r.example))).toBe(true);
+  });
+
+  test("the `$(…)` row no longer ends by saying heredocs inside a substitution are still skipped", () => {
+    const row = rows.find((r) => r.example === "x=$(git -C /s/b commit -m y)");
+    expect(row).toBeDefined();
+    expect(/heredocs inside them are still skipped\s*$/.test(row!.verdict)).toBe(false);
+  });
+
+  test("CONTROL — the needles find nothing in a single-line table", () => {
+    const only = parseShapesTable(TABLE + "| x | `cd /s/b && git commit -m x` | recognised |\n");
+    expect(only.length).toBe(1);
+    for (const [, has] of recognised) expect(has(only[0]!.example)).toBe(false);
   });
 });

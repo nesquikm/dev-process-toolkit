@@ -327,10 +327,10 @@ describe("AC-STE-902.5 — the near miss stays scoped to the refusing gate", () 
 });
 
 // ===========================================================================
-// AC-STE-902.6 — the intended widenings and the accepted loss.
+// AC-STE-902.6 — the intended widenings, and the two former losses STE-910 now reads.
 // ===========================================================================
 
-describe("AC-STE-902.6 — widenings and the accepted loss", () => {
+describe("AC-STE-902.6 — widenings and the former losses", () => {
   const rows: Array<{ label: string; command: string; expected: string | null }> = [
     { label: "bash -c body", command: `bash -c "bun run ${D} gate-check ${ABS}"`, expected: "shellBody" },
     {
@@ -339,10 +339,26 @@ describe("AC-STE-902.6 — widenings and the accepted loss", () => {
       expected: "commandSubstitution",
     },
     { label: "backslash-newline continuation", command: `bun run ${D} \\\ngate-check "$PWD"`, expected: "backslash" },
-    { label: "ACCEPTED LOSS: bash fed a heredoc", command: `bash <<'X'\nbun run ${D} gate-check ${ABS}\nX`, expected: null },
+    // AC-STE-910.11 — the two former accepted losses, read since STE-910.
     {
-      label: "ACCEPTED LOSS: `$(…)` in an unquoted heredoc body",
+      label: "bash fed a heredoc (STE-910: read as a script)",
+      command: `bash <<'X'\nbun run ${D} gate-check ${ABS}\nX`,
+      expected: "redirection",
+    },
+    {
+      label: "`$(…)` in an unquoted heredoc body (STE-910: read as a substitution)",
       command: `cat <<EOF\n$(bun run ${D} gate-check ${ABS})\nEOF`,
+      expected: "redirection",
+    },
+    // AC-STE-910.11 guards — a backslashed or mid-word-quoted delimiter keeps the body data.
+    {
+      label: "STE-910 guard: `$(…)` in a heredoc whose delimiter is backslashed",
+      command: `cat <<\\EOF\n$(bun run ${D} gate-check ${ABS})\nEOF`,
+      expected: null,
+    },
+    {
+      label: "STE-910 guard: `$(…)` in a heredoc whose delimiter is quoted mid-word",
+      command: `cat <<E"O"F\n$(bun run ${D} gate-check ${ABS})\nEOF`,
       expected: null,
     },
   ];

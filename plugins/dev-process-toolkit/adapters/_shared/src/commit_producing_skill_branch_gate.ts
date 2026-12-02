@@ -1,31 +1,20 @@
 // commit_producing_skill_branch_gate (STE-228 AC-STE-228.9) — a branch-gate
 // check module. No numbered /gate-check entry registers it, so /gate-check
-// does not run it (STE-648). Severity when invoked: error.
+// does not run it (STE-648); the branch-gate tests call it. Severity: error.
 //
-// Globs each commit-producing skill's SKILL.md and refuses any
-// `git commit` reference (literal, fenced or inline) that is not
-// preceded (in document order) by a documented call to
-// `requireCommittableBranch`. Catches future drift when a new skill is
-// added or an existing skill grows a new commit site.
+// Reads the SKILL.md of every skill in `COMMIT_PRODUCING_SKILLS` and flags
+// each commit site that no `requireCommittableBranch` mention precedes (in
+// document order). A commit site is either form (STE-907): a `git commit`
+// reference (prose, inline code or a fenced block) or an
+// `Apply commit ...? [y / n / edit]` approval prompt.
 //
-// Sibling module colocated here: `auto_approve_marker.ts` (M59 / STE-226),
-// the prompt-bearing-spawn marker check — which, unlike this one, is a
-// registered /gate-check probe.
+// Skills in `NON_COMMIT_PRODUCING_SKILLS` are skipped even when their
+// SKILL.md mentions a commit site in prose. That list means "never
+// commits", not "produces no VCS writes": retro, for one, writes
+// `specs/settings.yaml` on approval but leaves the commit to the operator.
 //
-// Scope. The probe inspects SKILL.md files for the canonical
-// commit-producing skill list:
-//
-//   ["setup", "spec-write", "spec-archive", "ship-milestone", "implement",
-//    "upgrade"]
-//
-// In addition, an explicit `NON_COMMIT_PRODUCING_SKILLS` allowlist
-// (STE-229 AC-STE-229.10) documents the read-only / outbound-only skills
-// that are intentionally exempt from the `requireCommittableBranch`
-// contract. Skills on that list are skipped even if their SKILL.md
-// mentions `git commit` in prose (e.g. as part of a refusal-message
-// example). The allowlist is the canonical record of "this skill
-// produces no VCS writes" — referenced by the FR exemption note in each
-// allowlisted skill's SKILL.md.
+// Sibling module: `auto_approve_marker.ts` (M59 / STE-226), the
+// prompt-bearing-spawn marker check.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -59,15 +48,15 @@ export const COMMIT_PRODUCING_SKILLS: readonly string[] = [
   "ship-milestone",
   "implement",
   "upgrade",
+  "deps",
+  "best-practices",
 ];
 
 /**
- * Explicit allowlist of skills that produce no VCS writes (STE-229
- * AC-STE-229.10). Items on this list are exempt from the
- * `requireCommittableBranch` contract — they are pure read-side or
- * outbound-only flows (e.g. `/report-issue` shells out to `gh gist
- * create -s` and writes nothing under VCS). The probe skips these
- * SKILL.md files unconditionally.
+ * Skills that never commit (STE-229 AC-STE-229.10), so they are exempt
+ * from the `requireCommittableBranch` contract. "Never commits" is not
+ * "produces no VCS writes": retro writes `specs/settings.yaml` on
+ * approval. The check skips these SKILL.md files unconditionally.
  *
  * Disjointness invariant: this list MUST NOT overlap with
  * `COMMIT_PRODUCING_SKILLS`. The `branch-gate-probe.test.ts` suite
@@ -86,19 +75,25 @@ export const NON_COMMIT_PRODUCING_SKILLS: readonly string[] = [
 ];
 
 // The gate symbol skills must reference (bare, in backticks, or in a
-// fenced block) before any `git commit` reference. We match the literal
-// identifier anywhere on the line — backticks/parens/etc. are fine.
+// fenced block) before any commit site (`git commit` or `Apply commit`).
+// We match the literal identifier anywhere on the line.
 const GATE_RE = /requireCommittableBranch/;
 
-// `git commit` reference matcher. Matches `git commit`, `git commit -m`,
-// etc., whether the line is bare prose, inline-coded with backticks, or
-// inside a fenced ```bash block.
-const COMMIT_RE = /\bgit\s+commit\b/;
+/**
+ * Commit-site matcher (STE-907), both forms: a `git commit` reference
+ * (prose, inline code or a fenced block) and an `Apply commit ...?
+ * [y / n / edit]` approval prompt, used by skills that commit through the
+ * shared prompt instead of a literal `git commit`.
+ */
+export const COMMIT_SITE_RE = /\bgit\s+commit\b|\bApply commit\b/;
+
+// How the message and reason name a commit site: both forms, always.
+const COMMIT_SITE = "commit site (`git commit` or `Apply commit`)";
 
 function buildMessage(relFile: string, line: number): string {
   return [
     `${PROBE_ID}: ${relFile}:${line} — ` +
-      `\`git commit\` reference is not preceded (in document order) by a ` +
+      `${COMMIT_SITE} is not preceded (in document order) by a ` +
       `documented call to \`requireCommittableBranch\`.`,
     `Remedy: add a step that calls \`requireCommittableBranch({ ... })\` ` +
       `before this commit site (STE-228 AC-STE-228.9). The gate refuses ` +
@@ -111,9 +106,9 @@ function buildMessage(relFile: string, line: number): string {
 }
 
 /**
- * Scan a single SKILL.md document. Returns one violation per `git
- * commit` reference that does not have a preceding `requireCommittableBranch`
- * mention in document order.
+ * Scan a single SKILL.md document. Returns one violation per commit site
+ * (`git commit` or `Apply commit`) with no preceding
+ * `requireCommittableBranch` mention in document order.
  */
 function scanSkillFile(
   absPath: string,
@@ -138,10 +133,10 @@ function scanSkillFile(
       // a gate-then-commit on the same line still satisfies the
       // invariant for this commit reference and any subsequent one.
     }
-    if (COMMIT_RE.test(line) && !gateSeen) {
+    if (COMMIT_SITE_RE.test(line) && !gateSeen) {
       const lineNo = i + 1;
       const reason =
-        `\`git commit\` reference not preceded by a call to ` +
+        `${COMMIT_SITE} not preceded by a call to ` +
         `\`requireCommittableBranch\``;
       violations.push({
         file: absPath,
@@ -157,17 +152,17 @@ function scanSkillFile(
 }
 
 /**
- * Run the probe over a project root. Sync — the test fixture creates a
+ * Run the check over a project root. Sync — the test fixture creates a
  * tmpdir with a couple of small SKILL.md files; no async I/O is
  * justified.
  *
- * The project root layout the probe expects:
+ * The project root layout the check expects:
  *
  *   <root>/plugins/dev-process-toolkit/skills/<skill>/SKILL.md
  *
  * Skills outside the canonical commit-producing list are ignored. A
  * skill directory that does not contain a SKILL.md is silently skipped
- * (the probe is a doc-conformance check, not a structural one).
+ * (this is a doc-conformance check, not a structural one).
  */
 export function runCommitProducingSkillBranchGateProbe(
   projectRoot: string,

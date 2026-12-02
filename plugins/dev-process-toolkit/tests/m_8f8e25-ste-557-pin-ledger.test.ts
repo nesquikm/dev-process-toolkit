@@ -284,9 +284,10 @@ describe("AC-STE-557.2 — the ledger records the moves git records", () => {
   // Amended by M_7bc805/STE-717: the 117 -> 116 lowering is the seventeenth move.
   // Amended by M_d1b4b7/STE-719: the 116 -> 115 lowering is the eighteenth move.
   // Amended by AC-STE-756.10 (M_d1e7b1): the 115 -> 54 lowering (the gate probe runner) is the nineteenth move.
-  const MEASURED = [54, 115, 116, 117, 119, 120, 121, 122, 124, 125, 129, 130, 131, 133, 136, 137, 139, 142, 146] as const;
+  // Amended by STE-906 (M_ef060c): the 54 -> 52 lowering (the traceability coverage front door) is the twentieth move.
+  const MEASURED = [52, 54, 115, 116, 117, 119, 120, 121, 122, 124, 125, 129, 130, 131, 133, 136, 137, 139, 142, 146] as const;
 
-  test("nineteen moves, in the measured order", () => { // Amended by AC-STE-756.10 (M_d1e7b1)
+  test("twenty moves, in the measured order", () => { // Amended by STE-906 (M_ef060c)
     expect(ORDERED_UNREACHABLE_PIN_LEDGER.map((m) => m.value)).toEqual([...MEASURED]);
   });
 
