@@ -22,7 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 Milestone M_41a038, trunk by choice, and refusals that read true.
 
-Total test count at release: 30236 tests, 0 failures, 0 errors.
+Total test count at release: 30227 tests, 0 failures, 0 errors.
 
 ## [3.14.1] — 2026-12-01 — "Fresh Start"
 
