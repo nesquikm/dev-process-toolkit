@@ -94,10 +94,13 @@ export function announcesGateReceipt(command: string): boolean {
  * receipt run (`announcesGateReceipt` is false) but that a quote-aware read of
  * its words finds running this front door with a gate skill word: `bun [run]
  * <this file> <gate skill>`. Null for every other command. A valid leading
- * `cd <absolute dir> &&` is read past. Explanation only: a near miss never
- * counts as an announcement. With `subject` (the refusing gate's full skill
- * name), only a call naming THAT gate is a near miss: another gate's call is
- * that gate's business, as with `namesGateOutcomeFor`.
+ * `cd <absolute dir> &&` is read past. A `cd` into the plugin-root variable
+ * (STE-909) is not read past: the call is named as the `$` variable, and a
+ * relative door behind it is read against the plugin root. Explanation
+ * only: a near miss never counts as an announcement. With `subject` (the
+ * refusing gate's full skill name), only a call naming THAT gate is a near
+ * miss: another gate's call is that gate's business, as with
+ * `namesGateOutcomeFor`.
  *
  * It reads through the same `shellInvocations` reader as the verdict, and a
  * command that reader throws on fails open here (null, no near miss), unlike
@@ -110,6 +113,7 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
   if (announcesGateReceipt(command)) return null;
   const cd = cdPrefix(command);
   const rest = cd !== null ? command.slice(cd.end) : command;
+  let rootCd: string | null | undefined; // STE-909, read once a candidate call is found
   let invocations: ReturnType<typeof shellInvocations>;
   try {
     invocations = shellInvocations(command, process.cwd());
@@ -125,14 +129,19 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
     if (word === undefined || sub === undefined || !isGateSkillName(sub)) continue;
     if (subject !== undefined && gateSubject(sub) !== subject) continue;
     let module = expandPluginRoot(word);
+    if (rootCd === undefined) rootCd = cd === null ? pluginRootCdPrefix(command) : null;
     // A relative door behind a `cd` is read against the directory the shell
     // would enter, when it exists, even out of normal form (AC-STE-903.13); a
-    // missing directory leaves the door unidentified, so no near miss.
-    if (!module.startsWith("/") && cd !== null) {
-      const physical = existingDirRealpath(cd.dir);
+    // missing directory leaves the door unidentified, so no near miss. A
+    // plugin-root variable `cd` (STE-909) is read the same way, expanded.
+    const cdDir = cd !== null ? cd.dir : rootCd;
+    if (!module.startsWith("/") && cdDir !== null) {
+      const physical = existingDirRealpath(cdDir);
       if (physical !== null) module = resolve(physical, module);
     }
     if (!module.startsWith("/") || realpathOr(module) !== OWN_FRONT_DOOR) continue;
+    // STE-909: `cd ${CLAUDE_PLUGIN_ROOT} && …` is named for its variable, not its `&&`.
+    if (rootCd !== null) return "variable";
     if (cd !== null) {
       const problem = cdDirProblem(cd.dir);
       if (problem !== null) return problem;
@@ -149,11 +158,13 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
 }
 
 /**
- * STE-903 — the `cd <dir> &&` prefix of a command, the one segmentation both
+ * STE-903 — the `cd <dir> &&` prefix of a command, read by both
  * `cdBunInvocation` (the receipt reader) and `gateReceiptNearMiss` (the
- * explanation) use: the text before the first `&&`, trimmed by
- * `trimShellBlanks` and split by `simpleCommandWords`, giving exactly
- * `["cd", dir]`. `end` is the offset just past that `&&`. Null otherwise.
+ * explanation): the text before the first `&&`, trimmed by `trimShellBlanks`
+ * and split by `simpleCommandWords`, giving exactly `["cd", dir]`. `end` is
+ * the offset just past that `&&`. Null otherwise, including for any `$` in
+ * the head. The explanation also reads a `cd` into the plugin-root variable,
+ * through `pluginRootCdPrefix` beside it (STE-909).
  */
 function cdPrefix(command: string): { dir: string; end: number } | null {
   const joint = command.indexOf("&&");
@@ -164,6 +175,29 @@ function cdPrefix(command: string): { dir: string; end: number } | null {
   const words = trimmed === null ? null : simpleCommandWords(trimmed);
   if (words === null || words.length !== 2 || words[0] !== "cd") return null;
   return { dir: words[1]!, end: joint + 2 };
+}
+
+/**
+ * STE-909 — the `cd` directory of a `cd <dir> &&` prefix whose dir uses the
+ * plugin-root variable (`cd ${CLAUDE_PLUGIN_ROOT} && …`), with the variable
+ * expanded to this plugin's root. `cdPrefix` refuses such a head for its `$`.
+ * The head is split twice, once under this plugin's root and once under a
+ * probe root; the dir came from the variable only when the two differ. Null
+ * otherwise, and for a backtick in the head. Read by `gateReceiptNearMiss`
+ * only; the receipt reader never admits this form.
+ */
+function pluginRootCdPrefix(command: string): string | null {
+  const joint = command.indexOf("&&");
+  if (joint < 0) return null;
+  const head = command.slice(0, joint);
+  if (head.includes("`")) return null;
+  const trimmed = trimShellBlanks(head);
+  if (trimmed === null) return null;
+  const own = simpleCommandWords(trimmed);
+  const probe = simpleCommandWords(trimmed, "/nonexistent-plugin-root-probe");
+  const isCd = (w: string[] | null): w is string[] => w !== null && w.length === 2 && w[0] === "cd";
+  if (!isCd(own) || !isCd(probe)) return null;
+  return own[1] !== probe[1] ? own[1]! : null;
 }
 
 /** STE-903 — the reasons a `cd` prefix is refused, beside `NON_PLAIN_CONSTRUCTS` and kept apart from it. */
