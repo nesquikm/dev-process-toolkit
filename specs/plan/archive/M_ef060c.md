@@ -6,6 +6,7 @@ kickoff_branch: null
 frozen_at: null
 migration: none
 codename: Read Like Bash
+shipped_in: v3.16.0
 ---
 
 # Implementation Plan
@@ -56,3 +57,25 @@ STE-910 -> STE-908 -> STE-909   STE-907   STE-906
 ```
 
 STE-910, STE-908 and STE-909 all change the shared reader or `gateReceiptNearMiss`; implement them in that order. STE-907 and STE-906 are independent.
+
+<!-- token-stats:begin -->
+
+## Token Stats
+
+| scope | model | input | output | cache-read | cache-creation |
+| --- | --- | ---: | ---: | ---: | ---: |
+| STE-910 | claude-opus-5-5 | 350 | 135588 | 21891717 | 1976388 |
+| STE-908 | claude-opus-5-5 | 102 | 30203 | 8139804 | 593277 |
+| STE-909 | claude-opus-5-5 | 124 | 30435 | 11196182 | 1278809 |
+| STE-907 | claude-opus-5-5 | 162 | 33715 | 12632651 | 941684 |
+| STE-906 | claude-opus-5-5 | 176 | 26941 | 25281146 | 480848 |
+| dev-process-toolkit:implement | claude-opus-5-5 | 100 | 17111 | 6282748 | 281021 |
+| dev-process-toolkit:tdd | claude-opus-5-5 | 136 | 44548 | 12980529 | 413522 |
+| dev-process-toolkit:tdd-implement | claude-opus-5-5 | 1798 | 576474 | 53219523 | 7551082 |
+| dev-process-toolkit:tdd-refactor | claude-opus-5-5 | 412 | 134690 | 12095582 | 1698568 |
+| dev-process-toolkit:tdd-spec-review | claude-opus-5-5 | 354 | 129180 | 10981930 | 2123310 |
+| dev-process-toolkit:tdd-write-test | claude-opus-5-5 | 700 | 422798 | 28289843 | 2994003 |
+| (main-loop) | claude-opus-5-5 | 3194 | 850569 | 361193313 | 3124151 |
+| total |  | 7608 | 2432252 | 564184968 | 23456663 |
+
+<!-- token-stats:end -->

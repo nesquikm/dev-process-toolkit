@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.16.0] — 2026-12-02 — "Read Like Bash"
+
+### Added
+
+- A release checks the shipping milestone's traceability rows before it starts (STE-906). `/ship-milestone` refusal #5 runs `traceability_coverage.ts`, which compares the files each FR's commits touched with the files its matrix row names; a missing file refuses the release and names the one `--write` command that merges it into the row. An FR with no row, or a history the check cannot read, is reported and not graded, and the writer keeps a row's indentation, trailing bytes and cell layout.
+
+### Fixed
+
+- The deps and best-practices skills join the commit-producing list (STE-907). Their approval prompt counts as a commit site, both pages name the right gate module, and a new test fails when a skill folder is on no list.
+- A receipt call run through a heredoc, a substitution in an unquoted heredoc, or after a comment is explained as a run (STE-908). A mere mention still gets no near-miss sentence, and no decision changes.
+- A receipt call after a `cd` into the plugin-root variable names that variable (STE-909), and a relative front door behind it is read against the plugin root. Accept and refuse decisions are unchanged.
+- The commit, PR and outcome gates see runs that bash runs and that the shared reader missed (STE-910): a shell fed a heredoc, a substitution in an unquoted heredoc body, a quote inside a comment, and a partly quoted heredoc delimiter. A call inside a comment no longer counts, `>|` is a redirection rather than a pipe, and a shell fed a heredoc or a `-c` string nested past the reader's limit fails closed for every gate (a substitution nested that deep is still a gap, STE-913).
+
+Milestone M_ef060c, gates that read what bash runs.
+
+Total test count at release: 31480 tests, 0 failures, 0 errors.
+
 ## [3.15.0] — 2026-12-02 — "Trunk by Choice"
 
 ### Added
