@@ -417,3 +417,43 @@ describe("AC-STE-909.14 — gate_receipt.ts keeps the shared reader", () => {
 
 // AC-STE-909.15 (full `bun test` from plugins/dev-process-toolkit, 0 failures, skips
 // equal to the trunk baseline by name) is a suite-level gate, not a test here.
+
+// ===========================================================================
+// AC-STE-909.16 — the STE-909 sentence is qualified by the directory existing,
+// and the paragraph states the AC-STE-909.6 residual.
+// ===========================================================================
+
+describe("AC-STE-909.16 — the STE-909 sentence is conditional and states the residual", () => {
+  const doc = readFileSync(join(PLUGIN_ROOT, "docs", "hooks-reference.md"), "utf-8");
+  const paragraph = doc.split("\n").find((l) => l.includes("**A non-plain receipt call is named (STE-893).**")) ?? "";
+  // Sentences end at a period followed by blanks and a capital letter or a backtick.
+  const sentences = paragraph.split(/(?<=\.)\s+(?=[A-Z`])/);
+  const ste909 = sentences.filter((s) => s.includes("STE-909") && s.includes("CLAUDE_PLUGIN_ROOT"));
+
+  test("the STE-909 sentence names a relative door only when the directory exists when the hook reads it", () => {
+    expect({
+      paragraphFound: paragraph.length > 0,
+      sentenceFound: ste909.length === 1,
+      conditional: ste909.some((s) => s.includes("exists when the hook reads it")),
+    }).toEqual({ paragraphFound: true, sentenceFound: true, conditional: true });
+  });
+
+  test("the paragraph states the residual: behind a missing directory a relative front door cannot be identified and nothing is named", () => {
+    const residual = sentences.filter((s) => s.includes("cannot be identified"));
+    expect({
+      residualFound: residual.length >= 1,
+      relativeDoor: residual.length >= 1 && residual.every((s) => s.includes("relative front door")),
+      nothingIsNamed: residual.length >= 1 && residual.every((s) => s.includes("nothing is named")),
+    }).toEqual({ residualFound: true, relativeDoor: true, nothingIsNamed: true });
+  });
+
+  // An absolute door behind a missing directory is still named "variable" (AC-STE-909.6),
+  // so no sentence may claim the door behind a missing directory cannot be identified
+  // without saying the door is a relative one.
+  test("no sentence says a front door behind a missing directory cannot be identified without 'relative'", () => {
+    const overbroad = sentences.filter(
+      (s) => s.includes("missing") && s.includes("cannot be identified") && !s.includes("relative"),
+    );
+    expect(overbroad).toEqual([]);
+  });
+});
