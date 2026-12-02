@@ -368,6 +368,68 @@ const nestHeredoc = (depth: number, quoted: boolean, call: string): string => {
 };
 
 // ===========================================================================
+// Fix round 2 — AC-STE-910.28 to AC-STE-910.37: the shapes, with `{C}` standing
+// for the hidden call. Every one was run under /bin/bash 3.2 with a PATH-shim
+// git, gh and bun; `bashRuns` below is what bash did.
+// ===========================================================================
+
+/** AC-STE-910.28 — a case pattern's `)` after a quoted operator-like word. bash runs the call. */
+const CASE_PATTERN_SHAPES: readonly string[] = [
+  "case y in x|'>y'|y) bash 2>&1 -c '{C}';; esac",
+  "case y in '>y'|y) 2>/dev/null {C};; esac",
+  "case y in a|'<y'|y) bash <<'X' <&0\n{C}\nX\n;; esac",
+];
+
+/** AC-STE-910.29 — `>|` (noclobber override) is one redirection operator. bash runs the call. */
+const NOCLOBBER_SHAPES: readonly string[] = [">|o {C}", "2>|o {C}", ">| o {C}", "bash -c '>|o {C}'", ">|o bash <<'X'\n{C}\nX"];
+
+/** AC-STE-910.31 — every `o` and every `O` in an option cluster takes the next word. bash runs the call. */
+const OPTION_CLUSTER_SHAPES: readonly string[] = [
+  "bash -eO extglob -c '{C}'",
+  "bash -Oe extglob -c '{C}'",
+  "bash -euO extglob -c '{C}'",
+  "bash +eO extglob -c '{C}'",
+  "bash -Oc extglob '{C}'",
+  "bash -cO extglob '{C}'",
+  "bash -oO pipefail extglob -c '{C}'",
+  "bash -Oo extglob pipefail -c '{C}'",
+  "bash -eO extglob <<'X'\n{C}\nX",
+  "bash -euO extglob <<'X'\n{C}\nX",
+];
+
+/** AC-STE-910.32 — a long option after a short one: bash refuses both, so neither runs the call. */
+const REFUSED_LONG_OPTION_SHAPES: readonly string[] = ["bash -c --rcfile x '{C}'", "bash -e --rcfile x -c '{C}'"];
+
+/** AC-STE-910.32 — bash 3.2 leaves `\u` and `\U` undecoded in a `$'…'` delimiter: the body swallows the call. */
+const BASH32_UNDECODED_KEEPS_BODY: readonly string[] = [
+  "cat <<$'\\u0045OF'\nx\nEOF\n{C}",
+  "cat <<$'\\U00000045OF'\nx\nEOF\n{C}",
+];
+
+/** AC-STE-910.32 — the literal `\u0045OF` line terminates that delimiter, and bash runs the call. */
+const BASH32_UNDECODED_TERMINATES: readonly string[] = ["cat <<$'\\u0045OF'\nx\n\\u0045OF\n{C}"];
+
+/** AC-STE-910.34 — a backtick span inside a `$((` body span. bash runs the call. */
+const ARITH_BACKTICK_SHAPES: readonly string[] = ["cat <<EOF\n$((echo `echo ))`; {C}) )\nEOF"];
+
+/** AC-STE-910.35 — fd-0 self-duplications that leave a nested shell's heredoc stdin in place. bash runs the call. */
+const FD0_SELF_DUP_SHAPES: readonly string[] = [
+  "bash <<'X' <&0-\n{C}\nX",
+  "bash <<'X' 0<&0-\n{C}\nX",
+  "bash <<'X' <&00\n{C}\nX",
+  "bash <<'X' <&000\n{C}\nX",
+  "bash <<'X' 00<&0\n{C}\nX",
+  "bash <<'X' <& 00\n{C}\nX",
+];
+
+/** AC-STE-910.24 (amended) — a continued body line before the terminator keeps the call in the body. */
+const CONTINUED_BODY_SHAPE = "cat <<EOF\nline \\\nEOF\n{C}";
+
+/** AC-STE-910.37 — round-1 option-walk changes the round-1 table missed. */
+const ROUND1_REFUSED_ATTACHED_SHAPES: readonly string[] = ["bash -opipefail -c '{C}'", "bash -Oextglob -c '{C}'"];
+const ROUND1_C_THEN_O_SHAPES: readonly string[] = ["bash -c -O extglob '{C}'"];
+
+// ===========================================================================
 // AC-STE-910.13 — the CHANGED_VERDICTS table.
 //
 // Each row: the command, the reader, its value on main bce8fc80, its new value,
@@ -464,6 +526,58 @@ export const CHANGED_VERDICTS: readonly ChangedVerdict[] = [
     now: true,
     bashRuns: true,
   })),
+
+  // =========================================================================
+  // Fix round 2 — AC-STE-910.28 to AC-STE-910.37. Main is ede386e4 unless a row
+  // says otherwise; `bashRuns` is /bin/bash 3.2 with a PATH-shim git, gh and bun.
+  // =========================================================================
+  // AC-STE-910.28, .29, .31, .34, .35 — stricter: bash runs the call, ede386e4 read nothing.
+  ...READERS.flatMap((reader) =>
+    [
+      ...CASE_PATTERN_SHAPES,
+      ...NOCLOBBER_SHAPES,
+      ...OPTION_CLUSTER_SHAPES,
+      ...ARITH_BACKTICK_SHAPES,
+      // `00<&0` already holds at ede386e4, so it is no changed verdict.
+      ...FD0_SELF_DUP_SHAPES.filter((s) => !s.includes(" 00<&0")),
+    ].map((shape) => ({ command: fill(shape, callFor(reader)), reader, main: false, now: true, bashRuns: true })),
+  ),
+  // AC-STE-910.29 — `>|` between a program's own words.
+  { command: "git -C /s/b >|o commit -m x", reader: "commit", main: false, now: true, bashRuns: true },
+  // AC-STE-910.29 guards — bash writes a file named `git`, so nothing is committed. ede386e4 read a commit.
+  { command: "echo >| git commit -m x", reader: "commit", main: true, now: false, bashRuns: false },
+  { command: "echo hi >|git commit -m x", reader: "commit", main: true, now: false, bashRuns: false },
+  // AC-STE-910.30 — a redirection word between a program's own words is not argv.
+  { command: "git -C /s/b 2>&1 commit -m x", reader: "commit", main: false, now: true, bashRuns: true },
+  { command: "git 2>&1 -C /s/b commit -m x", reader: "commit", main: false, now: true, bashRuns: true },
+  { command: "git -C /s/b >o commit -m x", reader: "commit", main: false, now: true, bashRuns: true },
+  { command: "gh 2>&1 pr create --fill", reader: "pr", main: false, now: true, bashRuns: true },
+  { command: "gh pr 2>&1 create --fill", reader: "pr", main: false, now: true, bashRuns: true },
+  { command: `bun 2>&1 run ${DOOR} outcome gate-check`, reader: "outcome:gate-check", main: false, now: true, bashRuns: true },
+  { command: `bun run 2>&1 ${DOOR} outcome gate-check`, reader: "outcome:gate-check", main: false, now: true, bashRuns: true },
+  { command: `bun run ${DOOR} 2>&1 outcome gate-check`, reader: "outcome:gate-check", main: false, now: true, bashRuns: true },
+  // AC-STE-910.32 — looser: bash refuses a long option after a short one; ede386e4 read the call.
+  ...READERS.flatMap((reader) =>
+    REFUSED_LONG_OPTION_SHAPES.map((shape) => ({ command: fill(shape, callFor(reader)), reader, main: true, now: false, bashRuns: false })),
+  ),
+  // AC-STE-910.32 / AC-STE-910.37 — the bash 3.2 `$'\u…'` rows. Round 1 decoded `\u` and `\U`
+  // (ede386e4); 777c9c0c already agreed with bash, so the change these rows record is from ede386e4.
+  ...READERS.flatMap((reader) => [
+    ...BASH32_UNDECODED_KEEPS_BODY.map((shape) => ({ command: fill(shape, callFor(reader)), reader, main: true, now: false, bashRuns: false })),
+    ...BASH32_UNDECODED_TERMINATES.map((shape) => ({ command: fill(shape, callFor(reader)), reader, main: false, now: true, bashRuns: true })),
+  ]),
+  // AC-STE-910.37 — the round-1 changes the round-1 table missed. Main is 777c9c0c for these.
+  // The nine-level `bash <<'Dk'` rows, PR reader: 777c9c0c read nothing; bash runs the request.
+  { command: nestHeredoc(9, true, PR_CALL), reader: "pr", main: false, now: true, bashRuns: true },
+  { command: nestHeredoc(9, false, PR_CALL), reader: "pr", main: false, now: true, bashRuns: true },
+  ...READERS.flatMap((reader) => [
+    // The continued body line of AC-STE-910.24: 777c9c0c read the call; bash keeps it in the body.
+    { command: fill(CONTINUED_BODY_SHAPE, callFor(reader)), reader, main: true, now: false, bashRuns: false },
+    // An attached option argument: bash 3.2 refuses `-opipefail` and `-Oextglob`; 777c9c0c read the call.
+    ...ROUND1_REFUSED_ATTACHED_SHAPES.map((shape) => ({ command: fill(shape, callFor(reader)), reader, main: true, now: false, bashRuns: false })),
+    // `-O` after `-c`: 777c9c0c read nothing; bash runs the call.
+    ...ROUND1_C_THEN_O_SHAPES.map((shape) => ({ command: fill(shape, callFor(reader)), reader, main: false, now: true, bashRuns: true })),
+  ]),
 ];
 
 function readNow(row: ChangedVerdict): boolean | string | null {
@@ -935,5 +1049,213 @@ describe("AC-STE-910.25 — the STE-825 paragraph says which heredoc bodies are 
 
   test("it names STE-910", () => {
     expect(para.includes("STE-910")).toBe(true);
+  });
+});
+
+// ===========================================================================
+// Fix round 2 — AC-STE-910.28 to AC-STE-910.37.
+//
+// Every expected verdict is a literal: what /bin/bash 3.2 did with a PATH-shim
+// git, gh and bun in place of the call.
+// ===========================================================================
+
+describe("AC-STE-910.24 (amended) — a continued body line before the terminator keeps the call in the body", () => {
+  reviewRows([{ shape: CONTINUED_BODY_SHAPE, runs: false }]);
+});
+
+describe("AC-STE-910.28 — a case pattern's `)` resets the quoted-operator indexes with the words", () => {
+  for (const shape of CASE_PATTERN_SHAPES) {
+    const cmd = fill(shape, COMMIT_CALL);
+    test(`resolveCommitTarget: ${JSON.stringify(cmd)} → isCommit`, () => {
+      expect(commitOf(cmd).isCommit).toBe(true);
+    });
+  }
+});
+
+describe("AC-STE-910.29 — `>|` is one redirection operator, never a pipe", () => {
+  reviewRows(NOCLOBBER_SHAPES.map((shape) => ({ shape, runs: true })));
+
+  test("resolveCommitTarget: `git -C /s/b >|o commit -m x` → isCommit, repoRoot /s/b", () => {
+    const t = commitOf("git -C /s/b >|o commit -m x");
+    expect({ isCommit: t.isCommit, repoRoot: t.repoRoot }).toEqual({ isCommit: true, repoRoot: "/s/b" });
+  });
+
+  test("guard: `echo >| git commit -m x` (bash writes a file named git) → no commit", () => {
+    expect(commitOf("echo >| git commit -m x").isCommit).toBe(false);
+  });
+});
+
+/**
+ * AC-STE-910.30 — the 40-command benign corpus of the round-2 review. bash
+ * commits nothing and opens no request in any of them.
+ */
+const BENIGN_CORPUS: readonly string[] = [
+  "echo 2>&1",
+  "cat >file <<EOF\ngit commit -m x\nEOF",
+  "echo git commit -m x 2>&1",
+  "echo > git commit -m x",
+  "> git commit -m x",
+  "2> git commit -m x",
+  "cat <<< 'git commit -m x'",
+  "2>&1 echo git commit -m x",
+  "exec > log 2>&1",
+  "echo >| git commit -m x",
+  "echo hi >|git commit -m x",
+  "bash -c 'echo hi' > git",
+  "bash -O extglob -c 'echo git commit -m x'",
+  "bash -o pipefail -c 'ls | grep x'",
+  "bash --rcfile commit -c 'echo hi'",
+  "bash -O extglob script.sh",
+  "bash -euo pipefail script.sh",
+  "> 'git' commit -m x",
+  "x=1 > o echo hi",
+  "{ echo; } > o 2>&1",
+  "( cd /tmp ) 2>&1",
+  "if [ -f x ] 2>/dev/null; then echo; fi",
+  "while read l; do echo $l; done < file",
+  "for f in a; do echo 2>&1 git commit -m x; done",
+  "echo '2>&1' git commit -m x",
+  "printf '%s\\n' x >o 2>&1 && echo ok",
+  "gh pr view 2>&1",
+  "gh 2>&1 pr view",
+  "bun run x.ts 2>&1",
+  "2>&1 bun --version",
+  "> o < i cat",
+  "tee >(cat) </dev/null",
+  "bash -O extglob -c 'echo hi' commit",
+  "bash -euo pipefail -c 'echo hi' git commit",
+  "echo x | bash -o pipefail",
+  "bash -x <<'X'\necho git commit -m x\nX",
+  "/bin/bash --rcfile x <<'X'\necho hi\nX",
+  "cat <<'X' | bash -O extglob\ngit commit -m x\nX",
+  "echo hi >| out",
+  "ls 2>&1 | grep x",
+];
+
+describe("AC-STE-910.30 — a redirection word between a program's own words is not argv", () => {
+  for (const cmd of ["git -C /s/b 2>&1 commit -m x", "git 2>&1 -C /s/b commit -m x", "git -C /s/b >o commit -m x"]) {
+    test(`resolveCommitTarget: ${JSON.stringify(cmd)} → isCommit, repoRoot /s/b`, () => {
+      const t = commitOf(cmd);
+      expect({ isCommit: t.isCommit, repoRoot: t.repoRoot }).toEqual({ isCommit: true, repoRoot: "/s/b" });
+    });
+  }
+
+  for (const cmd of ["gh 2>&1 pr create --fill", "gh pr 2>&1 create --fill"]) {
+    test(`resolvePrTarget: ${JSON.stringify(cmd)} → isPr`, () => {
+      expect(prOf(cmd).isPr).toBe(true);
+    });
+  }
+
+  for (const shape of ["bun 2>&1 run {D} outcome gate-check", "bun run 2>&1 {D} outcome gate-check", "bun run {D} 2>&1 outcome gate-check"]) {
+    test(`namesGateOutcomeFor(gate-check): ${JSON.stringify(shape.replace("{D}", "<door>"))} → true`, () => {
+      expect(namesGateOutcomeFor(shape.replace("{D}", DOOR), gateSubject("gate-check"))).toBe(true);
+    });
+  }
+
+  describe("guards — a quoted redirection word, and a non-create request, stay non-calls", () => {
+    test("`git '2>&1' commit -m x` → no commit", () => {
+      expect(commitOf("git '2>&1' commit -m x").isCommit).toBe(false);
+    });
+    test("`gh 2>&1 pr view` → no request", () => {
+      expect(prOf("gh 2>&1 pr view").isPr).toBe(false);
+    });
+  });
+
+  describe("guards — the benign corpus names no commit and no request", () => {
+    for (const cmd of BENIGN_CORPUS) {
+      test(`${JSON.stringify(cmd)} → isCommit false, isPr false, no gate-check outcome`, () => {
+        expect({
+          isCommit: commitOf(cmd).isCommit,
+          isPr: prOf(cmd).isPr,
+          outcome: namesGateOutcomeFor(cmd, gateSubject("gate-check")),
+        }).toEqual({ isCommit: false, isPr: false, outcome: false });
+      });
+    }
+  });
+});
+
+describe("AC-STE-910.31 — every `o` and every `O` in an option cluster takes the next word, in order", () => {
+  reviewRows(OPTION_CLUSTER_SHAPES.map((shape) => ({ shape, runs: true })));
+});
+
+describe("AC-STE-910.32 — the option walk and `$'…'` delimiters follow bash 3.2", () => {
+  describe("a long option after a short one: bash refuses the call", () => {
+    reviewRows(REFUSED_LONG_OPTION_SHAPES.map((shape) => ({ shape, runs: false })));
+  });
+  describe("guard — a long option first still runs", () => {
+    reviewRows([{ shape: "bash --rcfile x -e -c '{C}'", runs: true }]);
+  });
+  describe("`\\u` and `\\U` stay undecoded in a `$'…'` delimiter", () => {
+    reviewRows([
+      ...BASH32_UNDECODED_KEEPS_BODY.map((shape) => ({ shape, runs: false })),
+      ...BASH32_UNDECODED_TERMINATES.map((shape) => ({ shape, runs: true })),
+    ]);
+  });
+});
+
+describe("AC-STE-910.33 — the continuation join and the `$((` scan are linear", () => {
+  const timed = (cmd: string): number => {
+    const t0 = performance.now();
+    shellInvocations(cmd, "/s/a", ROOTS);
+    return performance.now() - t0;
+  };
+
+  // Sizes where the quadratic code measured 1.3 s, 2.4 s and 4.8 s (ede386e4).
+  test("a 10 000-line heredoc whose lines each end in 21 backslashes reads in under 500 ms", () => {
+    const cmd = `cat <<EOF\n${`x${"\\".repeat(21)}\n`.repeat(10_000)}EOF\n${COMMIT_CALL}`;
+    expect(timed(cmd)).toBeLessThan(500);
+  });
+
+  test("a 40 000-line continued heredoc reads in under 500 ms", () => {
+    const cmd = `cat <<EOF\n${"a\\\n".repeat(40_000)}EOF\n${COMMIT_CALL}`;
+    expect(timed(cmd)).toBeLessThan(500);
+  });
+
+  test("a body holding 40 000 nested `$((` reads in under 500 ms", () => {
+    const cmd = `cat <<EOF\n${"$((".repeat(40_000)}1${"))".repeat(40_000)}\nEOF`;
+    expect(timed(cmd)).toBeLessThan(500);
+  });
+});
+
+describe("AC-STE-910.34 — the `$((` scan skips backtick and `$(…)` spans", () => {
+  reviewRows(ARITH_BACKTICK_SHAPES.map((shape) => ({ shape, runs: true, readers: ["commit"] as const })));
+  describe("guard — bash evaluates a `$(…)` span inside `$((` as arithmetic", () => {
+    reviewRows([{ shape: "cat <<EOF\n$((echo $(echo ))); {C}) )\nEOF", runs: false, readers: ["commit"] }]);
+  });
+  // A stray paren in a backtick body is that substitution's own error; bash still runs the
+  // command after it (checked on /bin/bash 3.2), so the reading stays balanced and placed.
+  describe("a stray paren inside a backtick body leaves the enclosing command balanced", () => {
+    reviewRows([
+      { shape: "echo `echo ))`; {C}", runs: true, readers: ["commit"] },
+      { shape: "echo `echo ((`; {C}", runs: true, readers: ["commit"] },
+    ]);
+  });
+});
+
+describe("AC-STE-910.35 — every fd-0 self-duplication leaves a nested shell's heredoc stdin in place", () => {
+  reviewRows(FD0_SELF_DUP_SHAPES.map((shape) => ({ shape, runs: true, readers: ["commit"] as const })));
+  describe("guard — a file on stdin replaces the heredoc", () => {
+    reviewRows([{ shape: "bash <<'X' <in.txt\n{C}\nX", runs: false, readers: ["commit"] }]);
+  });
+});
+
+describe("AC-STE-910.36 — the STE-825 paragraph's command-position definition names a leading redirection word", () => {
+  const para =
+    readFileSync(DOC, "utf8")
+      .split("\n")
+      .find((l) => l.includes("**A failed run refuses too (STE-825).**")) ?? "";
+  const from = para.indexOf("in command position");
+  const to = from < 0 ? -1 : para.indexOf("by any path", from);
+  const definition = to < 0 ? "" : para.slice(from, to);
+
+  test("CONTROL — the command-position definition is found and names the `VAR=value` prefixes", () => {
+    expect({ found: definition.length > 0, assignments: definition.includes("`VAR=value`") }).toEqual({
+      found: true,
+      assignments: true,
+    });
+  });
+
+  test("it names the leading redirection word `2>&1`", () => {
+    expect(definition.includes("`2>&1`")).toBe(true);
   });
 });

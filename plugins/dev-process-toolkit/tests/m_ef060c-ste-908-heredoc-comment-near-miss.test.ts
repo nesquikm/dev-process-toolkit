@@ -135,6 +135,39 @@ describe("AC-STE-908.10 — a shell named past an option argument or by an absol
 });
 
 // ===========================================================================
+// AC-STE-910.31 — a shell given an option cluster where `O` takes the next word
+// (`-eO extglob`), fed the receipt call as a heredoc script or a `-c` string, is
+// a near miss, as the single-option `-O extglob` rows above are.
+// ===========================================================================
+
+const OPTION_CLUSTER_ROWS: Array<{ label: string; command: string; expected: string }> = [
+  {
+    label: "bash -eO extglob fed a heredoc",
+    command: `bash -eO extglob <<'X'\nbun run ${D} gate-check ${ABS}\nX`,
+    expected: "redirection",
+  },
+  {
+    label: "bash -eO extglob -c",
+    command: `bash -eO extglob -c 'bun run ${D} gate-check ${ABS}'`,
+    expected: "shellBody",
+  },
+];
+
+describe("AC-STE-910.31 — a shell past an `O`-cluster option argument is a near miss", () => {
+  test("CONTROL — the single-option `bash -O extglob -c` form is a shellBody near miss", () => {
+    expect(gateReceiptNearMiss(`bash -O extglob -c 'bun run ${D} gate-check ${ABS}'`, GATE)).toBe("shellBody");
+  });
+  for (const row of OPTION_CLUSTER_ROWS) {
+    test(`${row.label} → ${row.expected} with no subject`, () => {
+      expect(gateReceiptNearMiss(row.command)).toBe(row.expected);
+    });
+    test(`${row.label} → ${row.expected} for the gate-check subject`, () => {
+      expect(gateReceiptNearMiss(row.command, GATE)).toBe(row.expected);
+    });
+  }
+});
+
+// ===========================================================================
 // AC-STE-908.2 — subject scoping holds for a heredoc run.
 // ===========================================================================
 

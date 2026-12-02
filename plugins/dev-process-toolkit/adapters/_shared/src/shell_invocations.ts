@@ -656,9 +656,10 @@ const ANSI_C_ESCAPES: Readonly<Record<string, string>> = {
 
 /**
  * Decode a `$'…'` span whose contents start at `command[from]`, the way bash
- * does: `\xHH`, `\nnn` (octal), `\uHHHH`, `\UHHHHHHHH`, `\cX` and the
- * single-character escapes. The text ends at a decoded NUL, where bash cuts
- * it, and an escape past U+10FFFF decodes to nothing. Returns the decoded
+ * 3.2 (`/bin/bash`) does: `\xHH`, `\nnn` (octal), `\cX` and the
+ * single-character escapes; `\u` and `\U` stay undecoded. The text ends at a
+ * decoded NUL, where bash cuts it, and an escape past U+10FFFF decodes to
+ * nothing. Returns the decoded
  * text and the index just past the closing `'`, or null when the quote is
  * never closed.
  */
@@ -686,8 +687,7 @@ function readAnsiC(command: string, from: number): { text: string; end: number }
       i = start + digits.length;
     };
     if (next === "x") numeric(/^[0-9a-fA-F]{1,2}/, i + 2, 16);
-    else if (next === "u") numeric(/^[0-9a-fA-F]{1,4}/, i + 2, 16);
-    else if (next === "U") numeric(/^[0-9a-fA-F]{1,8}/, i + 2, 16);
+    // bash 3.2 (`/bin/bash`) has no `\u` / `\U`: both stay as written, backslash included.
     else if (/[0-7]/.test(next)) numeric(/^[0-7]{1,3}/, i + 1, 8);
     else if (next === "c" && i + 2 < command.length) {
       text += String.fromCharCode((command.charCodeAt(i + 2) & 0x1f));
@@ -830,13 +830,20 @@ function skipHeredocBodies(
     const lines: string[] = [];
     while (pos < command.length) {
       let newline = command.indexOf("\n", pos);
-      let raw = newline === -1 ? command.slice(pos) : command.slice(pos, newline);
+      let physical = newline === -1 ? command.slice(pos) : command.slice(pos, newline);
       // An unquoted body joins a backslash-newline before the terminator test.
-      while (!quoted && newline !== -1 && /(^|[^\\])(\\\\)*\\$/.test(raw)) {
+      // The physical lines are collected and joined once; a line continues when
+      // ITS OWN trailing backslash run is odd (the part before it always ends in
+      // an even run, so this is the joined line's parity too).
+      const parts: string[] = [];
+      while (!quoted && newline !== -1 && endsInOddBackslashes(physical)) {
+        parts.push(physical.slice(0, -1));
         const following = command.indexOf("\n", newline + 1);
-        raw = raw.slice(0, -1) + (following === -1 ? command.slice(newline + 1) : command.slice(newline + 1, following));
+        physical = following === -1 ? command.slice(newline + 1) : command.slice(newline + 1, following);
         newline = following;
       }
+      parts.push(physical);
+      const raw = parts.join("");
       const line = stripTabs ? raw.replace(/^\t+/, "") : raw;
       pos = newline === -1 ? command.length : newline + 1;
       if (line === delimiter) break;
@@ -845,6 +852,13 @@ function skipHeredocBodies(
     heredoc.body = lines.join("\n");
   }
   return pos;
+}
+
+/** True when `line` ends in an odd run of backslashes: its last one escapes the newline. */
+function endsInOddBackslashes(line: string): boolean {
+  let k = line.length - 1;
+  while (k >= 0 && line[k] === "\\") k -= 1;
+  return (line.length - 1 - k) % 2 === 1;
 }
 
 /**
@@ -922,6 +936,11 @@ function lex(
   /** Where the current word's first quoted or escaped character sits, or -1. */
   let quotedAt = -1;
   let quotedOperator = new Set<number>();
+  /** Drop the words read so far, and the quoted-operator indexes that point into them. */
+  const clearWords = (): void => {
+    words = [];
+    quotedOperator = new Set();
+  };
   let quote: '"' | "'" | null = null;
   let depth = 0;
   let balanced = true;
@@ -959,11 +978,10 @@ function lex(
     if (words.length > 0 || subs.length > 0) {
       items.push({ kind: "segment", words, subs, caseArm: cases.length > 0, literal, quotedOperator, heredocs: opened });
     }
-    words = [];
+    clearWords();
     subs = [];
     opened = [];
     literal = new Set();
-    quotedOperator = new Set();
   };
   const endWord = (): void => {
     if (started && (quotedDollar || quotedTilde)) literal.add(word);
@@ -976,8 +994,7 @@ function lex(
       if (cases.length > 0 && word === "esac" && (words.length === 0 || inPattern())) {
         // `esac` closes the innermost case, whether it follows `;;` or ends the last arm.
         cases.pop();
-        words = [];
-        quotedOperator = new Set();
+        clearWords();
       } else {
         if (operatorQuoted) quotedOperator.add(words.length);
         words.push(word);
@@ -996,11 +1013,10 @@ function lex(
   const flush = (): void => {
     endWord();
     if (words.length > 0) items.push({ kind: "segment", words, subs, caseArm: cases.length > 0, literal, quotedOperator, heredocs: opened });
-    words = [];
+    clearWords();
     subs = [];
     opened = [];
     literal = new Set();
-    quotedOperator = new Set();
   };
 
   /**
@@ -1056,7 +1072,11 @@ function lex(
     }
     const end = Math.min(i + 1, src.length);
     const closed = i < src.length;
-    return { end, body: level + 1 > MAX_NESTING ? UNREAD : lex(body, 0, false, level + 1).lexed, closed };
+    if (level + 1 > MAX_NESTING) return { end, body: UNREAD, closed };
+    // A backtick body is parsed apart from the command around it: a stray `)`
+    // or `(` in it is that substitution's syntax error and leaves the
+    // enclosing scopes as they were, so it does not unbalance the command.
+    return { end, body: { ...lex(body, 0, false, level + 1).lexed, balanced: true }, closed };
   }
   /**
    * The substitutions an unquoted heredoc body runs: every `$(…)` and backtick
@@ -1073,13 +1093,15 @@ function lex(
    */
   const bodySubstitutions = (body: string): Lexed[] => {
     const found: Lexed[] = [];
+    /** Close index of each `(` already scanned (-1: never closed), shared across `$((` openers. */
+    const closes = new Map<number, number>();
     for (let j = 0; j < body.length; j += 1) {
       const c = body[j];
       if (c === "\\" || (c === "$" && body[j + 1] === "$")) {
         j += 1;
         continue;
       }
-      if (c === "$" && isArithmetic(body, j)) {
+      if (c === "$" && isArithmetic(body, j, closes)) {
         j += 2;
         continue;
       }
@@ -1094,13 +1116,26 @@ function lex(
   };
   /**
    * True when the `$((` at `body[at]` is arithmetic: the parenthesis closing
-   * its inner `(` is followed at once by `)`. Parentheses are counted with
-   * backslash escapes and '…' / "…" spans skipped, so a quoted `(` is text.
+   * its inner `(` (found by `closeOf`) is followed at once by `)`.
    */
-  function isArithmetic(body: string, at: number): boolean {
+  function isArithmetic(body: string, at: number, closes: Map<number, number>): boolean {
     if (body[at + 2] !== "(") return false;
-    let depth = 0;
-    for (let k = at + 2; k < body.length; k += 1) {
+    const close = closeOf(body, at + 2, closes);
+    return close !== -1 && body[close + 1] === ")";
+  }
+  /**
+   * The index of the `)` closing the `(` at `body[from]`, or -1 when none does.
+   * Backslash escapes and '…' / "…" / `…` spans are skipped, so a quoted `(`
+   * is text, and a `$(…)` span's parentheses balance on the same stack.
+   * One stack pass records the close of every `(` it meets in `closes`, and a
+   * `(` already recorded is jumped over, so nested `$((` openers scan the body
+   * once between them, not once each.
+   */
+  function closeOf(body: string, from: number, closes: Map<number, number>): number {
+    const known = closes.get(from);
+    if (known !== undefined) return known;
+    const stack: number[] = [];
+    for (let k = from; k < body.length; k += 1) {
       const c = body[k];
       if (c === "\\") k += 1;
       else if (c === "'" || c === '"') {
@@ -1108,10 +1143,24 @@ function lex(
         let q = k + 1;
         while (q < body.length && body[q] !== c) q += c === '"' && body[q] === "\\" ? 2 : 1;
         k = q;
-      } else if (c === "(") depth += 1;
-      else if (c === ")" && --depth === 0) return body[k + 1] === ")";
+      } else if (c === "`") {
+        // A backtick span is a command substitution: its parentheses are its own.
+        let q = k + 1;
+        while (q < body.length && body[q] !== "`") q += body[q] === "\\" ? 2 : 1;
+        k = q;
+      } else if (c === "(") {
+        const seen = closes.get(k);
+        if (seen === undefined) stack.push(k);
+        else if (seen === -1) break;
+        else k = seen;
+      } else if (c === ")") {
+        const open = stack.pop() as number;
+        closes.set(open, k);
+        if (stack.length === 0) return k;
+      }
     }
-    return false;
+    for (const open of stack) closes.set(open, -1);
+    return -1;
   }
 
   for (let i = start; i < text.length; i += 1) {
@@ -1207,7 +1256,7 @@ function lex(
     if (inPattern()) {
       if (ch === ")") {
         endWord();
-        words = [];
+        clearWords();
         cases[cases.length - 1] = "body";
       } else if (ch === "(" || ch === "|" || ch === ";" || /\s/.test(ch)) {
         endWord();
@@ -1299,6 +1348,12 @@ function lex(
         newList();
         continue;
       }
+    }
+    // `>|` (noclobber override) is one redirection operator, never a pipe: an
+    // unquoted `|` right after an unquoted `>` of this word joins the word.
+    if (ch === "|" && started && word.endsWith(">") && text[i - 1] === ">" && !endsInOddBackslashes(text.slice(0, i - 1))) {
+      word += ch;
+      continue;
     }
     if (ch === ";" || ch === "|" || ch === "\n") {
       flush();
@@ -1723,11 +1778,14 @@ function leadingRedirections(words: readonly string[], quotedOperator: ReadonlyS
 /** A redirection word on stdin (`<`, `0<file`, `<&3`, `<>f`, `<<<word`). */
 const STDIN_REDIRECTION = /^0?(?:<&|<>|<)/;
 
-/** `<&0` / `0<&0` duplicate fd 0 onto itself: stdin stays the heredoc. */
-const STDIN_SELF_DUP = /^0?<&0$/;
+/** `<&0`, `0<&0`, `<&00`, `00<&0`, `<&0-` duplicate (or move) fd 0 onto itself: stdin stays the heredoc. */
+const STDIN_SELF_DUP = /^0*<&0+-?$/;
 
-/** A bare `<&` / `0<&`: followed by the word `0` (`<& 0`), it too duplicates fd 0 onto itself. */
-const STDIN_BARE_DUP = /^0?<&$/;
+/** A bare `<&` / `0<&`: followed by a word `0`, `00` or `0-` (`<& 00`), it too duplicates fd 0 onto itself. */
+const STDIN_BARE_DUP = /^0*<&$/;
+
+/** The target word after a bare `<&` that names fd 0 itself. */
+const STDIN_BARE_DUP_TARGET = /^0+-?$/;
 
 /**
  * How a nested shell's options read: `-c` and `-s` seen, whether it only
@@ -1738,16 +1796,18 @@ interface ShellOptions {
   sawC: boolean;
   sawS: boolean;
   noRun: boolean;
+  /** bash refuses a `--long` option after a short one (`bash -c --rcfile x`) and runs nothing. */
+  refused: boolean;
   operand: number;
 }
 
 /**
  * Walk a nested shell's argv (`argv[0]` is the shell) the way it reads its
- * options: single-letter clusters (`-ec`, `+x`), each `o` of a cluster taking
- * the next word in order (`-o opt`, `+o opt`, `-euo pipefail`, `-oc opt
- * STRING`), `-O opt` / `+O opt` with their option name, `--rcfile FILE` /
- * `--init-file FILE` with their file, other
- * `--long` options, up to `--` or the first operand. Redirection words are not
+ * options: single-letter clusters (`-ec`, `+x`), each `o` and `O` of a
+ * cluster taking the next word in order (`-o opt`, `+O opt`, `-euo pipefail`,
+ * `-oc opt STRING`), `--rcfile FILE` / `--init-file FILE` with their file,
+ * other `--long` options, up to `--` or the first operand. A `--long` option
+ * after a short one is refused (`refused`, no operand), as bash refuses it. Redirection words are not
  * arguments at all — the outer shell consumes them — so an UNQUOTED fd-prefixed
  * or bare operator is skipped with its target (`2>&1`, `2>/dev/null`, `> out.txt`)
  * wherever it sits, and never read as an operand. Only an unquoted redirection
@@ -1758,6 +1818,7 @@ function readShellOptions(argv: readonly string[], quotedOperator: ReadonlySet<n
   let sawC = false;
   let sawS = false;
   let noRun = false;
+  let sawShort = false;
   let optionsDone = false;
   let i = 1;
   while (i < argv.length) {
@@ -1767,38 +1828,37 @@ function readShellOptions(argv: readonly string[], quotedOperator: ReadonlySet<n
       i += width;
       continue;
     }
-    if (optionsDone) return { sawC, sawS, noRun, operand: i };
+    if (optionsDone) return { sawC, sawS, noRun, refused: false, operand: i };
     if (a === "--") {
       optionsDone = true;
       i += 1;
       continue;
     }
-    if (a === "-O" || a === "+O") {
-      i += 2;
-      continue;
-    }
     if (/^[-+][A-Za-z]+$/.test(a)) {
+      sawShort = true;
       if (a.startsWith("-") && a.includes("c")) sawC = true;
       if (a.startsWith("-") && a.includes("s")) sawS = true;
       if (a.startsWith("-") && a.includes("n")) noRun = true;
-      // Each `o` in a cluster (`-o`, `+o`, `-euo`, `-oc`) takes the next word as its option name, in order.
-      const os = a.split("o").length - 1;
-      if (os > 0) {
-        for (let j = 1; j <= os; j += 1) if (a.startsWith("-") && argv[i + j] === "noexec") noRun = true;
-        i += 1 + os;
+      // Each `o` and each `O` in a cluster (`-o`, `+o`, `-euo`, `-eO`, `-oO`) takes the next word as its
+      // option name, in order; only a lowercase `o` can name `noexec`.
+      const takers = a.slice(1).replace(/[^oO]/g, "");
+      if (takers.length > 0) {
+        for (let j = 0; j < takers.length; j += 1) if (a.startsWith("-") && takers[j] === "o" && argv[i + 1 + j] === "noexec") noRun = true;
+        i += 1 + takers.length;
         continue;
       }
       i += 1;
       continue;
     }
     if (a.startsWith("--")) {
+      if (sawShort) return { sawC, sawS, noRun, refused: true, operand: -1 };
       if (a === "--version" || a === "--help") noRun = true;
       i += a === "--rcfile" || a === "--init-file" ? 2 : 1;
       continue;
     }
-    return { sawC, sawS, noRun, operand: i };
+    return { sawC, sawS, noRun, refused: false, operand: i };
   }
-  return { sawC, sawS, noRun, operand: -1 };
+  return { sawC, sawS, noRun, refused: false, operand: -1 };
 }
 
 /** A nested shell by name or by path (`bash`, `/bin/bash`): matched on its basename. */
@@ -1822,12 +1882,29 @@ function argvOperators(words: readonly string[], quotedOperator: ReadonlySet<num
   return new Set(argv.flatMap((w, k) => (texts.has(w) ? [k] : [])));
 }
 
+/** `argv` with each unquoted redirection word, and a bare operator's target, dropped. */
+function withoutRedirections(argv: readonly string[], quotedOperator: ReadonlySet<number>): string[] {
+  const kept: string[] = [];
+  let k = 0;
+  while (k < argv.length) {
+    const width = redirectionWidth(argv, k, quotedOperator);
+    if (width > 0) {
+      k += width;
+      continue;
+    }
+    kept.push(argv[k] as string);
+    k += 1;
+  }
+  return kept;
+}
+
 function nestedString(argv: readonly string[], quotedOperator: ReadonlySet<number>): NestedString | null {
   const argv0 = argv[0] as string;
   if (argv0 === "eval") {
     return argv.length > 1 ? { text: argv.slice(1).join(" "), inPlace: true } : null;
   }
   if (!isNestedShell(argv0)) return null;
+  // A refused option list reports no operand, so it falls to the `operand === -1` test.
   const { sawC, operand } = readShellOptions(argv, quotedOperator);
   if (!sawC || operand === -1) return null;
   return { text: argv[operand] as string, inPlace: false };
@@ -1854,9 +1931,9 @@ function heredocScript(
   if (!isNestedShell(argv[0] as string) || unplaced?.by === "xargs") return null;
   const last = heredocs[heredocs.length - 1];
   if (last === undefined || last.body === null) return null;
-  if (words.some((w, k) => k >= last.word && !quotedOperator.has(k) && STDIN_REDIRECTION.test(w) && !STDIN_SELF_DUP.test(w) && !(STDIN_BARE_DUP.test(w) && words[k + 1] === "0"))) return null;
-  const { sawC, sawS, noRun, operand } = readShellOptions(argv, argvOperators(words, quotedOperator, argv));
-  if (sawC || noRun || (operand !== -1 && !sawS)) return null;
+  if (words.some((w, k) => k >= last.word && !quotedOperator.has(k) && STDIN_REDIRECTION.test(w) && !STDIN_SELF_DUP.test(w) && !(STDIN_BARE_DUP.test(w) && STDIN_BARE_DUP_TARGET.test(words[k + 1] ?? "")))) return null;
+  const { sawC, sawS, noRun, refused, operand } = readShellOptions(argv, argvOperators(words, quotedOperator, argv));
+  if (sawC || noRun || refused || (operand !== -1 && !sawS)) return null;
   return last;
 }
 
@@ -1951,7 +2028,12 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
       ? stripWrappers(words, shiftOperators(item.quotedOperator, skip))
       : [{ argv: words.slice(), wrappers: [], chdirs: [], assignments: [], unplaced: null }];
     for (const stripped of strippedList) {
-      const { argv } = stripped;
+      const { argv: raw } = stripped;
+      const operators = argvOperators(item.words, item.quotedOperator, raw);
+      // Redirection words between a program's own words (`git 2>&1 commit`)
+      // are not argv: every reader below sees them dropped. The nested-shell
+      // option walk reads `raw`, as it skips redirections itself.
+      const argv = withoutRedirections(raw, operators);
       const unplaced = carrier.unplaced ?? stripped.unplaced;
       const wrappers = [...carrier.chain, ...stripped.wrappers];
 
@@ -1973,7 +2055,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
         continue;
       }
 
-      const nested = rules.nestedShells ? nestedString(argv, argvOperators(item.words, item.quotedOperator, argv)) : null;
+      const nested = rules.nestedShells ? nestedString(raw, operators) : null;
       if (nested !== null) {
         const carried: Carrier = { level: down, chain: [...wrappers, argv[0] as string], caseArm, unplaced };
         // A child shell (`sh -c`) sees only exported variables; a string the
@@ -1998,7 +2080,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
       // the child unexpanded, so it sees only exported variables.
       const script =
         rules.nestedShells && nested === null
-          ? heredocScript(argv, item.words, item.heredocs, item.quotedOperator, stripped.unplaced)
+          ? heredocScript(raw, item.words, item.heredocs, item.quotedOperator, stripped.unplaced)
           : null;
       if (script !== null) {
         const carried: Carrier = { level: down, chain: [...wrappers, argv[0] as string], caseArm, unplaced };
