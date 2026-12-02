@@ -190,6 +190,38 @@ All refusals carry the three-line shape: one-line verdict / `Remedy: <action>` /
 4. `/docs <flag> failed; cannot proceed with release` — `<flag>` names which of the two step-5 invocations failed
 5. `M<N> spans a sibling that still holds active work — <sibling> is busy: <count> active FRs (<id> in <source>; …)`, or `M<N> spans a sibling that cannot be proved idle — <sibling> at <path> is <state>: <reason>` — the skill's pre-flight refusal #4; its states are in the decision matrix above
 
+## Refusal #5 traceability coverage
+
+Refusal #5 checks that the Traceability Matrix keeps up with fix rounds. It grades only the milestone being shipped. It reads each fix commit after that milestone's archive commit whose `Refs:` line names one of the milestone's FRs. Every file such a commit touched must appear in a Traceability Matrix row of one of those FRs.
+
+Some files are never graded: anything under `specs/`, `CHANGELOG.md`, deleted files, and files absent from the graded tree.
+
+A commit that names several FRs needs its file in at least one of those FRs' rows. It does not need a row in each.
+
+With gaps, the CLI exits 1 and stderr is exactly three lines. The first line is the verdict:
+
+```
+/ship-milestone: traceability rows miss fix-round files: <frId> <file> (<sha8>); …
+Remedy: run traceability_coverage.ts <root> M<N> --write, then commit specs/requirements.md alone and re-run /ship-milestone
+Context: milestone=M<N>, archive=<sha8>, gaps=<count>, skill=ship-milestone
+```
+
+Each gap is named as `<frId> <file> (<sha8>)`, with every commit that touched the file listed inside the parentheses. This verdict is refusal #5's own; the `## Refusal summary` list above does not include it, and keeps its five verdicts.
+
+The remedy is the same command with `--write`. It adds the missing files to the matrix rows. The remedy commit stages `specs/requirements.md` alone.
+
+Exit 0 lets the release continue. Two kinds of stdout line can come with it. When the check cannot grade, it prints `traceability: not graded (<reason>)`, where the reason is one of:
+
+- `no-archive-commit` — no archive commit for the milestone was found.
+- `no-requirements-file` — `specs/requirements.md` does not exist.
+- `no-matrix-heading` — `specs/requirements.md` has no Traceability Matrix heading.
+- `shallow-history` — the clone is shallow, so the history cannot be read in full.
+- `not-repo-root` — the project root is not the repository root.
+
+When any FR of the milestone has no matrix row at all, it prints `traceability: no row for <ids> (not graded)`. Those FRs are skipped, not refused.
+
+The check has limits. Fix commits made after the release commit are not graded. Squash-merged histories are not graded either, because the fix commits no longer exist on their own.
+
 ## `## Release Files` block schema
 
 `/ship-milestone` reads the `release.files` key from the host project's `specs/settings.yaml` (legacy home: a `## Release Files` block in `CLAUDE.md`) and bumps every listed file by its `kind`. The block is the single source of truth for which paths get rewritten on a release — no path is hard-coded in the skill body. Parser + per-kind bump helpers live in `adapters/_shared/src/release_config.ts`.

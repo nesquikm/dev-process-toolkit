@@ -1348,21 +1348,54 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     return { text: [...lines.slice(0, start), ...lines.slice(start + 2)].join("\n"), region: lines.slice(start, start + 2), error: null };
   }
 
-  /** The live text with the three admitted regions above step 9 stripped: base coordinates through step 9. */
-  function shipAboveBase(text: string): string {
-    return stripAdmittedFrontDoorBullets(stripAdmittedUnversioned(stripAdmittedExternal(text).text).text).text;
+  // RULING (STE-906, M_ef060c, operator 2026-12-02): "lets fix all findings/follow-ups -- drive them to release too".
+  // The FIFTH admitted new region is pre-flight refusal #5 (AC-STE-906.13): exactly two
+  // lines, the paragraph below byte for byte and its blank-line terminator, sitting after
+  // the whole #4 block (a blank line before it) and directly before `## Flow`. It is a
+  // NAMED hunk, not a criterion: it must occur exactly once, it is stripped whole FIRST,
+  // and the rest of the file must still line up with SHIP_KICKOFF on SHIP_PERMITTED. A
+  // duplicate, a moved region, a glued line or one changed byte is refused.
+  const SHIP_TRACEABILITY_MARKER = "5. **Traceability rows miss fix-round files**";
+  const SHIP_TRACEABILITY_PARAGRAPH =
+    "5. **Traceability rows miss fix-round files**. Run `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/spec_archive/traceability_coverage.ts <projectRoot> <milestone>`. It grades only this milestone: each file that a fix commit after the archive commit touched, under a `Refs:` line naming one of its FRs, must appear in one of those FRs' Traceability Matrix rows. Exit 1 ⇒ refuse with its stderr verbatim; the remedy is the same command with `--write`, then a commit of `specs/requirements.md` alone. Exit 0 ⇒ continue, including after its `not graded` and `no row` lines.";
+  const SHIP_FLOW_HEADING = "## Flow";
+  const SHIP_REFUSAL_4_MARKER = "4. **Sibling not provably idle**";
+
+  /** Strip the admitted refusal #5 hunk; `error` names why the region is not the admitted one. */
+  function stripAdmittedTraceability(text: string): { text: string; region: string[]; error: string | null } {
+    const lines = text.split("\n");
+    const starts = lines.flatMap((l, i) => (l.startsWith(SHIP_TRACEABILITY_MARKER) ? [i] : []));
+    if (starts.length === 0) return { text, region: [], error: null };
+    if (starts.length > 1) return { text, region: [], error: "Traceability paragraph occurs twice" };
+    const start = starts[0]!;
+    if (lines[start] !== SHIP_TRACEABILITY_PARAGRAPH) return { text, region: [], error: "Traceability paragraph is not the admitted bytes" };
+    const four = lines.findIndex((l) => l.startsWith(SHIP_REFUSAL_4_MARKER));
+    if (four === -1 || four > start) return { text, region: [], error: "Traceability paragraph does not sit after refusal #4" };
+    if (lines[start - 1] !== "")
+      return { text, region: [], error: `Traceability region does not follow a blank line (previous: ${JSON.stringify(lines[start - 1] ?? "<bof>")})` };
+    if (lines[start + 1] !== "" || lines[start + 2] !== SHIP_FLOW_HEADING)
+      return { text, region: [], error: `Traceability region is not paragraph + blank line directly before ## Flow (next: ${JSON.stringify(lines[start + 1] ?? "<eof>")})` };
+    return { text: [...lines.slice(0, start), ...lines.slice(start + 2)].join("\n"), region: lines.slice(start, start + 2), error: null };
   }
 
-  /** The number of admitted lines above step 9 in `text` (External + Unversioned + front-door bullets). */
+  /** The live text with the four admitted regions above step 9 stripped: base coordinates through step 9. */
+  function shipAboveBase(text: string): string {
+    return stripAdmittedFrontDoorBullets(stripAdmittedUnversioned(stripAdmittedExternal(stripAdmittedTraceability(text).text).text).text).text;
+  }
+
+  /** The number of admitted lines above step 9 in `text` (refusal #5 + External + Unversioned + front-door bullets). */
   function shipAdmittedAbove(text: string): number {
-    const e = stripAdmittedExternal(text);
+    const t = stripAdmittedTraceability(text);
+    const e = stripAdmittedExternal(t.text);
     const u = stripAdmittedUnversioned(e.text);
-    return e.region.length + u.region.length + stripAdmittedFrontDoorBullets(u.text).region.length;
+    return t.region.length + e.region.length + u.region.length + stripAdmittedFrontDoorBullets(u.text).region.length;
   }
 
   /** The ship guard: every admitted hunk stripped, then line-for-line on SHIP_PERMITTED. */
   function shipDrift(before: string, after: string): string[] {
-    const e = stripAdmittedExternal(after);
+    const t = stripAdmittedTraceability(after);
+    if (t.error) return [t.error];
+    const e = stripAdmittedExternal(t.text);
     if (e.error) return [e.error];
     const u = stripAdmittedUnversioned(e.text);
     if (u.error) return [u.error];
@@ -1596,6 +1629,56 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     // Front-door bullets: the pair moved away from the Footers bullet.
     const fdMoved = [...lines.slice(0, b), ...lines.slice(b + 2, ten), lines[b]!, lines[b + 1]!, ...lines.slice(ten)];
     expect(shipDrift(then, fdMoved.join("\n"))).toHaveLength(1);
+  });
+
+  /** The live skill with the STE-906 refusal #5 region present: synthesised directly before ## Flow where it has not landed yet. */
+  function withSte906Region(text: string): string[] {
+    const ls = text.split("\n");
+    if (ls.includes(SHIP_TRACEABILITY_PARAGRAPH)) return ls;
+    const flow = ls.indexOf(SHIP_FLOW_HEADING);
+    return [...ls.slice(0, flow), SHIP_TRACEABILITY_PARAGRAPH, "", ...ls.slice(flow)];
+  }
+
+  test("AC-STE-906.14 — the live skill carries refusal #5, admitted whole directly before ## Flow, and the freeze still holds", () => {
+    const now = readFileSync(join(REPO, SHIP), "utf-8");
+    const then = shipKickoff(SHIP);
+    expect(then.includes(SHIP_TRACEABILITY_MARKER), "the base has no refusal #5").toBe(false);
+    const t = stripAdmittedTraceability(now);
+    expect(t.error).toBeNull();
+    expect(t.region, "the region is the paragraph + its blank line").toEqual([SHIP_TRACEABILITY_PARAGRAPH, ""]);
+    const ls = now.split("\n");
+    expect(ls[ls.indexOf(SHIP_TRACEABILITY_PARAGRAPH) + 2]).toBe(SHIP_FLOW_HEADING);
+    expect(shipDrift(then, now)).toEqual([]);
+  });
+
+  test("NEGATIVE CONTROL — STE-906: the refusal #5 region admits nothing beyond itself", () => {
+    const then = shipKickoff(SHIP);
+    // Synthesised from the live file, so the controls hold whether or not the region has landed yet.
+    const lines = withSte906Region(withSte887Regions(readFileSync(join(REPO, SHIP), "utf-8")).join("\n"));
+    const p = lines.indexOf(SHIP_TRACEABILITY_PARAGRAPH);
+    const four = lines.findIndex((l) => l.startsWith(SHIP_REFUSAL_4_MARKER));
+    const ten = lines.indexOf(SHIP_10_HEADING);
+    expect(p, "control: the paragraph is present").toBeGreaterThan(four);
+    expect(four, "control: refusal #4 is present").toBeGreaterThan(0);
+    // (positive) the region in place is admitted.
+    expect(shipDrift(then, lines.join("\n"))).toEqual([]);
+    // The paragraph twice.
+    const twice = [...lines.slice(0, ten), SHIP_TRACEABILITY_PARAGRAPH, "", ...lines.slice(ten)];
+    expect(shipDrift(then, twice.join("\n"))).toEqual(["Traceability paragraph occurs twice"]);
+    // The paragraph moved before the #4 item.
+    const without = [...lines.slice(0, p), ...lines.slice(p + 2)];
+    const moved = [...without.slice(0, four), SHIP_TRACEABILITY_PARAGRAPH, "", ...without.slice(four)];
+    expect(moved.indexOf(SHIP_TRACEABILITY_PARAGRAPH), "control: the paragraph now sits above #4").toBeLessThan(moved.findIndex((l) => l.startsWith(SHIP_REFUSAL_4_MARKER)));
+    expect(shipDrift(then, moved.join("\n"))).toHaveLength(1);
+    // A stray line glued after it.
+    const glued = [...lines.slice(0, p + 1), "a stray line", ...lines.slice(p + 1)];
+    expect(shipDrift(then, glued.join("\n"))).toHaveLength(1);
+    // One changed byte in it.
+    const changed = [...lines];
+    changed[p] = SHIP_TRACEABILITY_PARAGRAPH.replace("alone.", "alone!");
+    expect(changed[p], "control: exactly one byte differs").not.toBe(SHIP_TRACEABILITY_PARAGRAPH);
+    expect(changed[p]!.length).toBe(SHIP_TRACEABILITY_PARAGRAPH.length);
+    expect(shipDrift(then, changed.join("\n"))).toHaveLength(1);
   });
 
   // RULING (STE-691, M_7a948e, operator 2026-10-21 — the same ruling as STE-689

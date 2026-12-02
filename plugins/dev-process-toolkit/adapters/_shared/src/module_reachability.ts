@@ -447,6 +447,19 @@ export interface UnreachablePinMove {
  */
 export const ORDERED_UNREACHABLE_PIN_LEDGER: readonly UnreachablePinMove[] = [
   {
+    value: 52,
+    commit: "uncommitted",
+    rationale:
+      "STE-906: the traceability coverage front door `traceability_coverage.ts` " +
+      "(which has a front door) imports `append_traceability_row.ts` and " +
+      "`ac_prefix.ts`, so both became reachable and their ordered references " +
+      "(`skills/implement/SKILL.md` and `skills/spec-write/SKILL.md`) stopped " +
+      "naming a module nothing runnable reaches. Exactly those two left the set " +
+      "and none entered it. Measured by the awaited `runModuleReachabilityProbe` " +
+      "(54 -> 52, diffed record by record against a checkout of b38f3e0f), not " +
+      "carried from the FR.",
+  },
+  {
     value: 54,
     commit: "868007b",
     rationale:
