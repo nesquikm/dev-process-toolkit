@@ -1350,8 +1350,9 @@ function lex(
       }
     }
     // `>|` (noclobber override) is one redirection operator, never a pipe: an
-    // unquoted `|` right after an unquoted `>` of this word joins the word.
-    if (ch === "|" && started && word.endsWith(">") && text[i - 1] === ">" && !endsInOddBackslashes(text.slice(0, i - 1))) {
+    // unquoted `|` right after an unquoted `>` of this word joins the word, unless
+    // that `>` follows a `<`, `>` or `&`: `>>|`, `<>|` and `&>|` are bash syntax errors.
+    if (ch === "|" && started && word.endsWith(">") && !/[<>&]$/.test(word.slice(0, -1)) && text[i - 1] === ">" && !endsInOddBackslashes(text.slice(0, i - 1))) {
       word += ch;
       continue;
     }
@@ -1873,13 +1874,36 @@ function isNestedShell(word: string): boolean {
  * unplaced wrapper rebuilt falls back to matching word text.
  */
 function argvOperators(words: readonly string[], quotedOperator: ReadonlySet<number>, argv: readonly string[]): Set<number> {
-  for (let start = words.length - argv.length; start >= 0; start--) {
-    if (argv.every((w, k) => words[start + k] === w)) {
-      return new Set([...quotedOperator].filter((i) => i >= start && i < start + argv.length).map((i) => i - start));
-    }
+  const start = lastRunStart(words, argv);
+  if (start >= 0) {
+    return new Set([...quotedOperator].filter((i) => i >= start && i < start + argv.length).map((i) => i - start));
   }
   const texts = new Set([...quotedOperator].map((i) => words[i]));
   return new Set(argv.flatMap((w, k) => (texts.has(w) ? [k] : [])));
+}
+
+/**
+ * Where the last run of `words` equal to `run` starts, or -1: Knuth–Morris–Pratt,
+ * linear in both lengths, where trying every start is quadratic on repeated words.
+ */
+function lastRunStart(words: readonly string[], run: readonly string[]): number {
+  if (run.length === 0) return words.length;
+  const fail = new Array<number>(run.length).fill(0);
+  for (let k = 1, m = 0; k < run.length; k++) {
+    while (m > 0 && run[k] !== run[m]) m = fail[m - 1]!;
+    if (run[k] === run[m]) m++;
+    fail[k] = m;
+  }
+  let last = -1;
+  for (let i = 0, m = 0; i < words.length; i++) {
+    while (m > 0 && words[i] !== run[m]) m = fail[m - 1]!;
+    if (words[i] === run[m]) m++;
+    if (m === run.length) {
+      last = i - run.length + 1;
+      m = fail[m - 1]!;
+    }
+  }
+  return last;
 }
 
 /** `argv` with each unquoted redirection word, and a bare operator's target, dropped. */

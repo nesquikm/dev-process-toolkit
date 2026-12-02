@@ -365,7 +365,8 @@ export function runsGateOutcome(command: string): boolean {
  * as possibly `bun` and fails closed (fix round 7). A command that only reads
  * or greps the file names no outcome call either (fix round 3 audit: `sed …
  * gate_receipt.ts | grep outcome` held every commit). A command the reader throws
- * on fails closed, as a call for every gate.
+ * on fails closed, as a call for every gate, and so does a segment whose nested
+ * string or heredoc script lies past the reader's nesting limit (AC-STE-910.40).
  */
 function outcomeSkillWords(command: string): Array<string | null> {
   const door = basename(OWN_FRONT_DOOR);
@@ -380,7 +381,13 @@ function outcomeSkillWords(command: string): Array<string | null> {
   // A program word built by an expansion (`$…`, a backtick) cannot be read, so it may be `bun`.
   const mayBeBun = (w: string | undefined): boolean =>
     argv0Is(w, "bun") || (w !== undefined && /[$`]/.test(w));
-  for (const { argv } of invocations) {
+  for (const { argv, nestingExceeded } of invocations) {
+    // A nested string or heredoc script past MAX_NESTING went unread: it may hold
+    // a call, so it fails closed as one that names no gate (AC-STE-910.40).
+    if (nestingExceeded) {
+      found.push(null);
+      continue;
+    }
     // `bun` in command position by any path, optional flags, an optional `run`, optional flags, the door.
     if (!mayBeBun(argv[0])) continue;
     let at = 1;

@@ -367,6 +367,13 @@ const nestHeredoc = (depth: number, quoted: boolean, call: string): string => {
   return s;
 };
 
+/** AC-STE-910.40 — `call` wrapped in `depth` nested `bash -c '…'` levels. */
+const nestDashC = (depth: number, call: string): string => {
+  let s = call;
+  for (let k = 0; k < depth; k++) s = `bash -c '${s.replaceAll("'", "'\\''")}'`;
+  return s;
+};
+
 // ===========================================================================
 // Fix round 2 — AC-STE-910.28 to AC-STE-910.37: the shapes, with `{C}` standing
 // for the hidden call. Every one was run under /bin/bash 3.2 with a PATH-shim
@@ -577,6 +584,15 @@ export const CHANGED_VERDICTS: readonly ChangedVerdict[] = [
     ...ROUND1_REFUSED_ATTACHED_SHAPES.map((shape) => ({ command: fill(shape, callFor(reader)), reader, main: true, now: false, bashRuns: false })),
     // `-O` after `-c`: 777c9c0c read nothing; bash runs the call.
     ...ROUND1_C_THEN_O_SHAPES.map((shape) => ({ command: fill(shape, callFor(reader)), reader, main: false, now: true, bashRuns: true })),
+  ]),
+  // AC-STE-910.38 changes no verdict from main bce8fc80: `>>|`, `<>|` and `&>|` read nothing
+  // there and at ede386e4 alike, so restoring that verdict adds no row.
+  // AC-STE-910.40 — an outcome call nested past MAX_NESTING fails closed. Main bce8fc80 read
+  // nothing at nine levels; /bin/bash 3.2 runs the call through all nine (PATH-shim bun).
+  ...SKILL_WORDS.flatMap((s) => [
+    { command: nestHeredoc(9, true, outcomeCall(s)), reader: `outcome:${s}` as Reader, main: false, now: true, bashRuns: true },
+    { command: nestHeredoc(9, false, outcomeCall(s)), reader: `outcome:${s}` as Reader, main: false, now: true, bashRuns: true },
+    { command: nestDashC(9, outcomeCall(s)), reader: `outcome:${s}` as Reader, main: false, now: true, bashRuns: true },
   ]),
 ];
 
@@ -1258,4 +1274,78 @@ describe("AC-STE-910.36 — the STE-825 paragraph's command-position definition 
   test("it names the leading redirection word `2>&1`", () => {
     expect(definition.includes("`2>&1`")).toBe(true);
   });
+});
+
+// ===========================================================================
+// Fix round 3 — AC-STE-910.38 to AC-STE-910.40.
+// ===========================================================================
+
+describe("AC-STE-910.38 — only an exact `>` or `N>` joins a following `|` into `>|`", () => {
+  // `>>|`, `<>|` and `&>|` are bash syntax errors (checked on /bin/bash 3.2), so bash runs
+  // nothing. ede386e4 read no call in any of these, for every reader below.
+  describe("the operator between a program's own words: no call", () => {
+    for (const op of [">>", "<>", "&>"]) {
+      test(`resolveCommitTarget: ${JSON.stringify(`git -C /s/b ${op}|o commit -m x`)} → isCommit false`, () => {
+        expect(commitOf(`git -C /s/b ${op}|o commit -m x`).isCommit).toBe(false);
+      });
+      test(`resolvePrTarget: ${JSON.stringify(`gh pr ${op}|o create --fill`)} → isPr false`, () => {
+        expect(prOf(`gh pr ${op}|o create --fill`).isPr).toBe(false);
+      });
+      test(`namesGateOutcomeFor(gate-check): ${JSON.stringify(`bun run <door> ${op}|o outcome gate-check`)} → false`, () => {
+        expect(namesGateOutcomeFor(`bun run ${DOOR} ${op}|o outcome gate-check`, gateSubject("gate-check"))).toBe(false);
+      });
+    }
+  });
+
+  describe("the operator before the command name: no call", () => {
+    reviewRows([">>|o {C}", "<>|o {C}", "&>|o {C}"].map((shape) => ({ shape, runs: false })));
+  });
+
+  describe("guard — `2>|o C` and `>|o C` stay calls", () => {
+    reviewRows(["2>|o {C}", ">|o {C}"].map((shape) => ({ shape, runs: true })));
+  });
+});
+
+describe("AC-STE-910.39 — re-indexing quoted-operator indexes onto an argv is linear", () => {
+  const cmd = `find . -exec ${"a ".repeat(40_000)}{} + ${"a ".repeat(40_000)}`;
+
+  // 96f7614e measured about 850 ms here; main bce8fc80 about 11 ms with the same verdict.
+  test("`find . -exec a…{} + a…` (40 000 words each side) reads in under 500 ms", () => {
+    const t0 = performance.now();
+    commitOf(cmd);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  test("its verdict is unchanged: no commit, no target", () => {
+    const t = commitOf(cmd);
+    expect({ isCommit: t.isCommit, repoRoot: t.repoRoot }).toEqual({ isCommit: false, repoRoot: null });
+  });
+});
+
+describe("AC-STE-910.40 — the outcome reader fails closed past MAX_NESTING", () => {
+  const OTHER: Record<(typeof SKILL_WORDS)[number], (typeof SKILL_WORDS)[number]> = {
+    "gate-check": "tdd",
+    tdd: "spec-review",
+    "spec-review": "gate-check",
+  };
+  const wraps: Array<[string, (depth: number, call: string) => string]> = [
+    ["bash <<'Dk'", (d, c) => nestHeredoc(d, true, c)],
+    ["bash <<Dk", (d, c) => nestHeredoc(d, false, c)],
+    ["bash -c", nestDashC],
+  ];
+
+  for (const s of SKILL_WORDS) {
+    for (const [name, wrap] of wraps) {
+      test(`${s}: 9 nested \`${name}\` levels → namesGateOutcomeFor(${s}) true`, () => {
+        expect(namesGateOutcomeFor(wrap(9, outcomeCall(s)), gateSubject(s))).toBe(true);
+      });
+      test(`${s}: 8 nested \`${name}\` levels → names ${s}, not ${OTHER[s]}`, () => {
+        const cmd = wrap(8, outcomeCall(s));
+        expect({
+          own: namesGateOutcomeFor(cmd, gateSubject(s)),
+          other: namesGateOutcomeFor(cmd, gateSubject(OTHER[s])),
+        }).toEqual({ own: true, other: false });
+      });
+    }
+  }
 });
