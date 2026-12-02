@@ -323,8 +323,10 @@ export function runsGateOutcome(command: string): boolean {
  * path, anywhere in the command, a compound included: empty when no such segment
  * exists, a `null` entry where nothing follows `outcome`. Segments come from the
  * shared quote- and heredoc-aware reader (`shellInvocations`), so `bun` counts
- * only in command position: a quoted string, a commit message or a heredoc body
- * that quotes the call is never one (fix round 5, RD2). A program word built by
+ * only in command position: a quoted string, a commit message, a comment or a
+ * heredoc body that only quotes the call is never one (fix round 5, RD2), while a
+ * call run from a heredoc fed to a shell, or from a substitution in an unquoted
+ * heredoc body, is one, as bash runs it (STE-910). A program word built by
  * an expansion (`$BUN`, `$(which bun)`, a backtick) cannot be read, so it is taken
  * as possibly `bun` and fails closed (fix round 7). A command that only reads
  * or greps the file names no outcome call either (fix round 3 audit: `sed …

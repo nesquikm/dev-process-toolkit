@@ -327,10 +327,10 @@ describe("AC-STE-902.5 — the near miss stays scoped to the refusing gate", () 
 });
 
 // ===========================================================================
-// AC-STE-902.6 — the intended widenings and the accepted loss.
+// AC-STE-902.6 — the intended widenings, and the two former losses STE-910 now reads.
 // ===========================================================================
 
-describe("AC-STE-902.6 — widenings and the accepted loss", () => {
+describe("AC-STE-902.6 — widenings and the former losses", () => {
   const rows: Array<{ label: string; command: string; expected: string | null }> = [
     { label: "bash -c body", command: `bash -c "bun run ${D} gate-check ${ABS}"`, expected: "shellBody" },
     {
