@@ -149,7 +149,11 @@ export function findFrRows(content: string, frId: string): FrRows | null {
  * Merges each of `files` that no row of `frId` names into the FR's first
  * row. A `.test.` file goes to the Tests cell, any other file to the
  * Implementation cell. A cell holding only `—` is replaced; any other cell
- * keeps its bytes and gains `, <new files>`. Every other line stays
+ * keeps its bytes and gains `, <new files>`. The row's outer bytes stay as
+ * they were: the text before its first pipe (indentation) and, when it ends
+ * with a closing pipe, the text after it (trailing whitespace, a CRLF `\r`).
+ * A row with no Tests cell gains one only when a test file is merged; merging
+ * only implementation files never adds a Tests cell. Every other line stays
  * byte-identical. An FR with no row, or no matrix, changes nothing.
  */
 export function mergeTraceabilityFiles(repoRoot: string, frId: string, files: string[]): MergeResult {
@@ -163,7 +167,13 @@ export function mergeTraceabilityFiles(repoRoot: string, frId: string, files: st
   if (merged.length === 0) return { merged: [] };
 
   const first = rows[0]!;
-  const cells = lines[first]!.split("|");
+  const line = lines[first]!;
+  // A row ending with a closing pipe keeps the last split element (trailing
+  // whitespace and a CRLF `\r`) as its tail; an unclosed row keeps only `\r`.
+  const closed = line.trimEnd().endsWith("|");
+  const split = (closed ? line : line.replace(/\r$/, "")).split("|");
+  const cells = closed ? split.slice(0, -1) : split;
+  const tail = closed ? split[split.length - 1]! : line.endsWith("\r") ? "\r" : "";
   const impl: string[] = [];
   const tests: string[] = [];
   for (const f of merged) (f.includes(".test.") ? tests : impl).push(f);
@@ -175,10 +185,13 @@ export function mergeTraceabilityFiles(repoRoot: string, frId: string, files: st
     const body = raw.trimEnd();
     return `${body}, ${xs.join(", ")}${raw.slice(body.length)}`;
   };
-  // Columns past Tests and a CRLF line ending are kept as they were.
-  const extra = cells.slice(4, -1).map((c) => `${c}|`).join("");
-  const eol = lines[first]!.endsWith("\r") ? "\r" : "";
-  lines[first] = `|${cells[1] ?? ""}|${col(cells[2] ?? " — ", impl)}|${col(cells[3] ?? " — ", tests)}|${extra}${eol}`;
+  const lead = cells[0] ?? "";
+  // Columns past Tests are kept as they were.
+  const extra = cells.slice(4).map((c) => `${c}|`).join("");
+  // A row that had no Tests cell gains one only when a test file is merged.
+  const hasTests = cells.length >= 4;
+  const testsCell = hasTests || tests.length > 0 ? `${col(hasTests ? cells[3]! : " — ", tests)}|` : "";
+  lines[first] = `${lead}|${cells[1] ?? ""}|${col(cells[2] ?? " — ", impl)}|${testsCell}${extra}${tail}`;
   writeFileSync(reqPath, lines.join("\n"));
   return { merged };
 }

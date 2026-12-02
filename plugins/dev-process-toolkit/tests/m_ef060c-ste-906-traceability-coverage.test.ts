@@ -1227,3 +1227,137 @@ describe("AC-STE-906.22 — Stage B review rows", () => {
     expect(["git ls-tree failed", "no-milestone-frs"].filter((reason) => !s.includes(reason))).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// AC-STE-906.23 — exactly two positionals; only known dash arguments
+// ---------------------------------------------------------------------------
+
+describe("AC-STE-906.23 — a third positional or a single-dash argument is a usage error", () => {
+  const USAGE = "usage: traceability_coverage.ts <root> <milestone> [--rev <sha>] [--write]";
+
+  test("a third positional (`<root> <M> <sha>`, a forgotten --rev) prints the usage line, exits 2, and grades nothing", () => {
+    const repo = makeRepo();
+    try {
+      const { fix } = gapFixture(repo);
+      const before = repo.read("specs/requirements.md");
+      const r = cli(repo.root, ["M_t", fix, "--write"]);
+      expect(r.status, r.stdout + r.stderr).toBe(2);
+      expect(lines(r.stderr)).toContain(USAGE);
+      expect(r.stdout).toBe("");
+      expect(repo.read("specs/requirements.md")).toBe(before);
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  test("a single-dash argument `-x` prints the usage line, exits 2, and grades nothing", () => {
+    const repo = makeRepo();
+    try {
+      gapFixture(repo);
+      const before = repo.read("specs/requirements.md");
+      const r = cli(repo.root, ["M_t", "-x", "--write"]);
+      expect(r.status, r.stdout + r.stderr).toBe(2);
+      expect(lines(r.stderr)).toContain(USAGE);
+      expect(r.stdout).toBe("");
+      expect(repo.read("specs/requirements.md")).toBe(before);
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+
+  // Two arguments in all, so the positional count cannot be what refuses:
+  // only the dash rule stops `-x` being graded as a milestone.
+  test("`<root> -x` is refused by the dash rule, not graded as milestone `-x`", () => {
+    const repo = makeRepo();
+    try {
+      gapFixture(repo);
+      const r = cli(repo.root, ["-x"]);
+      expect(r.status, r.stdout + r.stderr).toBe(2);
+      expect(lines(r.stderr)).toContain(USAGE);
+      expect(r.stdout).toBe("");
+    } finally {
+      repo.cleanup();
+    }
+  }, T);
+});
+
+// ---------------------------------------------------------------------------
+// AC-STE-906.24 / .25 — the writer keeps a row's outer bytes and its cell count
+// ---------------------------------------------------------------------------
+
+function mergeProject(content: string): { root: string; cleanup: () => void } {
+  const root = mkdtempSync(join(tmpdir(), "ste906-merge2-"));
+  mkdirSync(join(root, "specs"));
+  writeFileSync(join(root, "specs/requirements.md"), content);
+  return { root, cleanup: () => void spawnSync("rm", ["-rf", root]) };
+}
+
+describe("AC-STE-906.24 — the writer keeps leading indentation and trailing whitespace byte for byte", () => {
+  test("`  | AC-X.1 | src/a.ts | — |  ` gains src/b.ts as `  | AC-X.1 | src/a.ts, src/b.ts | — |  `", async () => {
+    const content = requirements(["  | AC-X.1 | src/a.ts | — |  "]);
+    const p = mergeProject(content);
+    try {
+      const w = await writerExports();
+      expect(typeof w.mergeTraceabilityFiles).toBe("function");
+      await w.mergeTraceabilityFiles(p.root, "X", ["src/b.ts"]);
+      const after = readFileSync(join(p.root, "specs/requirements.md"), "utf-8");
+      expect(after).toBe(content.replace("  | AC-X.1 | src/a.ts | — |  ", "  | AC-X.1 | src/a.ts, src/b.ts | — |  "));
+    } finally {
+      p.cleanup();
+    }
+  });
+});
+
+describe("AC-STE-906.25 — the writer adds no Tests cell to a row that had none", () => {
+  test("`| AC-X.1 | src/a.ts |` gains src/b.ts as `| AC-X.1 | src/a.ts, src/b.ts |`", async () => {
+    const content = requirements(["| AC-X.1 | src/a.ts |"]);
+    const p = mergeProject(content);
+    try {
+      const w = await writerExports();
+      expect(typeof w.mergeTraceabilityFiles).toBe("function");
+      await w.mergeTraceabilityFiles(p.root, "X", ["src/b.ts"]);
+      const after = readFileSync(join(p.root, "specs/requirements.md"), "utf-8");
+      expect(after).toBe(content.replace("| AC-X.1 | src/a.ts |", "| AC-X.1 | src/a.ts, src/b.ts |"));
+    } finally {
+      p.cleanup();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-STE-906.26 — the root is checked before anything else
+// ---------------------------------------------------------------------------
+
+describe("AC-STE-906.26 — a missing or non-directory root is a usage error naming the root", () => {
+  function cliFrom(cwd: string, root: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
+    const r = spawnSync("bun", ["run", COVERAGE, root, ...args], { cwd, env: cleanEnv(), encoding: "utf-8" });
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  }
+
+  function expectRootRefusal(r: { status: number | null; stdout: string; stderr: string }, root: string): void {
+    expect(r.status, r.stdout + r.stderr).toBe(2);
+    expect(r.stderr).toContain(root);
+    expect(r.stderr).not.toContain("does not name a commit");
+    expect(r.stderr).not.toMatch(/resolv/i);
+  }
+
+  const cases: { name: string; args: string[]; asFile: boolean }[] = [
+    { name: "a nonexistent root, with --rev", args: ["M_t", "--rev", "HEAD"], asFile: false },
+    { name: "a nonexistent root, without --rev", args: ["M_t"], asFile: false },
+    { name: "a root that is a regular file, with --rev", args: ["M_t", "--rev", "HEAD"], asFile: true },
+    { name: "a root that is a regular file, without --rev", args: ["M_t"], asFile: true },
+  ];
+
+  for (const c of cases) {
+    test(`${c.name}: exit 2, stderr names the root, no unresolvable-revision report`, () => {
+      const base = mkdtempSync(join(tmpdir(), "ste906-root-"));
+      try {
+        const root = join(base, c.asFile ? "not-a-dir.txt" : "no-such-root");
+        if (c.asFile) writeFileSync(root, "plain file\n");
+        expectRootRefusal(cliFrom(base, root, c.args), root);
+      } finally {
+        spawnSync("rm", ["-rf", base]);
+      }
+    }, T);
+  }
+});

@@ -19,11 +19,16 @@
 //
 // The CLI prints the result and exits 1 on gaps. `--write` merges the gap
 // files into their owners' rows; `--rev <sha>` (or `--rev=<sha>`) grades a
-// past revision. An unknown flag, a missing positional, a `--rev` with no
-// value, or a revision git cannot resolve to a commit exits 2.
+// past revision. The CLI takes exactly two positionals, and every argument
+// starting with `-` must be one of those three flags: an unknown flag (`-x`
+// or `--x`), a missing or a third positional (`<root> <M> <sha>`, a forgotten
+// `--rev`), a `--rev` with no value, a root that does not exist or is not a
+// directory (checked before the revision, so it is never reported as an
+// unresolvable revision), or a revision git cannot resolve to a commit exits
+// 2 before grading.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { acPrefix } from "../ac_prefix";
 import { parseFrontmatter } from "../frontmatter";
@@ -213,12 +218,15 @@ if (import.meta.main) {
     } else if (a.startsWith("--rev=")) {
       revGiven = true;
       rev = a.slice("--rev=".length);
-    } else if (a.startsWith("--")) unknownFlag = true;
+    } else if (a.startsWith("-")) unknownFlag = true;
     else positional.push(a);
   }
   const [root, milestone] = positional;
-  if (!root || !milestone || unknownFlag || (revGiven && (!rev || rev.startsWith("-")))) {
+  if (positional.length !== 2 || !root || !milestone || unknownFlag || (revGiven && (!rev || rev.startsWith("-")))) {
     usageError("usage: traceability_coverage.ts <root> <milestone> [--rev <sha>] [--write]");
+  }
+  if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+    usageError(`traceability_coverage.ts: root ${root} is not a directory`);
   }
   if (rev !== undefined && !git(root, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]).ok) {
     usageError(`traceability_coverage.ts: --rev ${rev} does not name a commit git can resolve`);
