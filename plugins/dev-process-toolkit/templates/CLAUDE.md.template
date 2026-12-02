@@ -239,9 +239,11 @@ Branch automation is keyed by `task_tracking.branch_template:` in
                      `{type}/{ticket-id}-{slug}` keys on the ticket.
                      Absent `branch_template:` ⇒ `/implement` branch
                      automation disabled. Edit to customize.
-                     **Trunk-OK allowlist:** only type `ci` is permitted
-                     on trunk (no derived-branch enforcement); every other
-                     type (`feat`, `fix`, `chore`, `docs`, `refactor`,
-                     `perf`, ...) enforces a derived branch via the
-                     proposal flow.
+                     **Trunk-OK allowlist:** by default only type `ci` is
+                     permitted on trunk (no derived-branch enforcement);
+                     every other type (`feat`, `fix`, `chore`, `docs`,
+                     `refactor`, `perf`, ...) enforces a derived branch via
+                     the proposal flow; a project can widen the list with
+                     the opt-in `branching.trunk_ok_types` setting in
+                     `specs/settings.yaml`.
 -->

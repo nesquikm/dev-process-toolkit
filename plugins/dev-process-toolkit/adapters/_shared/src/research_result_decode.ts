@@ -17,13 +17,27 @@ function tryJsonString(text: string): string | null {
   }
 }
 
-export function decodePersistedResearchBlock(content: string, fenceOpen: string): string {
-  if (hasFenceLine(content, fenceOpen)) return content;
+// 1-based number of the first line of `content.split("\n")` whose trim() is
+// non-empty — where an escaped block starts in the file. 1 when none.
+function firstNonBlankLine(content: string): number {
+  const idx = content.split("\n").findIndex((line) => line.trim() !== "");
+  return idx === -1 ? 1 : idx + 1;
+}
+
+export function decodePersistedResearchBlockWithOrigin(
+  content: string,
+  fenceOpen: string,
+): { text: string; escapedLine: number | null } {
+  if (hasFenceLine(content, fenceOpen)) return { text: content, escapedLine: null };
   const trimmed = content.trim();
   const decoded =
     trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
       ? tryJsonString(trimmed)
       : tryJsonString(`"${trimmed}"`);
-  if (decoded === null || !hasFenceLine(decoded, fenceOpen)) return content;
-  return decoded;
+  if (decoded === null || !hasFenceLine(decoded, fenceOpen)) return { text: content, escapedLine: null };
+  return { text: decoded, escapedLine: firstNonBlankLine(content) };
+}
+
+export function decodePersistedResearchBlock(content: string, fenceOpen: string): string {
+  return decodePersistedResearchBlockWithOrigin(content, fenceOpen).text;
 }

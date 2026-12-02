@@ -98,66 +98,194 @@ export function announcesGateReceipt(command: string): boolean {
  * counts as an announcement. With `subject` (the refusing gate's full skill
  * name), only a call naming THAT gate is a near miss: another gate's call is
  * that gate's business, as with `namesGateOutcomeFor`.
+ *
+ * It reads through the same `shellInvocations` reader as the verdict, and a
+ * command that reader throws on fails open here (null, no near miss), unlike
+ * the verdict rule (`outcomeSkillWords`), which fails closed. The near miss
+ * only explains a refusal that already happened; it decides nothing, so a
+ * guess in either direction would only put a wrong reason in front of the
+ * operator.
  */
 export function gateReceiptNearMiss(command: string, subject?: string): string | null {
   if (announcesGateReceipt(command)) return null;
-  const cd = /^[ \t]*cd[ \t]+(\/[^\s;&|$`'"]*)[ \t]*&&/.exec(command);
-  const rest = cd !== null ? command.slice(cd[0].length) : command;
-  const words = nearMissWords(rest);
-  for (let i = 0; i < words.length; i++) {
-    if (words[i] !== "bun") continue;
-    const at = words[i + 1] === "run" ? i + 2 : i + 1;
-    const module = words[at];
-    const sub = words[at + 1];
-    if (module === undefined || sub === undefined || !module.startsWith("/") || !isGateSkillName(sub)) continue;
+  const cd = cdPrefix(command);
+  const rest = cd !== null ? command.slice(cd.end) : command;
+  let invocations: ReturnType<typeof shellInvocations>;
+  try {
+    invocations = shellInvocations(command, process.cwd());
+  } catch {
+    return null; // explanation only: a command the reader cannot read is no near miss
+  }
+  /** The `bun [run] <door> <skill>` heads outside a `#` comment, read lazily; null reads no comment (STE-902 fix round 1). */
+  let uncommented: Set<string> | null | undefined;
+  for (const { argv } of invocations) {
+    // `bun` in command position, spelled literally: an expansion-built program word is not bun.
+    if (argv[0] !== "bun") continue;
+    const at = argv[1] === "run" ? 2 : 1;
+    const word = argv[at];
+    const sub = argv[at + 1];
+    if (word === undefined || sub === undefined || !isGateSkillName(sub)) continue;
     if (subject !== undefined && gateSubject(sub) !== subject) continue;
-    if (realpathOr(module) !== OWN_FRONT_DOOR) continue;
+    // The shared reader also reads a substitution inside an unquoted `#` comment, which the
+    // shell never runs: such an invocation is a mention, so no near miss.
+    if (uncommented === undefined) uncommented = uncommentedHeads(command);
+    if (uncommented !== null && !uncommented.has(JSON.stringify(argv.slice(0, at + 2)))) continue;
+    let module = expandPluginRoot(word);
+    // A relative door behind a `cd` is read against the directory the shell
+    // would enter, when it exists, even out of normal form (AC-STE-903.13); a
+    // missing directory leaves the door unidentified, so no near miss.
+    if (!module.startsWith("/") && cd !== null) {
+      const physical = existingDirRealpath(cd.dir);
+      if (physical !== null) module = resolve(physical, module);
+    }
+    if (!module.startsWith("/") || realpathOr(module) !== OWN_FRONT_DOOR) continue;
+    if (cd !== null) {
+      const problem = cdDirProblem(cd.dir);
+      if (problem !== null) return problem;
+      const construct = nonPlainConstruct(rest);
+      if (construct !== null) return construct;
+      // Only what the bare grammar tolerates is left here (nonPlainConstruct(rest) is null), and
+      // the cd form refuses it: a line break, then the plugin-root variable.
+      if (/[\r\n]/.test(command)) return "newline";
+      return rest.includes("$") ? "variable" : "other";
+    }
     return nonPlainConstruct(rest) ?? "other";
   }
   return null;
 }
 
 /**
- * The words of a command, quotes removed, split on blanks and unquoted operators.
- * The plugin-root variable is expanded the way `simpleCommandWords` expands it
- * (bare or inside double quotes), so the door the shipped skills spell through
- * `${CLAUDE_PLUGIN_ROOT}` is still recognised as this front door.
+ * STE-902 fix round 1 — the `bun [run] <module> <word>` head (JSON-encoded) of
+ * every invocation the shared reader finds in `command` once each unquoted `#`
+ * comment is cut, i.e. of the invocations whose source starts before the first
+ * unquoted word-start `#` on its line. Bash's rule: a `#` that begins a word,
+ * outside any quote, comments out the rest of its line. Word start is the line
+ * start or an unescaped blank or operator character before it. Whether that
+ * `#` is unquoted is asked of the shared lexer itself (`unquotedAt`), never of
+ * a private tokenizer, and the shared grammar is left as it is, because verdict
+ * readers share it. Only the head is compared: the shared reader keeps a
+ * trailing comment's words in the argv of the call it follows, and
+ * `bun run <door> gate-check "$PWD" # note` is still a run.
+ *
+ * Null when there is nothing to cut (no `#`) or the reader throws on the cut
+ * text: then every invocation stays a candidate, as before the fix. Never throws.
  */
-function nearMissWords(text: string): string[] {
-  const words: string[] = [];
-  let cur: string | null = null;
-  const push = (): void => {
-    if (cur !== null) words.push(cur);
-    cur = null;
-  };
-  const expand = (body: string): string => {
-    let out = "";
-    for (let j = 0; j < body.length; j++) {
-      const v = body[j] === "$" ? pluginRootVarAt(body, j) : null;
-      if (v !== null) {
-        out += OWN_PLUGIN_ROOT;
-        j += v.length - 1;
-      } else out += body[j];
-    }
-    return out;
-  };
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    const rootVar = ch === "$" ? pluginRootVarAt(text, i) : null;
-    if (rootVar !== null) {
-      cur = (cur ?? "") + OWN_PLUGIN_ROOT;
-      i += rootVar.length - 1;
-    } else if (ch === "'" || ch === '"') {
-      const end = text.indexOf(ch, i + 1);
-      if (end < 0) break;
-      const body = text.slice(i + 1, end);
-      cur = (cur ?? "") + (ch === '"' ? expand(body) : body);
-      i = end;
-    } else if (/[\s;&|<>()]/.test(ch)) push();
-    else cur = (cur ?? "") + ch;
+function uncommentedHeads(command: string): Set<string> | null {
+  if (!command.includes("#")) return null;
+  // One forward walk. After a cut the comment ends at its newline, which also ends
+  // the command, so the lexer state there is fresh: later `#`s are asked about the
+  // text since that newline only, never the whole prefix again (fix round 2: the
+  // re-lex of the full prefix per `#` was quadratic in the number of comments).
+  const kept: string[] = [];
+  let from = 0; // start of the uncut text not yet copied to `kept`
+  let clean = 0; // offset where the lexer state is known fresh (start, or just after a cut comment)
+  for (let i = command.indexOf("#"); i >= 0 && i < command.length; i = command.indexOf("#", i + 1)) {
+    if (i < from || !wordStartAt(command, i) || !unquotedAt(command.slice(clean, i))) continue;
+    kept.push(command.slice(from, i));
+    const eol = command.indexOf("\n", i);
+    if (eol < 0) { from = command.length; break; }
+    // A heredoc opened before this comment keeps reading past the newline, so the
+    // state there is not fresh: keep the older checkpoint in that case.
+    if (!command.slice(clean, i).includes("<<")) clean = eol;
+    from = eol;
+    i = eol;
   }
-  push();
-  return words;
+  kept.push(command.slice(from));
+  const text = kept.join("");
+  try {
+    const heads = shellInvocations(text, process.cwd()).map(({ argv }) => argv.slice(0, argv[1] === "run" ? 4 : 3));
+    return new Set(heads.map((head) => JSON.stringify(head)));
+  } catch {
+    return null;
+  }
+}
+
+/** True when `text[i]` begins a shell word: line start, or an unescaped blank or operator before it. */
+function wordStartAt(text: string, i: number): boolean {
+  if (i === 0) return true;
+  if (!/[ \t\n;&|()<>]/.test(text[i - 1]!)) return false;
+  let slashes = 0;
+  for (let j = i - 2; j >= 0 && text[j] === "\\"; j--) slashes++;
+  return slashes % 2 === 0;
+}
+
+/**
+ * True when the shared lexer, reading `prefix`, stands outside every quote and
+ * heredoc body at its end: a fresh marker word appended there comes back as a
+ * word of some invocation. Inside a quote it would join the quoted word; inside
+ * a heredoc body it would be skipped. A reader failure answers false (quoted),
+ * which keeps the comment text in the reading.
+ */
+function unquotedAt(prefix: string): boolean {
+  let mark = "dptcommentprobe";
+  while (prefix.includes(mark)) mark += "x";
+  try {
+    return shellInvocations(`${prefix} ${mark}`, process.cwd()).some(({ argv }) => argv.includes(mark));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * STE-903 — the `cd <dir> &&` prefix of a command, the one segmentation both
+ * `cdBunInvocation` (the receipt reader) and `gateReceiptNearMiss` (the
+ * explanation) use: the text before the first `&&`, trimmed by
+ * `trimShellBlanks` and split by `simpleCommandWords`, giving exactly
+ * `["cd", dir]`. `end` is the offset just past that `&&`. Null otherwise.
+ */
+function cdPrefix(command: string): { dir: string; end: number } | null {
+  const joint = command.indexOf("&&");
+  if (joint < 0) return null;
+  const head = command.slice(0, joint);
+  if (/[$`]/.test(head)) return null;
+  const trimmed = trimShellBlanks(head);
+  const words = trimmed === null ? null : simpleCommandWords(trimmed);
+  if (words === null || words.length !== 2 || words[0] !== "cd") return null;
+  return { dir: words[1]!, end: joint + 2 };
+}
+
+/** STE-903 — the reasons a `cd` prefix is refused, beside `NON_PLAIN_CONSTRUCTS` and kept apart from it. */
+export const CD_PREFIX_REASONS = Object.freeze({
+  cdDirNotNormal: "a `cd` directory that is not an absolute path in normal form",
+  cdDirMissing: "a `cd` directory that did not exist, or was not a directory, when the hook read it",
+} as const);
+
+/**
+ * STE-903 — what is wrong with a `cd` directory, or null when the receipt
+ * reader admits it: not an absolute path in normal form (the shell collapses
+ * `..` lexically before it enters the directory, while realpath follows
+ * symlinks first, so a `..`, `.`, `//` or trailing slash could make the two
+ * disagree), or not an existing directory.
+ */
+function cdDirProblem(dir: string): keyof typeof CD_PREFIX_REASONS | null {
+  if (!dir.startsWith("/") || resolve(dir) !== dir) return "cdDirNotNormal";
+  try {
+    return statSync(dir).isDirectory() ? null : "cdDirMissing";
+  } catch {
+    return "cdDirMissing";
+  }
+}
+
+/** The real path of `dir` when it is an existing directory, or null. */
+function existingDirRealpath(dir: string): string | null {
+  try {
+    return statSync(dir).isDirectory() ? realpathSync(dir) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A word with the plugin-root variable expanded to this plugin's own root, as `simpleCommandWords` does. */
+function expandPluginRoot(word: string): string {
+  let out = "";
+  for (let j = 0; j < word.length; j++) {
+    const v = word[j] === "$" ? pluginRootVarAt(word, j) : null;
+    if (v !== null) {
+      out += OWN_PLUGIN_ROOT;
+      j += v.length - 1;
+    } else out += word[j];
+  }
+  return out;
 }
 
 /** STE-893 — the unvouched reasons the non-plain sentence rides on. */
@@ -173,7 +301,10 @@ const UNVOUCHED_REASONS: ReadonlySet<string> = new Set([
 function nonPlainNote(subject: string, constructs: readonly string[] | undefined): string {
   if (constructs === undefined || constructs.length === 0) return "";
   const names = [...new Set(constructs)].map(
-    (c) => (NON_PLAIN_CONSTRUCTS as Record<string, string>)[c] ?? NON_PLAIN_CONSTRUCTS.other,
+    (c) =>
+      (NON_PLAIN_CONSTRUCTS as Record<string, string>)[c] ??
+      (CD_PREFIX_REASONS as Record<string, string>)[c] ??
+      NON_PLAIN_CONSTRUCTS.other,
   );
   return (
     ` A Bash call in this session ran the ${subject} front door in a non-plain form, so its output was not read. ` +
@@ -206,23 +337,14 @@ function gateReceiptSubcommand(command: string): GateSkillName | null {
  */
 function cdBunInvocation(command: string): { module: string; args: string[] } | null {
   if (/[$`]/.test(command) || trimShellBlanks(command) === null) return null;
-  const joint = command.indexOf("&&");
-  if (joint < 0) return null;
-  const cd = simpleCommandWords(trimShellBlanks(command.slice(0, joint))!);
-  const bun = simpleCommandWords(trimShellBlanks(command.slice(joint + 2))!);
-  if (cd === null || bun === null || cd.length !== 2 || cd[0] !== "cd") return null;
-  const dir = cd[1]!;
-  // Normal form only: the shell collapses `..` lexically before it enters the directory, while
-  // realpath follows symlinks first, so a `..` (or `.`, `//`, trailing slash) could make the two disagree.
-  if (!dir.startsWith("/") || resolve(dir) !== dir) return null;
-  let physical: string;
-  try {
-    if (!statSync(dir).isDirectory()) return null;
-    physical = realpathSync(dir);
-  } catch {
-    return null; // a directory the `cd` cannot enter runs nothing
-  }
-  if (bun[0] !== "bun") return null;
+  const cd = cdPrefix(command);
+  if (cd === null || cdDirProblem(cd.dir) !== null) return null;
+  const physical = existingDirRealpath(cd.dir);
+  if (physical === null) return null; // a directory the `cd` cannot enter runs nothing
+  const rest = trimShellBlanks(command.slice(cd.end));
+  if (rest === null) return null; // never throw on hook input: a refused remainder runs nothing
+  const bun = simpleCommandWords(rest);
+  if (bun === null || bun[0] !== "bun") return null;
   const at = bun[1] === "run" ? 2 : 1;
   const target = bun[at];
   if (target === undefined || target.startsWith("-")) return null;

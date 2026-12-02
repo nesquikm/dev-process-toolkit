@@ -98,7 +98,7 @@ writeManifest(specsDir, manifest);
 
 ### Step 6 — Commit gate
 
-`add` is commit-producing (it writes `specs/best-practices.yaml`). After the manifest write, trigger the universal pre-commit branch gate via `requireCommittableBranch` (`adapters/_shared/src/commit_producing_skill_branch_gate.ts`) and capture the `branch_gate_*` outcome row. Then prompt:
+`add` is commit-producing (it writes `specs/best-practices.yaml`). After the manifest write, trigger the universal pre-commit branch gate via `requireCommittableBranch` (`adapters/_shared/src/commit_producing_skill_branch_gate.ts`) — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row. Then prompt:
 
 ```
 Apply commit "chore(specs): add best-practices entry <name>"? [y / n / edit]
@@ -167,7 +167,7 @@ Update `entry[field] = newValue` (or `delete entry[field]` when `newValue` is em
 
 ### Step 6 — Commit gate
 
-`edit` is commit-producing. Trigger the universal pre-commit branch gate via `requireCommittableBranch` and capture the `branch_gate_*` outcome row. Then prompt:
+`edit` is commit-producing. Trigger the universal pre-commit branch gate via `requireCommittableBranch` — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row. Then prompt:
 
 ```
 Apply commit "chore(specs): edit best-practices entry <name>"? [y / n / edit]
@@ -215,7 +215,7 @@ On decline (`No`): do not call `removeEntry` or `writeManifest` — no filesyste
 
 ### Step 4 — Commit gate (only on confirmation)
 
-`delete` (confirmed branch) is commit-producing. Trigger the universal pre-commit branch gate via `requireCommittableBranch` and capture the `branch_gate_*` outcome row. Then prompt:
+`delete` (confirmed branch) is commit-producing. Trigger the universal pre-commit branch gate via `requireCommittableBranch` — pass `trunkOkTypes` set to the `trunk_ok_types:` list printed by `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` — and capture the `branch_gate_*` outcome row. Then prompt:
 
 ```
 Apply commit "chore(specs): delete best-practices entry <name>"? [y / n / edit]

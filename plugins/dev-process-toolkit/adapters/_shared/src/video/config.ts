@@ -57,6 +57,17 @@ const RECORDER_KIND_KEYS: Record<RecorderKind, readonly string[]> = {
   command: ["command"],
 };
 
+/**
+ * STE-905 — every map's accepted keys, by path below the config root ("root" for the top).
+ * The recorder and music rows are kind-blind unions; the parser narrows them per kind/source.
+ */
+export const VIDEO_CONFIG_ACCEPTED_KEYS: Readonly<Record<string, readonly string[]>> = {
+  root: ["tts", "recorder", "music"],
+  tts: ["provider", "voice", "model"],
+  recorder: ["kind", ...new Set(Object.values(RECORDER_KIND_KEYS).flat())],
+  music: ["source", "file"],
+};
+
 /** NFR-10 refusal for a malformed video config. Never echoes key values. */
 export class VideoConfigShapeError extends VideoShapeError {
   constructor(keyPath: string, reason: string, remedy: string) {
@@ -103,7 +114,7 @@ function requireEnum<T extends string>(block: Obj, prefix: string, key: string, 
 }
 
 function parseTts(block: Obj): VideoTtsConfig {
-  rejectUnknownKeys(block, "tts", ["provider", "voice", "model"]);
+  rejectUnknownKeys(block, "tts", VIDEO_CONFIG_ACCEPTED_KEYS.tts);
   const provider = requireEnum(block, "tts", "provider", TTS_PROVIDERS);
   const voice = requireString(block, "tts", "voice");
   const model = optionalString(block, "tts", "model");
@@ -112,7 +123,9 @@ function parseTts(block: Obj): VideoTtsConfig {
 
 function parseRecorder(block: Obj): VideoRecorderConfig {
   const kind = requireEnum(block, "recorder", "kind", RECORDER_KINDS);
-  rejectUnknownKeys(block, "recorder", ["kind", ...RECORDER_KIND_KEYS[kind]]);
+  const kindKeys: readonly string[] = RECORDER_KIND_KEYS[kind];
+  const recorderKeys = VIDEO_CONFIG_ACCEPTED_KEYS.recorder.filter((k) => k === "kind" || kindKeys.includes(k));
+  rejectUnknownKeys(block, "recorder", recorderKeys);
   switch (kind) {
     case "ios-sim":
       return { kind, device: optionalString(block, "recorder", "device") ?? "booted" };
@@ -142,7 +155,8 @@ function parseRecorder(block: Obj): VideoRecorderConfig {
 
 function parseMusic(block: Obj): VideoMusicConfig {
   const source = requireEnum(block, "music", "source", MUSIC_SOURCES);
-  rejectUnknownKeys(block, "music", source === "file" ? ["source", "file"] : ["source"]);
+  const musicKeys = VIDEO_CONFIG_ACCEPTED_KEYS.music.filter((k) => k === "source" || source === "file");
+  rejectUnknownKeys(block, "music", musicKeys);
   if (source === "file") return { source, file: requireString(block, "music", "file") };
   return { source };
 }
@@ -153,7 +167,7 @@ export function parseVideoConfig(raw: string): VideoConfig {
   if (!isObj(parsed)) {
     throw new VideoConfigShapeError("(root)", "is not a mapping", "write the config as a YAML mapping with tts, recorder and music blocks.");
   }
-  rejectUnknownKeys(parsed, "", ["tts", "recorder", "music"]);
+  rejectUnknownKeys(parsed, "", VIDEO_CONFIG_ACCEPTED_KEYS.root);
   return {
     tts: parseTts(requireBlock(parsed, "tts")),
     recorder: parseRecorder(requireBlock(parsed, "recorder")),

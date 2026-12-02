@@ -147,6 +147,24 @@ Optional key, not written by `/setup`: `docs.changelog_unversioned` (default `fa
 | `retro.enabled` | boolean | `false` | new (STE-719), no legacy home; absent means off. The switch for the close-out retro offer only |
 | `retro.priority` | list of `waste`, `tokens`, `time` | `[waste, tokens, time]` | new (STE-775), no legacy home. Each of the three words exactly once, in any order; any other value is a config error |
 
+### `branching`
+
+The key set is closed: exactly the one key `trunk_ok_types`. Any other key under `branching` is a config error. `/setup` writes no `branching` section.
+
+| Key | Type | Default | Replaces |
+| --- | --- | --- | --- |
+| `branching.trunk_ok_types` | list of Conventional Commits types | `[ci]` | new (STE-900), no legacy home; absent means `[ci]` |
+
+- Opt-in: the list names the commit types that may be committed on a protected trunk (`main` or `master`) without a branch. Every other type still meets the branch gate.
+- Each entry is one of the 11 types the commit-msg hook accepts: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`. The type `ci` is required in every list, so `[]` and `[chore]` are config errors, as are an unknown type, a duplicate, an upper-case entry and a scalar.
+- Blast radius: every commit-producing skill that calls the branch gate passes the effective list, so adding `chore` also lets /ship-milestone write its `chore(release)` commit straight on trunk.
+- /implement honours the list in its branch proposal only under `branch_template`: with no `branch_template` declared, that step is skipped.
+- A trunk-OK commit bypasses /pr: it lands on trunk with no pull request and no review.
+- The setting does not touch the remote: a `push` of a trunk-OK commit to a protected trunk is still rejected by the host, so keep the default on a repository whose trunk is protected there.
+- /setup's commits always use the default `[ci]`: /setup does not read this setting.
+- The reader is `adapters/_shared/src/trunk_ok.ts <root>`, which prints `trunk_ok_types:` and `source: settings|default`. On a malformed `branching` section, or a `min_dpt_version` above the running toolkit, it falls back to `[ci]`, the stricter default and never a wider one, and prints a `note:` line naming the refusal.
+- An older client refuses the unknown top-level `branching` key, so raise the top-level `min_dpt_version` of `specs/settings.yaml` to 3.15.0 when you add it. The floor is checked before the keys, so an older client then says to upgrade the plugin; without the raised floor it reports an unrecognised key.
+
 ### `optimizations`
 
 The key set is closed: exactly the one knob `gate_commands`. Any other key under `optimizations` is a config error, and a step that can never be reused (such as `code_review`) is refused by name. `/setup` writes no `optimizations` section.
@@ -170,6 +188,7 @@ The key set is closed: exactly the one knob `gate_commands`. Any other key under
 
 | Key | Type | Default | Replaces |
 | --- | --- | --- | --- |
+| `release.mode` | `files` \| `external` | `files` | new (STE-883), no legacy home; absent means `files`. See [`release.mode` — who writes the version files](ship-milestone-reference.md#releasemode--who-writes-the-version-files) |
 | `release.files` | list of release-file entries, same entry shape | `[]` | `## Release Files` |
 
 `/setup` seeds `release.files` from the per-stack default in `examples/<stack>/release.yml`. Each entry takes these keys:

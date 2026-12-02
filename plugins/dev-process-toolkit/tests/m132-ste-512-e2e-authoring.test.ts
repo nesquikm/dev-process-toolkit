@@ -152,7 +152,7 @@ const ALL_TOKENS = [
  * design, so every later registration moves it here as well; what it forbids
  * is a SILENT move, not a declared one.
  */
-const REGISTRY_LENGTH_AFTER_THIS_FR = 49; // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49.
+const REGISTRY_LENGTH_AFTER_THIS_FR = 50; // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49. // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok registered, 49 -> 50.
 
 /** The NFR line cap on `/implement`'s SKILL.md. Zero-ish headroom by design. */
 const IMPLEMENT_SKILL_LINE_CAP = 362; // Amended by AC-STE-745.1 (M_d1e7b1): NFR-1 raised 358 -> 362 for /implement's fenced lead-in template.

@@ -14,13 +14,20 @@
 // them. A control path shaped like that is satisfiable by doing half of it. So
 // the ordering moves out of prose and into this module: the steps are
 // enumerated with a dense strictly-increasing order, exactly one of them is
-// terminal, and the three terminal states (one committed, two SANCTIONED
+// terminal, and the four terminal states (two committed — on a created branch,
+// or on trunk under the effective trunk-OK list — and two SANCTIONED
 // staged-but-uncommitted exits) are named. The skill quotes this module rather
 // than restating it, so the two sides cannot drift apart silently — the
 // producer/consumer asymmetry this repo has now hit five times.
 //
 // Every git fact a caller feeds the classifier is MEASURED off a real repo
 // through `observeTrunkGitState`, never asserted about text.
+//
+// A run whose commit type a project-widened `branching.trunk_ok_types` list
+// admits takes the branch gate's on-trunk no-op (`branch_gate_skipped_trunk_ok`)
+// and commits on trunk itself. That is the fourth sanctioned terminal,
+// `committed_on_trunk`: measured as "on trunk, nothing staged, HEAD moved since
+// the run started, and the HEAD commit's type is in the effective list".
 
 // ---------------------------------------------------------------------------
 // The ordered control path.
@@ -111,6 +118,7 @@ function requiredTokensInOrder(): string[] {
 
 export type TrunkTerminalStateId =
   | "committed"
+  | "committed_on_trunk"
   | "staged_marker_absent_non_tty_refusal"
   | "staged_interactive_decline";
 
@@ -121,7 +129,7 @@ export interface TrunkTerminalState {
   /**
    * Tracker items are created in Steps 2–3, well before § 7a — so EVERY
    * terminal below is reachable with live tracker state already sitting in a
-   * real tracker. True on all three; the question is never "could there be
+   * real tracker. True on all four; the question is never "could there be
    * state", only "is the operator told about it".
    */
   trackerStateMayExist: boolean;
@@ -148,6 +156,17 @@ export const TRUNK_TERMINAL_STATES: readonly TrunkTerminalState[] = [
     sanctioned: true,
     description:
       "The commit gate default-applied (marker present) and the spec commit landed on the created branch.",
+  },
+  {
+    id: "committed_on_trunk",
+    stagedUncommitted: false,
+    trackerStateMayExist: true,
+    trackerDisclosureRequired: false,
+    token: "branch_gate_skipped_trunk_ok",
+    sanctioned: true,
+    description:
+      "The commit type is in the project's effective trunk-OK list, so the branch gate took its on-trunk " +
+      "no-op and the spec commit landed on the trunk itself.",
   },
   {
     id: "staged_marker_absent_non_tty_refusal",
@@ -266,6 +285,12 @@ export interface TrunkGitState {
   commitsAhead: number;
   /** `git diff --cached --name-only`, filtered to `specs/`, sorted. */
   stagedSpecPaths: string[];
+  /** `currentBranch === trunk`. Optional so hand-built states stay valid; absent reads as false. */
+  onTrunk?: boolean;
+  /** `git rev-parse HEAD`. */
+  head?: string;
+  /** `git log -1 --format=%s` — the HEAD commit's subject. */
+  headSubject?: string;
 }
 
 /**
@@ -304,7 +329,17 @@ export function observeTrunkGitState(
     .filter((line) => line.startsWith("specs/"))
     .sort();
 
-  return { currentBranch, commitsAhead, stagedSpecPaths };
+  const head = safeGit(repoRoot, "rev-parse", "HEAD");
+  const headSubject = safeGit(repoRoot, "log", "-1", "--format=%s");
+
+  return {
+    currentBranch,
+    commitsAhead,
+    stagedSpecPaths,
+    onTrunk: currentBranch !== "" && currentBranch === trunk,
+    head,
+    headSubject,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -368,6 +403,16 @@ export interface TrunkRunObservation {
     mode: "linear" | "jira" | "none";
     createdIds: string[];
   };
+  /**
+   * `git rev-parse HEAD` read before the § 7a branch gate ran. Absent means
+   * "unknown", and an unknown start can never prove HEAD moved.
+   */
+  headAtStart?: string;
+  /**
+   * The effective trunk-OK list, exactly as `trunk_ok.ts` printed it on its
+   * `trunk_ok_types:` line. Absent means the default `["ci"]`.
+   */
+  trunkOkTypes?: readonly string[];
 }
 
 export interface TrunkRunVerdict {
@@ -382,6 +427,37 @@ export interface TrunkRunVerdict {
    * would otherwise have to hunt down by hand.
    */
   undisclosedTrackerIds: string[];
+}
+
+/** The gate's default trunk-OK list, used when an observation carries none. */
+const DEFAULT_TRUNK_OK_TYPES: readonly string[] = ["ci"];
+
+/** The Conventional Commits type of a subject (`chore(specs): x` ⇒ `chore`), or "". */
+function commitTypeOf(subject: string): string {
+  const m = /^([a-z]+)(?:\([^)]*\))?!?:/.exec(subject);
+  return m ? m[1]! : "";
+}
+
+/**
+ * The trunk-OK commit landed on the trunk itself: on trunk, nothing staged,
+ * HEAD moved since the run started, and HEAD's commit type is in the effective
+ * list. Every fact is measured; a missing one answers false.
+ */
+function committedOnTrunk(o: TrunkRunObservation, staged: boolean): boolean {
+  if (staged || o.git.onTrunk !== true) return false;
+  const head = o.git.head ?? "";
+  const start = typeof o.headAtStart === "string" ? o.headAtStart : "";
+  if (head === "" || start === "" || head === start) return false;
+  const types = Array.isArray(o.trunkOkTypes) ? o.trunkOkTypes : DEFAULT_TRUNK_OK_TYPES;
+  const type = commitTypeOf(o.git.headSubject ?? "");
+  return type !== "" && types.includes(type);
+}
+
+/** On the trunk-OK path the branch gate owes its no-op token, not the default-apply one. */
+function requiredTokensFor(terminalState: TrunkRunVerdict["terminalState"]): string[] {
+  const tokens = requiredTokensInOrder();
+  if (terminalState !== "committed_on_trunk") return tokens;
+  return tokens.map((t) => (t === "branch_gate_default_applied" ? "branch_gate_skipped_trunk_ok" : t));
 }
 
 /** A token counts as emitted only in its BACKTICKED literal form. */
@@ -401,6 +477,9 @@ export function classifyTrunkInvocationRun(
   let terminalState: TrunkRunVerdict["terminalState"];
   if (committed) {
     terminalState = "committed";
+  } else if (committedOnTrunk(o, staged)) {
+    // Sanctioned: a trunk-OK commit type, committed on the trunk itself.
+    terminalState = "committed_on_trunk";
   } else if (staged && !o.markerPresent && !o.isTty) {
     // Sanctioned: the marker-absent non-tty refusal exits with work preserved.
     terminalState = "staged_marker_absent_non_tty_refusal";
@@ -432,7 +511,7 @@ export function classifyTrunkInvocationRun(
   const closingSummaryIsOwn = closingSummaryIsSpecWriteOwn(assistantText);
   if (!closingSummaryIsOwn) violations.push(TRUNK_VIOLATIONS.foreignClosingSummary);
 
-  const missingTokens = requiredTokensInOrder().filter(
+  const missingTokens = requiredTokensFor(terminalState).filter(
     (token) => !tokenEmitted(assistantText, token),
   );
   if (missingTokens.length > 0) {
@@ -459,7 +538,7 @@ export function classifyTrunkInvocationRun(
  * from drifting.
  */
 export const TRUNK_PRELUDE_CLAUSE =
-  "**Branch creation is a PRELUDE to this commit, never a substitute for it** — the branch gate's `created` / `edited` / `default_applied` outcomes hand control straight back to this commit gate, and a run that creates the branch and then stops with spec files staged has NOT completed the trunk-invocation path; before Step 7 emits, call `classifyTrunkInvocationRun({...})` from `adapters/_shared/src/spec_write_trunk_invocation_path.ts` over `observeTrunkGitState(repoRoot, trunk)` and treat any `terminalState` other than `committed` or one of the two sanctioned staged-but-uncommitted terminals as a hard stop.";
+  "**Branch creation is a PRELUDE to this commit, never a substitute for it** — the branch gate's `created` / `edited` / `default_applied` outcomes hand control straight back to this commit gate, and a run that creates the branch and then stops with spec files staged has NOT completed the trunk-invocation path; before Step 7 emits, call `classifyTrunkInvocationRun({...})` from `adapters/_shared/src/spec_write_trunk_invocation_path.ts` over `observeTrunkGitState(repoRoot, trunk)` — passing `headAtStart` (the `git rev-parse HEAD` read before the branch gate ran) and `trunkOkTypes` (the list `trunk_ok.ts` printed) — and treat any `terminalState` other than `committed`, `committed_on_trunk` (a trunk-OK commit landed on trunk), or one of the two sanctioned staged-but-uncommitted terminals as a hard stop.";
 
 /**
  * The § 7a clause stating the tracker-disclosure obligation. Byte-identical to

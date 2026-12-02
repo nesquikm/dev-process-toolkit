@@ -217,7 +217,7 @@ describe("AC-STE-721.8 report_issue_retro_seeded: the /spec-write § 7 map only"
     const m = await import("../adapters/_shared/src/closing_summary_capability_keys");
     expect((m.CANONICAL_CAPABILITY_KEYS as readonly string[]).includes("report_issue_retro_seeded")).toBe(false);
     expect(Object.keys(m.KEY_OWNER_SKILL)).not.toContain("report_issue_retro_seeded");
-    expect(m.CANONICAL_CAPABILITY_KEYS.length).toBe(49); // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49.
+    expect(m.CANONICAL_CAPABILITY_KEYS.length).toBe(50); // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49. // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok registered, 49 -> 50.
   });
 
   test("closing_summary_capability_keys reports clean on the repo", async () => {
@@ -371,8 +371,8 @@ describe("AC-STE-721.13 the line budget and its pins", () => {
     const live = liveAcIds(join(PLUGIN_ROOT, "..", ".."));
     const pins: [string, number][] = [
       // Amended by AC-STE-835.2 (M_d1e7b1): m84's two pins moved down one with the STE-835 key line.
-      ["tests/m84-ste-320-code-reviewer-scope-registry.test.ts", 316],
-      ["tests/m84-ste-320-code-reviewer-scope-registry.test.ts", 356],
+      ["tests/m84-ste-320-code-reviewer-scope-registry.test.ts", 317], // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok's Set A line moves m84's pins down one, and they read 50.
+      ["tests/m84-ste-320-code-reviewer-scope-registry.test.ts", 357], // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok's Set A line moves m84's pins down one, and they read 50.
       ["tests/orphan-listing-shared.test.ts", 805],
       ["tests/m_840a06-ste-579-idempotency-probe-narrows.test.ts", 1003],
       ["tests/m_8f07e0-ste-585-epic-label.test.ts", 352],
@@ -392,7 +392,7 @@ describe("AC-STE-721.13 the line budget and its pins", () => {
         .map((h) => h.split("\n")[0]!);
       expect({ rel, unmarked }).toEqual({ rel, unmarked: [] });
       const pin = cur.split("\n")[line - 1]!.trim();
-      expect({ rel, line, pin, at49: /^expect\((CANONICAL_CAPABILITY_KEYS\.length|discovered\.size)\)\.toBe\(49\);( \/\/ Amended by AC-[A-Z0-9-]+\.[0-9]+\b.*)?$/.test(pin) }).toEqual({ rel, line, pin, at49: true });
+      expect({ rel, line, pin, at49: /^expect\((CANONICAL_CAPABILITY_KEYS\.length|discovered\.size)\)\.toBe\(50\);( \/\/ Amended by AC-[A-Z0-9-]+\.[0-9]+\b.*)?$/.test(pin) }).toEqual({ rel, line, pin, at49: true }); // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok's Set A line moves m84's pins down one, and they read 50.
     }
   });
 

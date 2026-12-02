@@ -75,7 +75,10 @@ export type DepsResearchParseResult =
 export function parseDepsResearchBlock(
   content: string,
 ): DepsResearchParseResult {
-  const lines = content.split("\n");
+  // A trailing `\r` is ignored so a CRLF block is parsed like its LF twin.
+  const lines = content
+    .split("\n")
+    .map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
   if (lines.length > 0 && lines[lines.length - 1] === "") {
     // trailing newline is conventional; drop the synthetic empty entry
     lines.pop();

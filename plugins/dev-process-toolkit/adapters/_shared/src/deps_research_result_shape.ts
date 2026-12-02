@@ -25,7 +25,7 @@ import {
   parseDepsResearchBlock,
 } from "./deps_research_result";
 import { scratchRoot } from "./dpt_paths";
-import { decodePersistedResearchBlock } from "./research_result_decode";
+import { decodePersistedResearchBlockWithOrigin } from "./research_result_decode";
 
 const FENCE_OPEN = "```deps-research-result";
 
@@ -48,8 +48,9 @@ const PROBE_ID = "deps_research_result_shape";
 
 /**
  * The parser reports no line number for a shape violation (it validates the
- * block as a whole). The recorded log carries a single block, so a fixed
- * line-1 anchor is sufficient for the NFR-10 `file:line — reason` note.
+ * block as a whole). A plain file's violation therefore anchors on line 1; a
+ * JSON-escaped file's violation anchors on the physical line of its escaped
+ * payload (`escapedLine`) instead.
  */
 const VIOLATION_LINE = 1;
 
@@ -99,9 +100,15 @@ function scanResultFile(
   } catch {
     return [];
   }
-  content = decodePersistedResearchBlock(content, FENCE_OPEN);
-  const parsed = parseDepsResearchBlock(content);
+  const decoded = decodePersistedResearchBlockWithOrigin(content, FENCE_OPEN);
+  // One leading BOM on the decoded text's first line is dropped; escapedLine
+  // was computed on the raw content.
+  const text = decoded.text.startsWith("\uFEFF") ? decoded.text.slice(1) : decoded.text;
+  const parsed = parseDepsResearchBlock(text);
   if (parsed.ok) return [];
+  if (decoded.escapedLine !== null) {
+    return [violation(absPath, projectRoot, decoded.escapedLine, `${parsed.reason} (JSON-escaped file)`)];
+  }
   return [violation(absPath, projectRoot, VIOLATION_LINE, parsed.reason)];
 }
 

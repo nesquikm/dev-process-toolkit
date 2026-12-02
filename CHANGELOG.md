@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.15.0] — 2026-12-02 — "Trunk by Choice"
+
+### Added
+
+- Projects can let chosen commit types land on trunk (STE-900). The opt-in `branching.trunk_ok_types` setting in `specs/settings.yaml` lists the Conventional Commits types a protected trunk accepts without a branch; it defaults to `[ci]`, must keep `ci`, and accepts only the 11 types the commit-msg hook accepts. The new `trunk_ok.ts` reader prints the effective list and falls back to `[ci]` with a note when the setting is malformed or the toolkit is older than `min_dpt_version`. `requireCommittableBranch` takes an optional `trunkOkTypes`, every commit-producing skill passes the reader's list, and `/spec-write`'s trunk classifier accepts a trunk-OK commit as the sanctioned `committed_on_trunk` terminal. With nothing set, behaviour is unchanged.
+
+### Fixed
+
+- Three spec drifts from v3.14.1 are corrected (STE-901). The gate-capture remedy calls its inline example "the example that follows", and the STE-899 and STE-894 traceability rows name the files their fix rounds touched.
+- A command that only quotes or mentions the receipt call is no longer explained as a run of it (STE-902). An `echo` argument, a heredoc body or a `#` comment adds no near-miss sentence; a real run in a non-plain form is still named.
+- A refused `cd` prefix is named for its directory problem (STE-903): a directory not in normal form, or one that did not exist or was not a directory when the hook read it, instead of a stray quote or the `&&`. The refusal never prints the directory, and accept and refuse verdicts are unchanged.
+- Probes #41 and #64 point at real lines of a JSON-escaped file (STE-904), naming the escaped payload's physical line and saying it was decoded. Both probes grade a CRLF or byte-order-marked block like its plain LF twin.
+- The settings `set` refusal recognises real keys under delegated settings and list entries (STE-905), such as `video.config.tts.voice` and `release.files.0.path`, while typos, list elements and keys below a value still get no hand-edit note. `docs/settings-reference.md` gains the missing `release.mode` row.
+
+Milestone M_41a038, trunk by choice, and refusals that read true.
+
+Total test count at release: 30227 tests, 0 failures, 0 errors.
+
 ## [3.14.1] — 2026-12-01 — "Fresh Start"
 
 ### Fixed

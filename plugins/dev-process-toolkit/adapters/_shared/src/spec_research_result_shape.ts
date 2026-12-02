@@ -21,7 +21,7 @@
 import { type Stats, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { scratchRoot } from "./dpt_paths";
-import { decodePersistedResearchBlock } from "./research_result_decode";
+import { decodePersistedResearchBlockWithOrigin } from "./research_result_decode";
 
 export type Severity = "error" | "warning";
 
@@ -79,10 +79,16 @@ function buildMessage(relFile: string, line: number, reason: string): string {
 function violation(
   absPath: string,
   projectRoot: string,
-  line: number,
-  reason: string,
+  escapedLine: number | null,
+  decodedLine: number,
+  decodedReason: string,
 ): SpecResearchResultShapeViolation {
   const rel = relative(projectRoot, absPath);
+  const line = escapedLine ?? decodedLine;
+  const reason =
+    escapedLine === null
+      ? decodedReason
+      : `${decodedReason} (JSON-escaped file; decoded line ${decodedLine})`;
   return {
     file: absPath,
     line,
@@ -109,8 +115,16 @@ function scanResultFile(
   } catch {
     return [];
   }
-  content = decodePersistedResearchBlock(content, FENCE_OPEN);
-  const lines = content.split("\n");
+  const decoded = decodePersistedResearchBlockWithOrigin(content, FENCE_OPEN);
+  content = decoded.text;
+  const escapedLine = decoded.escapedLine;
+  // A trailing `\r` is ignored so a CRLF file (plain or escaped) is
+  // graded like its LF twin, and one leading BOM on the first line is
+  // dropped. escapedLine above was computed on the raw content.
+  const lines = content
+    .split("\n")
+    .map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+  if (lines.length > 0 && lines[0]!.startsWith("\uFEFF")) lines[0] = lines[0]!.slice(1);
   if (lines.length > 0 && lines[lines.length - 1] === "") {
     // trailing newline is conventional; drop the synthetic empty entry
     lines.pop();
@@ -124,6 +138,7 @@ function scanResultFile(
       violation(
         absPath,
         projectRoot,
+        escapedLine,
         1,
         `missing opening fence \`${FENCE_OPEN}\``,
       ),
@@ -139,6 +154,7 @@ function scanResultFile(
       violation(
         absPath,
         projectRoot,
+        escapedLine,
         Math.max(1, fenceOpenIdx + 1),
         `missing canonical banner line on the line immediately above ` +
           `\`${FENCE_OPEN}\` (expected: \`${SPEC_RESEARCH_BANNER}\`)`,
@@ -159,6 +175,7 @@ function scanResultFile(
       violation(
         absPath,
         projectRoot,
+        escapedLine,
         fenceOpenIdx + 1,
         `missing closing fence \`${FENCE_CLOSE}\` for the ` +
           `\`${FENCE_OPEN}\` block`,
@@ -183,6 +200,7 @@ function scanResultFile(
       violation(
         absPath,
         projectRoot,
+        escapedLine,
         fenceOpenIdx + 1,
         `expected exactly ${expected.length} \`## \` headings inside ` +
           `the block, found ${headings.length}`,
@@ -195,6 +213,7 @@ function scanResultFile(
           violation(
             absPath,
             projectRoot,
+            escapedLine,
             headings[i]!.line,
             `heading at this position is \`${headings[i]!.text}\`; ` +
               `expected \`${expected[i]}\` (canonical position ${i + 1})`,
@@ -214,6 +233,7 @@ function scanResultFile(
       violation(
         absPath,
         projectRoot,
+        escapedLine,
         Math.max(1, fenceOpenIdx),
         `block is ${blockLineCount} lines; the ≤ ${MAX_BLOCK_LINES}-` +
           `line cap is exceeded (banner + opening fence + sections + ` +

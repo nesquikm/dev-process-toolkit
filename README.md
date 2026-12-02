@@ -13,7 +13,7 @@ A Claude Code plugin that adds **Spec-Driven Development (SDD)** and **TDD** wor
 - **Multi-agent TDD orchestrator** — `/tdd` runs RED → GREEN → REFACTOR → AUDIT via four forked subagents (`tdd-test-writer`, `tdd-implementer`, `tdd-refactorer`, `tdd-spec-reviewer`) with context isolation, a strict `tdd-result` YAML hand-off, and bounded retries; `/implement` invokes it inline per FR
 - **Bounded three-stage self-review** — Stage A spec compliance → Stage B two-pass `code-reviewer` agent (Pass 1 spec compliance, Pass 2 code quality, fail-fast) → Stage C hardening, capped before human escalation
 - **Deterministic quality gates** — 91 numbered `/gate-check` probes (typecheck + lint + test + spec/plan/frontmatter/branch hygiene) override LLM judgment
-- **Universal pre-commit branch gate** — every commit-producing skill calls `requireCommittableBranch`; trunk-OK narrows to `ci` only, so `chore`/`docs`/`feat` cannot land on `main` accidentally
+- **Universal pre-commit branch gate** — every commit-producing skill calls `requireCommittableBranch`; the trunk-OK list defaults to `ci` only, so `chore`/`docs`/`feat` cannot land on `main` accidentally; a project can widen it on purpose with the opt-in `branching.trunk_ok_types` setting
 - **Non-technical drafting (`--no-tech`)** — `/brainstorm` and `/spec-write` skip the technical-design + testing interviews; FR ships with `needs_technical_review: true` and `/implement` refuses until a reviewer fills it in
 - **Topic-aware spec retrieval** — `spec-researcher` Read-only Haiku subagent (invoked by `/brainstorm` and `/spec-write` via the `spec-research` fork) returns related FRs from active + archived specs as a fixed-shape ≤ 25-line block, no parent-context pollution
 - **Dependency docs catalog** — `/deps` manages a git-tracked `specs/deps.yaml` manifest of sibling packages (add/edit/delete/list/sync); a `deps-researcher` Read-only Haiku subagent (invoked by `/brainstorm` and `/spec-write` via the `deps-research` fork) folds each sibling's `docs/` tree into design context as a fixed-shape ≤ 25-line block, so consumer projects with several private packages stop rediscovering APIs
@@ -199,7 +199,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.14.1 — "Fresh Start"** (M_8a3c35, a fresh Python project sets up and ships without workarounds. Gate refusals name the non-plain construct, probe #22 passes staged-and-clean files, the pytest gate runs through uv or poetry, /setup says what a real run_cmd commits you to, the TDD defect check cannot run stale bytecode, escaped research blocks are decoded before grading, and a superseded milestone is pointed at --parked)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.15.0 — "Trunk by Choice"** (M_41a038, trunk by choice, and refusals that read true. The opt-in `branching.trunk_ok_types` setting lets a project choose which commit types land on trunk, near-miss refusals no longer explain a quoted or commented call as a run and name a bad `cd` directory, probes #41 and #64 point at real lines of an escaped, CRLF or BOM file, and the `set` refusal recognises real keys under delegated settings)
 
 ## Core Philosophy
 

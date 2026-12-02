@@ -51,6 +51,18 @@ export const VIDEO_STYLE_DEFAULTS: VideoStyle = {
   loudness: { target_lufs: -16 },
 };
 
+/** STE-905 — every map's accepted keys, by path below the style root ("root" for the top). */
+export const VIDEO_STYLE_ACCEPTED_KEYS: Readonly<Record<string, readonly string[]>> = {
+  root: ["pacing", "captions", "music", "narration", "banned_effects", "humor", "layout", "loudness"],
+  pacing: ["words_per_minute"],
+  captions: ["enabled", "position"],
+  music: ["level_db", "prompt"],
+  narration: ["tone"],
+  layout: ["viewport"],
+  "layout.viewport": ["width", "height"],
+  loudness: ["target_lufs"],
+};
+
 /** Accepted `loudness.target_lufs` range, inclusive (AC-STE-674.5). */
 const TARGET_LUFS_MIN = -30;
 const TARGET_LUFS_MAX = -5;
@@ -119,15 +131,15 @@ export function parseVideoStyle(raw: string): VideoStyle {
   if (!isObj(parsed)) {
     throw new VideoStyleShapeError("(root)", "is not a mapping", "write the style as a YAML mapping.");
   }
-  rejectUnknownKeys(parsed, "", ["pacing", "captions", "music", "narration", "banned_effects", "humor", "layout", "loudness"]);
+  rejectUnknownKeys(parsed, "", VIDEO_STYLE_ACCEPTED_KEYS.root);
   const d = VIDEO_STYLE_DEFAULTS;
 
   const pacing = optionalBlock(parsed, "", "pacing") ?? {};
-  rejectUnknownKeys(pacing, "pacing", ["words_per_minute"]);
+  rejectUnknownKeys(pacing, "pacing", VIDEO_STYLE_ACCEPTED_KEYS.pacing);
   const words_per_minute = numberAt(pacing, "pacing.words_per_minute", "words_per_minute", d.pacing.words_per_minute, true);
 
   const captions = optionalBlock(parsed, "", "captions") ?? {};
-  rejectUnknownKeys(captions, "captions", ["enabled", "position"]);
+  rejectUnknownKeys(captions, "captions", VIDEO_STYLE_ACCEPTED_KEYS.captions);
   let enabled = d.captions.enabled;
   if (has(captions, "enabled")) {
     if (typeof captions.enabled !== "boolean") {
@@ -144,12 +156,12 @@ export function parseVideoStyle(raw: string): VideoStyle {
   }
 
   const music = optionalBlock(parsed, "", "music") ?? {};
-  rejectUnknownKeys(music, "music", ["level_db", "prompt"]);
+  rejectUnknownKeys(music, "music", VIDEO_STYLE_ACCEPTED_KEYS.music);
   const level_db = numberAt(music, "music.level_db", "level_db", d.music.level_db);
   const prompt = cappedStringAt(music, "music.prompt", "prompt", d.music.prompt);
 
   const narration = optionalBlock(parsed, "", "narration") ?? {};
-  rejectUnknownKeys(narration, "narration", ["tone"]);
+  rejectUnknownKeys(narration, "narration", VIDEO_STYLE_ACCEPTED_KEYS.narration);
   const tone = cappedStringAt(narration, "narration.tone", "tone", d.narration.tone);
 
   let banned_effects = [...d.banned_effects];
@@ -175,14 +187,15 @@ export function parseVideoStyle(raw: string): VideoStyle {
   }
 
   const layout = optionalBlock(parsed, "", "layout") ?? {};
-  rejectUnknownKeys(layout, "layout", ["viewport"]);
+  rejectUnknownKeys(layout, "layout", VIDEO_STYLE_ACCEPTED_KEYS.layout);
   const viewport = optionalBlock(layout, "layout", "viewport") ?? {};
-  rejectUnknownKeys(viewport, "layout.viewport", ["width", "height"]);
+  const viewportKeys = VIDEO_STYLE_ACCEPTED_KEYS["layout.viewport"];
+  rejectUnknownKeys(viewport, "layout.viewport", viewportKeys);
   const width = numberAt(viewport, "layout.viewport.width", "width", d.layout.viewport.width, true);
   const height = numberAt(viewport, "layout.viewport.height", "height", d.layout.viewport.height, true);
 
   const loudness = optionalBlock(parsed, "", "loudness") ?? {};
-  rejectUnknownKeys(loudness, "loudness", ["target_lufs"]);
+  rejectUnknownKeys(loudness, "loudness", VIDEO_STYLE_ACCEPTED_KEYS.loudness);
   let target_lufs = d.loudness.target_lufs;
   if (has(loudness, "target_lufs")) {
     const v = loudness.target_lufs;

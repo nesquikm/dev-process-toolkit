@@ -1000,7 +1000,7 @@ describe("AC-STE-579.11 — the registry takes the key, and every pin moves with
     // 45 when STE-579 landed its key; 47 since M_0c14d0 registered the
     // design-reference hand-off XOR pair. The pin is absolute by design, so a
     // later registration moves it here too — what it forbids is a SILENT move.
-    expect(CANONICAL_CAPABILITY_KEYS.length).toBe(49); // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49.
+    expect(CANONICAL_CAPABILITY_KEYS.length).toBe(50); // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49. // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok registered, 49 -> 50.
   });
 
   test("the m84 TITLE literal moved off 44, and tracks the live registry", () => {
