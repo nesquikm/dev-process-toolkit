@@ -199,7 +199,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.14.1 — "Fresh Start"** (M_8a3c35, a fresh Python project sets up and ships without workarounds. Gate refusals name the non-plain construct, probe #22 passes staged-and-clean files, the pytest gate runs through uv or poetry, /setup says what a real run_cmd commits you to, the TDD defect check cannot run stale bytecode, escaped research blocks are decoded before grading, and a superseded milestone is pointed at --parked)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.15.0 — "Trunk by Choice"** (M_41a038, trunk by choice, and refusals that read true. The opt-in `branching.trunk_ok_types` setting lets a project choose which commit types land on trunk, near-miss refusals no longer explain a quoted or commented call as a run and name a bad `cd` directory, probes #41 and #64 point at real lines of an escaped, CRLF or BOM file, and the `set` refusal recognises real keys under delegated settings)
 
 ## Core Philosophy
 
