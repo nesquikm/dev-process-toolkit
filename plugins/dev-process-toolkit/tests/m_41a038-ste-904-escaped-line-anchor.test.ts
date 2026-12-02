@@ -178,12 +178,6 @@ describe("AC-STE-904.2 — decodePersistedResearchBlock unchanged", () => {
     expect(decodePersistedResearchBlock(BLOCK, SF)).toBe(BLOCK);
   });
 
-  test("tests/ste-898-research-result-decode.test.ts is unmodified vs a96eb3da", () => {
-    const rel = "plugins/dev-process-toolkit/tests/ste-898-research-result-decode.test.ts";
-    const base = Bun.spawnSync(["git", "show", `a96eb3da:${rel}`], { cwd: REPO_ROOT });
-    expect(base.exitCode).toBe(0);
-    expect(readFileSync(join(REPO_ROOT, rel), "utf-8")).toBe(base.stdout.toString());
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -464,21 +458,6 @@ describe("Fix round 1 — leading BOM", () => {
 });
 
 // ---------------------------------------------------------------------------
-// AC-STE-904.10 — gate-check SKILL.md and its admissions file untouched.
+// AC-STE-904.10 — graded at review, not by a permanent test (fix round 3): a
+// whole-file diff of a live file turns red on its next legitimate edit.
 // ---------------------------------------------------------------------------
-
-describe("AC-STE-904.10 — no gate-check SKILL.md edit, no new admission", () => {
-  test("skills/gate-check/SKILL.md is byte-identical to a96eb3da", () => {
-    const rel = "plugins/dev-process-toolkit/skills/gate-check/SKILL.md";
-    const base = Bun.spawnSync(["git", "show", `a96eb3da:${rel}`], { cwd: REPO_ROOT });
-    expect(base.exitCode).toBe(0);
-    expect(readFileSync(join(REPO_ROOT, rel), "utf-8")).toBe(base.stdout.toString());
-  });
-
-  test("tests/_m_d1e7b1_ste825_gate_check.ts is unchanged vs a96eb3da", () => {
-    const rel = "plugins/dev-process-toolkit/tests/_m_d1e7b1_ste825_gate_check.ts";
-    const base = Bun.spawnSync(["git", "show", `a96eb3da:${rel}`], { cwd: REPO_ROOT });
-    expect(base.exitCode).toBe(0);
-    expect(readFileSync(join(REPO_ROOT, rel), "utf-8")).toBe(base.stdout.toString());
-  });
-});
