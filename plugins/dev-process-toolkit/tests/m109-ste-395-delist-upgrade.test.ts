@@ -204,7 +204,7 @@ describe("AC-STE-395.2 — README count tokens", () => {
     const body = readme();
     const stated = readDiagramIntroCount(body);
     expect(stated).toBe(readDiagramNodes(body).length);
-    // The 20 user-invocable total still has a home — README L3, which probe
+    // The 21 user-invocable total still has a home — README L3, which probe
     // #57 grades against CLAUDE.md's split.
     expect(onlyLine(body, /^A Claude Code plugin that adds/)).toMatch(
       /\b21 commands\b/, // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill

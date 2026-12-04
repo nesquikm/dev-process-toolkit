@@ -200,7 +200,7 @@ describe("AC-STE-466.1 — README count surfaces (probe #57's exact lines)", () 
 
   test("the lifecycle prose states the DIAGRAM's node count, derived", () => {
     // STE-567: the sentence promised 18 skills over a fifteen-node diagram.
-    // It now states the diagram's own count, and the 20 user-invocable total
+    // It now states the diagram's own count, and the 21 user-invocable total
     // lives on README L3 where probe #57 grades it against CLAUDE.md's split.
     const body = mustRead(README);
     expect(readDiagramIntroCount(body)).toBe(readDiagramNodes(body).length);
