@@ -230,13 +230,13 @@ describe("AC.1 — the skill document and its frontmatter", () => {
   });
   // Re-keyed for STE-719 (M_d1b4b7): /retro joined the plugin root, so 29 plugin +
   // 3 maintainer skills = 32 ship across the two roots.
-  test("the root CLAUDE.md skill count reads 32, derived from both roots", () => { // Amended by AC-STE-719.14 (M_d1b4b7)
+  test("the root CLAUDE.md skill count reads 33, derived from both roots", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
     docText();
     const claude = readFileSync(join(repoRoot, "CLAUDE.md"), "utf-8");
-    expect(shippedSkillCount(), "the two roots hold 32 SKILL.md files").toBe(32); // Amended by AC-STE-719.14 (M_d1b4b7)
+    expect(shippedSkillCount(), "the two roots hold 33 SKILL.md files").toBe(33); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
     expect(skillCountViolations(claude, shippedSkillCount())).toEqual([]);
     expect(claude).toContain(`${shippedSkillCount()} skills ship across the two roots`);
-    expect(claude).not.toContain("31 skills ship across the two roots"); // Amended by AC-STE-719.14 (M_d1b4b7)
+    expect(claude).not.toContain("32 skills ship across the two roots"); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
   });
   test("MUTATION — a CLAUDE.md copy saying 32, or 30, skills ship across the two roots is red", () => {
     const claude = readFileSync(join(repoRoot, "CLAUDE.md"), "utf-8");

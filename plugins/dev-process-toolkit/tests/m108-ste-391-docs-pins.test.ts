@@ -108,19 +108,19 @@ describe("AC-STE-391.8 — docs/upgrade-reference.md documents the registry cont
 // forbidden stale one, and the new count becomes the required one.
 // ---------------------------------------------------------------------------
 
-describe("AC-STE-391.8 — README count pins (M_d1b4b7: forward to 20 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7)
+describe("AC-STE-391.8 — README count pins (M_d1b4b7: forward to 21 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
   const readme = (): string => readFileSync(join(REPO_ROOT, "README.md"), "utf-8");
 
   test("no stale 17-user-invocable token survives", () => {
     expect(readme()).not.toMatch(/17 user-invo/);
   });
 
-  test("the lifecycle prose counts 20 user-invoked skills", () => { // Amended by AC-STE-719.14 (M_d1b4b7)
-    expect(readme()).toMatch(/20 user-invo/); // Amended by AC-STE-719.14 (M_d1b4b7)
+  test("the lifecycle prose counts 21 user-invoked skills", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+    expect(readme()).toMatch(/21 user-invo/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
   });
 
-  test("the structure block counts 29 (20 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7)
-    expect(readme()).toMatch(/29\s*\(20\s*\+\s*9\)/); // Amended by AC-STE-719.14 (M_d1b4b7)
+  test("the structure block counts 30 (21 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+    expect(readme()).toMatch(/30\s*\(21\s*\+\s*9\)/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
   });
 
   test("the skills table no longer carries a /upgrade row", () => {
@@ -128,11 +128,11 @@ describe("AC-STE-391.8 — README count pins (M_d1b4b7: forward to 20 + 9)", () 
   });
 });
 
-describe("AC-STE-391.8 — CLAUDE.md structure block (M_d1b4b7: forward to 20 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7)
+describe("AC-STE-391.8 — CLAUDE.md structure block (M_d1b4b7: forward to 21 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
   const claudeMd = (): string => readFileSync(join(REPO_ROOT, "CLAUDE.md"), "utf-8");
 
-  test("the skills line counts 29 slash commands (20 user-invocable + 9 dispatch)", () => { // Amended by AC-STE-719.14 (M_d1b4b7)
-    expect(claudeMd()).toMatch(/29\s+slash commands\s+\(20\s+user-invocable\s+\+\s+9\s+dispatch/); // Amended by AC-STE-719.14 (M_d1b4b7)
+  test("the skills line counts 30 slash commands (21 user-invocable + 9 dispatch)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+    expect(claudeMd()).toMatch(/30\s+slash commands\s+\(21\s+user-invocable\s+\+\s+9\s+dispatch/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
   });
 
   test("no stale 17-user-invocable token survives", () => {
@@ -158,21 +158,21 @@ const declaresNonUserInvocable = (body: string): boolean => {
   return /^user-invocable:[ \t]*false[ \t]*$/m.test(frontmatter);
 };
 
-describe("AC-STE-391.9 — skills/ ground truth: 29 dirs, 20 user-invocable", () => { // Amended by AC-STE-719.14 (M_d1b4b7)
+describe("AC-STE-391.9 — skills/ ground truth: 30 dirs, 21 user-invocable", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
   const skillDirs = (): string[] =>
     readdirSync(SKILLS_DIR).filter((name) => statSync(join(SKILLS_DIR, name)).isDirectory());
 
-  test("29 skill directories, upgrade among them", () => { // Amended by AC-STE-719.14 (M_d1b4b7)
+  test("30 skill directories, upgrade among them", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
     const dirs = skillDirs();
-    expect(dirs.length).toBe(29); // Amended by AC-STE-719.14 (M_d1b4b7)
+    expect(dirs.length).toBe(30); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
     expect(dirs).toContain("upgrade");
   });
 
-  test("exactly 20 skills are user-invocable (no `user-invocable: false`), upgrade NOT among them", () => { // Amended by AC-STE-719.14 (M_d1b4b7)
+  test("exactly 21 skills are user-invocable (no `user-invocable: false`), upgrade NOT among them", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
     const userInvocable = skillDirs().filter(
       (dir) => !declaresNonUserInvocable(readFileSync(join(SKILLS_DIR, dir, "SKILL.md"), "utf-8")),
     );
-    expect(userInvocable.length).toBe(20); // Amended by AC-STE-719.14 (M_d1b4b7)
+    expect(userInvocable.length).toBe(21); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
     expect(userInvocable).not.toContain("upgrade");
   });
 });
