@@ -151,7 +151,7 @@ Each round has three sequential stages. **Complete each stage before starting th
 
    Stage B runs two sequential `code-reviewer` invocations via the `Agent` tool: **Pass 1 — Spec Compliance** then **Pass 2 — Code Quality**. Both use `agents/code-reviewer.md`'s canonical rubric; only the prompt differs. Delegation keeps each review in an isolated context.
 
-   **If Pass 1 returns critical findings: Skip Pass 2. Fix findings, re-run gate check, then re-invoke Pass 1 on round 2 — if round 2 still fails, escalate.**
+   **If Pass 1 returns critical findings: Skip Pass 2. Fix findings, re-run gate check, then re-invoke Pass 1 on round 2 — if round 2 still fails, escalate.** Before applying any round's fixes, record `<fix-base>`, the tree id this prints, with `i="$(git rev-parse --absolute-git-dir)/dpt-fix-index"; GIT_INDEX_FILE=$i git read-tree --empty && GIT_INDEX_FILE=$i git add -A && GIT_INDEX_FILE=$i git write-tree` in one Bash call (a separate index in the git dir, so neither the index nor the tree changes); after the fixes build `<fix-now>` the same way, and the fix diff is `git diff <fix-base> <fix-now>`, so files the fix adds count. The round 2 re-invocation of the failing pass also carries the round-1 fix diff and requires a section "Concurrency and ordering paths this fix touches": each path with the test that covers it, or `CONCERN: uncovered`. Prompts: `docs/implement-reference.md` § Fix-diff review.
 
    Resolve `<base-ref>` once before either pass: feature branch's merge base (e.g., `git merge-base HEAD main`), `HEAD~1` on a hotfix on main, or `HEAD` if Phase 2 left uncommitted changes.
 
@@ -208,7 +208,7 @@ Each round has three sequential stages. **Complete each stage before starting th
 
    ### Decision (deterministic, not vibes)
 
-   h. **Decision:** GATE PASSED ⇒ exit loop. GATE PASSED WITH NOTES ⇒ carry notes into Phase 4 report, exit loop. Issues on round 1 ⇒ fix + re-run gate + go to round 2. Issues on round 2 ⇒ escalate to user. Full matrix: `docs/implement-reference.md` § Decision matrix.
+   h. **Decision:** GATE PASSED ⇒ exit loop. GATE PASSED WITH NOTES ⇒ carry notes into Phase 4 report, exit loop. Issues on round 1 ⇒ fix + re-run gate + go to round 2. Issues on round 2 ⇒ escalate to user. **Fix-diff pass (after round-2 fixes).** Round-2 issues are fixed either by the run, before it escalates (the matrix's different-types row), or later at the operator's choice. Either way, record `<fix-base>` before the fixes, then run one `code-reviewer` invocation over the round-2 fix diff only, requiring the same "Concurrency and ordering paths this fix touches" section: `OVERALL: OK` ⇒ Phase 4 once the operator agrees; `OVERALL: CONCERNS` ⇒ escalate to the operator; there is no third fix round. Full matrix: `docs/implement-reference.md` § Decision matrix.
 
    i. **After any fix** — re-run the full gate fresh, cite actual numbers (e.g., "47 tests, 0 failures, 0 errors"). Never claim clean from memory. A command the gate reports as `(reused)` counts as fresh: its key was recomputed on the spot, and its numbers are the stored run's. After any fix the tree differs, so the key differs and the command runs. Only if the `/gate-check` receipt call printed `review_findings: on`, write each Stage B pass's returned review to a temp file and record its counts with `bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/review_findings_receipt.ts" record "<checkout root>" code-review "<that file>"`.
 
@@ -338,7 +338,7 @@ Full skip-case table: `docs/implement-reference.md` § Phase 5.
 - Do NOT proceed if the gate check fails — fix first
 - Do NOT skip tests — always write tests before implementation
 - Do NOT commit without user approval
-- Do NOT self-review more than 2 rounds — escalate instead of looping
+- Do NOT self-review more than 2 rounds — escalate instead of looping: two fix rounds, then the fix-diff pass after round 2 passes or escalates, never fixes
 - Do NOT silently work around a broken spec — update the spec first (Phase 2 step 9)
 - Do NOT let edge cases live only in code — always backfill specs
 - Do NOT modify or delete existing tests to make new code pass — if an existing test fails, either the new code is wrong or the spec changed (and spec changes need user approval)
