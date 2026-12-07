@@ -108,7 +108,7 @@ describe("spec-research skill frontmatter (AC-STE-230.2)", () => {
     const { fields } = parseFrontmatter(SKILL_PATH);
     expect(fields.name).toBe("spec-research");
     expect(fields.context).toBe("fork");
-    expect(fields.agent).toBe("spec-researcher");
+    expect(fields.agent).toBe("dev-process-toolkit:spec-researcher");
     expect(fields["user-invocable"]).toBe("false");
     expect(fields["argument-hint"]).toBe("'<topic description>'");
     expect(fields.description).toBeTruthy();

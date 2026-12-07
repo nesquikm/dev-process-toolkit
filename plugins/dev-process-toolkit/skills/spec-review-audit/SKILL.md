@@ -2,7 +2,7 @@
 name: spec-review-audit
 description: Internal spec-review audit fork — invoked exclusively by /dev-process-toolkit:spec-review via context:fork pairing with the spec-reviewer subagent. Audits the FR's specs against shipped code (read-only) and emits a spec-review-result fenced block. Do not invoke directly.
 context: fork
-agent: spec-reviewer
+agent: dev-process-toolkit:spec-reviewer
 user-invocable: false
 argument-hint: '<FR-id> + changed-files list'
 ---

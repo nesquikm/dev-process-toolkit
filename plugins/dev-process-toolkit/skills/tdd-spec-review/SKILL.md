@@ -2,7 +2,7 @@
 name: tdd-spec-review
 description: Internal TDD spec-review fork — invoked exclusively by /dev-process-toolkit:tdd via context:fork pairing with the tdd-spec-reviewer subagent, exactly once at the end of an FR after REFACTOR is GREEN. Audits the FR's ACs (read-only) and emits a tdd-spec-review-result fenced block. Do not invoke directly.
 context: fork
-agent: tdd-spec-reviewer
+agent: dev-process-toolkit:tdd-spec-reviewer
 user-invocable: false
 argument-hint: '<FR-id> + changed-files list'
 ---

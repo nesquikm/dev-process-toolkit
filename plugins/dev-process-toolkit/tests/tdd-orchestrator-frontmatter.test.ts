@@ -67,9 +67,9 @@ describe("AC-STE-225.1 — child-skill frontmatter shape", () => {
       expect(fm.context).toBe("fork");
     });
 
-    test(`${dir} declares \`agent: ${agent}\` resolving to a real agents/*.md`, () => {
+    test(`${dir} declares \`agent: dev-process-toolkit:${agent}\` resolving to a real agents/*.md`, () => {
       const fm = parseFrontmatter(readSkill(dir));
-      expect(fm.agent).toBe(agent);
+      expect(fm.agent).toBe(`dev-process-toolkit:${agent}`);
       const agentPath = join(agentsDir, `${agent}.md`);
       expect(existsSync(agentPath)).toBe(true);
     });

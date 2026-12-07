@@ -90,17 +90,17 @@ function makeFixture(spec: FixtureSpec): { root: string; cleanup: () => void } {
   writeChild(
     "tdd-write-test",
     spec.writeTest,
-    child({ agent: "tdd-test-writer" }),
+    child({ agent: "dev-process-toolkit:tdd-test-writer" }),
   );
   writeChild(
     "tdd-implement",
     spec.implement,
-    child({ agent: "tdd-implementer" }),
+    child({ agent: "dev-process-toolkit:tdd-implementer" }),
   );
   writeChild(
     "tdd-refactor",
     spec.refactor,
-    child({ agent: "tdd-refactorer" }),
+    child({ agent: "dev-process-toolkit:tdd-refactorer" }),
   );
   const writeAgent = (name: string, content: string | null | undefined) => {
     if (content === null) return;
@@ -155,7 +155,7 @@ describe("AC-STE-225.7 — tdd_orchestrator_integrity probe", () => {
 
   test("(b) child without context: fork ⇒ violation", async () => {
     const fx = makeFixture({
-      writeTest: child({ agent: "tdd-test-writer", contextFork: false }),
+      writeTest: child({ agent: "dev-process-toolkit:tdd-test-writer", contextFork: false }),
     });
     try {
       const r = await runTddOrchestratorIntegrityProbe(fx.root);
@@ -184,7 +184,7 @@ describe("AC-STE-225.7 — tdd_orchestrator_integrity probe", () => {
 
   test("(d) child without `user-invocable: false` ⇒ violation", async () => {
     const fx = makeFixture({
-      refactor: child({ agent: "tdd-refactorer", userInvocableFalse: false }),
+      refactor: child({ agent: "dev-process-toolkit:tdd-refactorer", userInvocableFalse: false }),
     });
     try {
       const r = await runTddOrchestratorIntegrityProbe(fx.root);
@@ -248,7 +248,7 @@ describe("AC-STE-225.7 — tdd_orchestrator_integrity probe", () => {
     mkdirSync(join(skillsBase, "tdd-write-test"), { recursive: true });
     writeFileSync(
       join(skillsBase, "tdd-write-test", "SKILL.md"),
-      child({ agent: "tdd-test-writer" }),
+      child({ agent: "dev-process-toolkit:tdd-test-writer" }),
     );
     try {
       const r = await runTddOrchestratorIntegrityProbe(root);

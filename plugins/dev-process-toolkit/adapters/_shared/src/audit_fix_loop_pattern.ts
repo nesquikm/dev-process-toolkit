@@ -26,6 +26,7 @@ import {
   splitToolsList,
   type IntegrityViolation,
   type Severity,
+  pluginAgentProblem,
 } from "./tdd_probe_helpers";
 
 export type { Severity };
@@ -168,15 +169,14 @@ export async function runAuditFixLoopPatternInvariantsProbe(
           `child skill is missing \`agent:\` field at skills/${entry.child}/SKILL.md`,
         );
       } else {
-        const agentPath = join(agentsBase, `${agentName}.md`);
-        if (!existsSync(agentPath)) {
+        const problem = pluginAgentProblem(agentName, entry.subagent, agentsBase);
+        if (problem !== null) {
           pushViolation(
             violations,
             projectRoot,
             childPath,
             lineNumberOfKey(childBody, "agent"),
-            `child skill \`agent: ${agentName}\` does not resolve to ` +
-              `agents/${agentName}.md at skills/${entry.child}/SKILL.md`,
+            `${problem} at skills/${entry.child}/SKILL.md`,
           );
         }
       }

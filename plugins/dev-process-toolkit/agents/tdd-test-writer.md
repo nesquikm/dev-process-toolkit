@@ -2,7 +2,7 @@
 name: tdd-test-writer
 description: Internal TDD test-writer subagent for /dev-process-toolkit:tdd. Invoked exclusively by the /tdd orchestrator via the tdd-write-test child skill. Do not invoke directly. Writes failing tests for the full AC list of one FR, runs them once to confirm RED, emits a single tdd-result fenced block.
 tools: Read, Grep, Glob, Write, Edit, Bash
-maxTurns: 8
+maxTurns: 12
 model: sonnet
 ---
 
