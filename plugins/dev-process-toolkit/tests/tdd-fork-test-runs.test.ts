@@ -27,19 +27,28 @@ const FORK_FILES = [
 
 const TEST_WRITER_FILES = ["agents/tdd-test-writer.md", "skills/tdd-write-test/SKILL.md"];
 
-const PERL_FORM = `perl -e '$SIG{ALRM}=sub{kill "TERM",-$$}; setpgrp; alarm shift; system @ARGV; exit $?>>8' <s>`;
+const PERL_FORM = `perl -e '$SIG{ALRM}=sub{$SIG{TERM}="IGNORE"; kill "TERM",-$$; sleep 5; kill "KILL",-$$}; setpgrp; alarm shift; system @ARGV; exit $?>>8' <s>`;
 
 // ---------------------------------------------------------------------------
 // AC-STE-917.1 — the doc and the eight fork files state the rule.
 // ---------------------------------------------------------------------------
 
 describe("AC-STE-917.1 — docs/tdd-fork-test-runs.md states the rule", () => {
-  test("names `timeout <s>` verbatim", () => {
-    expect(read(DOC)).toContain("`timeout <s>`");
+  test("names `timeout -k 5 <s>` verbatim", () => {
+    expect(read(DOC)).toContain("`timeout -k 5 <s>`");
   });
 
-  test("names `gtimeout <s>` verbatim", () => {
-    expect(read(DOC)).toContain("`gtimeout <s>`");
+  test("names `gtimeout -k 5 <s>` verbatim", () => {
+    expect(read(DOC)).toContain("`gtimeout -k 5 <s>`");
+  });
+
+  test("its Limits line says a process in its own session escapes every form and falls to the teardown rule", () => {
+    const limits = read(DOC).split("\n").find((l) => l.startsWith("**Limits.**")) ?? "";
+    expect({ ownSession: /own session/.test(limits), setsid: limits.includes("setsid"), teardown: /teardown/.test(limits) }).toEqual({
+      ownSession: true,
+      setsid: true,
+      teardown: true,
+    });
   });
 
   test("names the perl process-group form verbatim", () => {
@@ -126,6 +135,13 @@ echo $$ >> "$pf"
 wait
 `;
 
+// The same tree, every process ignoring TERM (an ignored signal is inherited).
+const HANG_IGNORING_TERM = HANG_SCRIPT.replace('pf="$1"', 'pf="$1"\ntrap "" TERM');
+
+// The runner shell takes TERM, but its child and grandchild ignore it: the
+// runner ends at once and leaves the two behind unless the bound sends KILL.
+const HANG_DESCENDANTS_IGNORE_TERM = HANG_SCRIPT.replace("bash -c 'sleep 60", `bash -c 'trap "" TERM; sleep 60`);
+
 interface Spawned {
   boundPid: number;
   pidFile: string;
@@ -167,11 +183,11 @@ afterEach(() => {
   }
 });
 
-async function runBoundedHang(boundArgv: (script: string, pidFile: string) => string[]) {
+async function runBoundedHang(boundArgv: (script: string, pidFile: string) => string[], hang: string = HANG_SCRIPT) {
   const dir = mkdtempSync(join(tmpdir(), "ste-917-"));
   const script = join(dir, "hang.sh");
   const pidFile = join(dir, "pids");
-  writeFileSync(script, HANG_SCRIPT);
+  writeFileSync(script, hang);
   chmodSync(script, 0o755);
 
   const started = Date.now();
@@ -183,7 +199,7 @@ async function runBoundedHang(boundArgv: (script: string, pidFile: string) => st
     proc.exited.then(() => true),
     new Promise<false>((r) => setTimeout(() => r(false), limitMs)),
   ]);
-  if (!finished) throw new Error(`the bounded run did not exit within ${limitMs} ms of a 1 s bound`);
+  if (!finished) throw new Error(`the bounded run did not exit within ${limitMs} ms of a 1 s bound and a 5 s grace`);
   const elapsedMs = Date.now() - started;
 
   const pids = readPids(pidFile);
@@ -217,17 +233,33 @@ describe("AC-STE-917.2 — the bounded forms leave no descendant of a hung tree"
     });
   }, 30_000);
 
+  test("the doc's perl form: a tree that ignores TERM is gone after the grace", async () => {
+    const perlScript = perlScriptFromDoc();
+    const r = await runBoundedHang((script, pf) => ["perl", "-e", perlScript, "1", "bash", script, pf], HANG_IGNORING_TERM);
+    expect({ pidCount: r.pidCount, survivors: r.survivors }).toEqual({ pidCount: 3, survivors: [] });
+  }, 30_000);
+
+  test("the doc's perl form: descendants that alone ignore TERM are gone after the grace, though the runner ended at once", async () => {
+    const perlScript = perlScriptFromDoc();
+    const r = await runBoundedHang((script, pf) => ["perl", "-e", perlScript, "1", "bash", script, pf], HANG_DESCENDANTS_IGNORE_TERM);
+    expect({ pidCount: r.pidCount, survivors: r.survivors }).toEqual({ pidCount: 3, survivors: [] });
+  }, 30_000);
+
   test.skipIf(timeoutBin === null)(
     "timeout (or gtimeout), 1 s bound: shell, child and grandchild are all gone — skipped when neither binary exists",
     async () => {
       // The doc must name the form the row exercises.
-      expect(read(DOC)).toContain("`timeout <s>`");
-      const r = await runBoundedHang((script, pf) => [timeoutBin!, "1", "bash", script, pf]);
-      expect({ pidCount: r.pidCount, survivors: r.survivors, boundFired: r.elapsedMs < 10_000 }).toEqual({
-        pidCount: 3,
-        survivors: [],
-        boundFired: true,
-      });
+      expect(read(DOC)).toContain("`timeout -k 5 <s>`");
+      const r = await runBoundedHang((script, pf) => [timeoutBin!, "-k", "5", "1", "bash", script, pf]);
+      // And a tree that ignores TERM ends by the KILL after the grace.
+      const t = await runBoundedHang((script, pf) => [timeoutBin!, "-k", "5", "1", "bash", script, pf], HANG_IGNORING_TERM);
+      expect({
+        pidCount: r.pidCount,
+        survivors: r.survivors,
+        boundFired: r.elapsedMs < 10_000,
+        termIgnoredPidCount: t.pidCount,
+        termIgnoredSurvivors: t.survivors,
+      }).toEqual({ pidCount: 3, survivors: [], boundFired: true, termIgnoredPidCount: 3, termIgnoredSurvivors: [] });
     },
     30_000,
   );
