@@ -40,7 +40,7 @@ import {
 // Amended by AC-STE-788.1 (M_870603): line 102's step-11 gate-check line is undone by undoSte788 before the hash.
 // Amended by AC-STE-878.5 (M_43bc84): line 125's lens-read bullet is undone by undoSte878 before the hash.
 // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): lines 270 and 282's matrix wording is undone by undoSte884 first.
-import { ADMITTED_INDEXES, LENS_READ_INDEX, STEP_11_INDEX, STEP_14_APPEND, STEP_8_APPEND, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, currentIndex } from "./_m_5f3c43_ste738_implement_admissions";
+import { ADMITTED_INDEXES, LENS_READ_INDEX, STEP_11_INDEX, STEP_14_APPEND, STEP_8_APPEND, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, undoSte920, currentIndex } from "./_m_5f3c43_ste738_implement_admissions";
 
 afterAll(cleanupTemps);
 
@@ -74,7 +74,10 @@ function appendedToLine297(body: string): { appended: string } | { error: string
   // Amended by AC-STE-745.1 (M_d1e7b1): the STE-745 step-14 append is undone before everything.
   // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): the matrix-wording edits are undone first of all.
   // RULING (STE-900, M_41a038, operator 2026-12-01): line 49's trunk-OK wording is undone before everything.
-  const s900 = undoSte900(body.split("\n"));
+  // Amended by STE-920 (M_c11bba): the three fix-diff-review insertions are undone before everything.
+  const s920 = undoSte920(body.split("\n"));
+  if ("error" in s920) return s920;
+  const s900 = undoSte900(s920.lines);
   if ("error" in s900) return s900;
   const s884 = undoSte884(s900.lines);
   if ("error" in s884) return s884;
