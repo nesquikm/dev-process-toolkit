@@ -40,6 +40,9 @@ describe("AC-STE-916.3 — every tdd fork file states the git rule", () => {
       expect(para!).toMatch(/git show/);
       expect(para!).toMatch(/worktree/);
       expect(para!).toMatch(/background/);
+      // pull, rebase and merge only with --no-autostash (an autostash is a stash).
+      for (const sub of ["pull", "rebase", "merge"]) expect(para!).toMatch(new RegExp(`\\bgit ${sub}\\b`));
+      expect(para!).toMatch(/--no-autostash/);
     });
   }
 
@@ -63,6 +66,7 @@ describe("AC-STE-916.4 — the hooks reference lists the guard", () => {
     for (const sub of FORBIDDEN) expect(section).toMatch(new RegExp(`\\b${sub}\\b`));
     expect(section).toMatch(/run_in_background/);
     expect(section).toMatch(/git show/);
+    expect(section).toMatch(/--no-autostash/);
   });
 });
 

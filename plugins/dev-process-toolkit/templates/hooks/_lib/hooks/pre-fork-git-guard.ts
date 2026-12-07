@@ -36,29 +36,25 @@ const VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namesp
 /** Subcommands that rewrite the working tree or index. */
 const MUTATING = new Set(["stash", "reset", "checkout", "switch", "restore", "clean"]);
 
-/** A `-c <key>[=<value>]` setting that turns on an autostash (`rebase.autoStash`, `merge.autoStash`). */
-function autostashConfig(setting: string): boolean {
-  const eq = setting.indexOf("=");
-  const key = (eq < 0 ? setting : setting.slice(0, eq)).toLowerCase();
-  if (!key.endsWith(".autostash")) return false;
-  if (eq < 0) return true;
-  return ["true", "yes", "on", "1"].includes(setting.slice(eq + 1).toLowerCase());
-}
+/**
+ * Subcommands that stash the tree first when an autostash is on. Git turns it
+ * on from many channels (git config, `-c`, `--config-env`, `GIT_CONFIG_*`, an
+ * abbreviated `--autost`, any boolean spelling), and `--no-autostash` on the
+ * command line overrides them all. So a fork may run these only with it.
+ */
+const AUTOSTASHING = new Set(["pull", "rebase", "merge"]);
 
 /**
- * The git subcommand after git's global options, its remaining words, and
- * whether a `-c` global option turns on an autostash.
+ * The git subcommand after git's global options, and its remaining words.
  * Out of scope, by design: a git alias (`git -c alias.x='reset --hard' x`) and
  * an unexpanded program word (`$GIT reset`) are not followed. The guard stops a
  * fork's ordinary tree-rewriting call; it is not a sandbox against a fork that
  * sets out to evade it.
  */
-function gitSubcommand(argv: readonly string[]): { sub: string | undefined; rest: string[]; autostash: boolean } {
+function gitSubcommand(argv: readonly string[]): { sub: string | undefined; rest: string[] } {
   let i = 1;
-  let autostash = false;
   while (i < argv.length) {
     const w = argv[i]!;
-    if (w === "-c" && argv[i + 1] !== undefined && autostashConfig(argv[i + 1]!)) autostash = true;
     if (VALUE_OPTIONS.has(w)) {
       i += 2;
       continue;
@@ -69,7 +65,7 @@ function gitSubcommand(argv: readonly string[]): { sub: string | undefined; rest
     }
     break;
   }
-  return { sub: argv[i], rest: argv.slice(i + 1), autostash };
+  return { sub: argv[i], rest: argv.slice(i + 1) };
 }
 
 /** Why one invocation is refused, or null. */
@@ -77,10 +73,17 @@ function refusal(inv: ShellInvocation): string | null {
   if (inv.nestingExceeded) return `a nested shell deeper than ${MAX_NESTING} levels could not be read`;
   const argv0 = inv.argv[0];
   if (!argv0Is(argv0, "git")) return null;
-  const { sub, rest, autostash } = gitSubcommand(inv.argv);
+  const { sub, rest } = gitSubcommand(inv.argv);
   if (sub === undefined) return null;
-  // `pull`, `rebase` and `merge` stash the tree first under an autostash: the dpt#157 failure under another name.
-  if (autostash || rest.includes("--autostash")) return `\`git ${sub}\` with an autostash stashes the shared working tree`;
+  // Under an autostash these stash the tree first: the dpt#157 failure under another name.
+  if (AUTOSTASHING.has(sub)) {
+    const end = rest.indexOf("--");
+    const options = end < 0 ? rest : rest.slice(0, end);
+    // The last autostash word wins in git, abbreviations included (`--autost`), so `--no-autostash` must be it.
+    const last = options.filter((w) => w.startsWith("--auto") || w.startsWith("--no-auto")).at(-1);
+    if (last === "--no-autostash") return null;
+    return `\`git ${sub}\` without \`--no-autostash\` may autostash the shared working tree`;
+  }
   if (!MUTATING.has(sub)) return null;
   if (sub === "stash" && (rest[0] === "list" || rest[0] === "show")) return null;
   return `\`git ${sub}\` rewrites the shared working tree`;
@@ -112,7 +115,7 @@ export function refuseCommand(
 const GIT_REMEDY =
   "read an old version with `git show <rev>:<path>`, or check it out into a temporary worktree outside the checkout " +
   "(`git worktree add <dir outside the checkout> <rev>`); never stash, reset, checkout, switch, restore or clean in a fork, " +
-  "and never pull, rebase or merge with an autostash.";
+  "and never pull, rebase or merge without `--no-autostash` on the command line.";
 
 if (import.meta.main) {
   const payload = parseHookPayload(await Bun.stdin.text());

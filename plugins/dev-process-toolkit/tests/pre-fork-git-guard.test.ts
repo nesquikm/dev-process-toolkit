@@ -71,13 +71,38 @@ describe("dpt#157 — refused from a DPT fork", () => {
     "FOO=1 git stash",
     "git -c core.pager=cat stash",
     "/usr/bin/git stash",
-    // An autostash stashes the tree under another subcommand's name.
+    // An autostash stashes the tree under another subcommand's name, and git
+    // turns it on from config the guard cannot see: pull, rebase and merge
+    // run only with `--no-autostash`, the one setting that overrides them all.
     "git pull --autostash",
     "git rebase --autostash main",
     "git merge --autostash topic",
     "git -c rebase.autoStash=true rebase main",
     "git -c rebase.autostash pull --rebase",
     "git -c merge.autoStash=yes merge topic",
+    // A plain call: the operator's own git config may set rebase.autoStash.
+    "git pull --rebase",
+    "git rebase main",
+    "git merge topic",
+    "git config rebase.autostash true && git rebase main",
+    // Abbreviated options git accepts as --autostash.
+    "git rebase --autost main",
+    "git merge --autosta topic",
+    "git pull --rebase --autost",
+    // Any boolean spelling git reads as true.
+    "git -c rebase.autostash=2 rebase main",
+    "git -c rebase.autostash=-1 rebase main",
+    "git -c rebase.autostash=0x1 rebase main",
+    "git -c rebase.autostash=1k rebase main",
+    // Config from the environment or --config-env.
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=rebase.autostash GIT_CONFIG_VALUE_0=true git rebase main",
+    "GIT_CONFIG_PARAMETERS=\"'rebase.autostash'='true'\" git rebase main",
+    "git --config-env=rebase.autostash=V rebase main",
+    // The last autostash word wins in git, so a later --autostash undoes --no-autostash.
+    "git rebase --no-autostash --autostash main",
+    "git rebase --no-autostash --autost main",
+    // A --no-autostash after `--` is a pathspec, not an option.
+    "git merge topic -- --no-autostash",
   ];
   for (const command of refused) {
     test(`refuses ${JSON.stringify(command)}`, () => {
@@ -167,8 +192,22 @@ describe("dpt#157 — allowed", () => {
     expect(run(payload("git stash", { agentId: "a1", agentType: "dev-process-toolkit:code-reviewer" })).exitCode).toBe(2);
   });
 
-  test("an autostash turned off, and pull/rebase/merge without one, pass", () => {
-    for (const command of ["git pull --no-autostash", "git -c rebase.autoStash=false rebase main", "git merge topic", "git -c core.pager=cat pull"]) {
+  test("pull, rebase and merge with --no-autostash pass, whatever the config says", () => {
+    for (const command of [
+      "git pull --no-autostash",
+      "git pull --rebase --no-autostash",
+      "git rebase --no-autostash main",
+      "git merge --no-autostash topic",
+      "git -c rebase.autoStash=true rebase --no-autostash main",
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=rebase.autostash GIT_CONFIG_VALUE_0=true git rebase --no-autostash main",
+      "git rebase --autostash --no-autostash main",
+    ]) {
+      expect(run(payload(command, DPT_FORK)).exitCode).toBe(0);
+    }
+  });
+
+  test("--autostash outside pull, rebase and merge is not an option (no false positives)", () => {
+    for (const command of ["git log -1 -- --autostash", "git commit -m --autostash", "git merge-base main topic", "git log --grep=--autostash"]) {
       expect(run(payload(command, DPT_FORK)).exitCode).toBe(0);
     }
   });

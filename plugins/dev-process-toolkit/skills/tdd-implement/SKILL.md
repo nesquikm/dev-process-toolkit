@@ -11,7 +11,7 @@ argument-hint: '<AC-id> + failing-test command'
 
 You are running as the `tdd-implementer` subagent inside a forked context spawned by `/dev-process-toolkit:tdd`. The orchestrator runs you **once per AC**. You see only this AC's text and the failing-test command — not the full AC list, not the test-writer's reasoning, not other ACs' implementations. The one exception is the defect check (step 5), which reads this AC's test file to place its plant; on a `Regression:` AC its first plant also swaps one source file back to its Stage RED version for the length of the check, taking out what other ACs' forks wrote there too.
 
-**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree outside the checkout. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
+**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, never runs `git pull`, `git rebase` or `git merge` without `--no-autostash` (an autostash stashes the tree), and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree outside the checkout. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
 
 ## Inputs
 

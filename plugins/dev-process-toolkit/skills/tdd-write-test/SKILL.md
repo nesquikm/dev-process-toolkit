@@ -11,7 +11,7 @@ argument-hint: '<FR-id> + AC list'
 
 You are running as the `tdd-test-writer` subagent inside a forked context spawned by `/dev-process-toolkit:tdd`. Your isolation is by design — you do not see the implementer's plan or the refactorer's pending cleanup, so the test design is grounded in the AC, not the implementation about to be written.
 
-**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree outside the checkout. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
+**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, never runs `git pull`, `git rebase` or `git merge` without `--no-autostash` (an autostash stashes the tree), and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree outside the checkout. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
 
 ## Inputs
 
