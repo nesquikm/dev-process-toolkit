@@ -7,7 +7,7 @@
 // passes or escalates and never opens a third fix round.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { STE_920_INSERTIONS, undoSte920 } from "./_m_5f3c43_ste738_implement_admissions";
@@ -24,7 +24,7 @@ const PHASE3 = (() => {
 
 const SECTION = "Concurrency and ordering paths this fix touches";
 
-const RECIPE = `i="$(git rev-parse --absolute-git-dir)/dpt-fix-index"; GIT_INDEX_FILE=$i git read-tree --empty && GIT_INDEX_FILE=$i git add -A && GIT_INDEX_FILE=$i git write-tree`;
+const RECIPE = `i="$(git rev-parse --absolute-git-dir)/dpt-fix-index"; rm -f "$i"; { ! git rev-parse -q --verify HEAD >/dev/null || GIT_INDEX_FILE="$i" git read-tree HEAD; } && GIT_INDEX_FILE="$i" git add -A && GIT_INDEX_FILE="$i" git write-tree; rm -f "$i"`;
 
 // AC-STE-920.1: the skill sits at its NFR-1 line cap, so the pass is an inline
 // bold item inside the Decision line, not a `###` section. The pass is the
@@ -148,29 +148,43 @@ describe("STE-920 — the snapshot recipe, run for real", () => {
     expect(recipe).toBe(RECIPE);
   });
 
+  test("the reference runs the pass after every round-2 fix, after the gate re-run, and says what a fix after its CONCERNS means", () => {
+    expect({
+      everyFix: REF.includes("This runs after every round-2 fix: the fix the run makes on the different-types row before it escalates, and a fix the operator chooses at either escalation."),
+      order: REF.includes("apply them, re-run the gate, then invoke `code-reviewer` once"),
+      reentry: REF.includes("that fix is a new round-2 fix: record a new `<fix-base>`, re-run the gate, and run the pass once more over that fix diff."),
+    }).toEqual({ everyFix: true, order: true, reentry: true });
+  });
+
   test("the reference says to take one snapshot at a time, since snapshots share the index file", () => {
     expect(REF).toContain("Take one snapshot at a time in a checkout: two at once would share the index file.");
   });
 
-  test("two snapshots diff to exactly the fix, untracked, deleted and newly ignored files included, and the real index is untouched", () => {
+  test("two snapshots diff to exactly the fix, untracked, deleted, newly ignored and tracked-but-ignored files included; the real index is untouched and no index file is left", () => {
     try {
       sh("git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init");
       writeFileSync(join(dir, "a.ts"), "a\n");
       writeFileSync(join(dir, "untracked-at-base.ts"), "u\n");
       writeFileSync(join(dir, "later-ignored.log"), "l\n");
-      sh("git add a.ts && git -c user.name=t -c user.email=t@t commit -q -m base");
+      // A tracked file the ignore rules match: the house fixtures are this shape.
+      writeFileSync(join(dir, ".git", "info", "exclude"), "*.json\n");
+      writeFileSync(join(dir, "cfg.json"), "{}\n");
+      sh("git add a.ts && git add -f cfg.json && git -c user.name=t -c user.email=t@t commit -q -m base");
       const staged = sh("git diff --cached --name-only");
       const base = sh(recipe);
       // The "fix": edit a tracked file, add one, delete one, ignore one.
       writeFileSync(join(dir, "a.ts"), "a fixed\n");
+      writeFileSync(join(dir, "cfg.json"), "{\"fixed\":true}\n");
       writeFileSync(join(dir, "added-by-fix.ts"), "n\n");
       sh("rm untracked-at-base.ts");
       writeFileSync(join(dir, ".gitignore"), "*.log\n");
       const now = sh(recipe);
       const diff = sh(`git diff --name-status ${base} ${now}`).split("\n").sort();
-      expect({ diff, staged: sh("git diff --cached --name-only") }).toEqual({
-        diff: ["A\t.gitignore", "A\tadded-by-fix.ts", "D\tlater-ignored.log", "D\tuntracked-at-base.ts", "M\ta.ts"],
+      const leftover = existsSync(join(sh("git rev-parse --absolute-git-dir"), "dpt-fix-index"));
+      expect({ diff, staged: sh("git diff --cached --name-only"), leftover }).toEqual({
+        diff: ["A\t.gitignore", "A\tadded-by-fix.ts", "D\tlater-ignored.log", "D\tuntracked-at-base.ts", "M\ta.ts", "M\tcfg.json"],
         staged,
+        leftover: false,
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -142,7 +142,7 @@ The self-review loop has hard exit conditions that Stage C feeds into. For refer
 | Issues found on round 1 | Fix, re-run gate check, go to round 2 |
 | Issues found on round 2, same issue types as round 1 | **STOP and escalate** — going in circles |
 | Issues found on round 2, different issue types | Fix, re-run gate check, escalate to user (diminishing returns) |
-| A round-2 fix: the one the row above makes before it escalates, or one the operator chooses at either escalation | Run the fix-diff pass over that fix diff only, before reporting: `OVERALL: OK` → Phase 4 once the operator agrees, `OVERALL: CONCERNS` → escalate with its findings; no third fix round |
+| A round-2 fix: the one the row above makes before it escalates, or one the operator chooses at either escalation, the fix-diff pass's own included | Re-run the gate, then run the fix-diff pass over that fix diff only, before reporting: `OVERALL: OK` → Phase 4 once the operator agrees, `OVERALL: CONCERNS` → escalate with its findings; no third fix round |
 
 After any fix, always re-run the full gate check before continuing. Read the actual output and report the numbers (e.g., `47 tests, 0 failures, 0 errors`). Never claim clean from memory of a previous run. A command the gate reports as `(reused)` counts as fresh: its key was recomputed on the spot, and its numbers are the stored run's. After any fix the tree differs, so the key differs and the command runs.
 
@@ -153,10 +153,10 @@ A review fix can itself break something, most often on a concurrency or ordering
 **The fix base.** Before applying a round's fixes, snapshot the tree through a separate index file in the git dir; the real index and the tree stay as they are. Run it in one Bash call, since a shell variable does not outlive the call, and keep the tree id it prints: that id is `<fix-base>`. A failed `git add` prints no id; stop and report it rather than review an empty diff.
 
 ```bash
-i="$(git rev-parse --absolute-git-dir)/dpt-fix-index"; GIT_INDEX_FILE=$i git read-tree --empty && GIT_INDEX_FILE=$i git add -A && GIT_INDEX_FILE=$i git write-tree
+i="$(git rev-parse --absolute-git-dir)/dpt-fix-index"; rm -f "$i"; { ! git rev-parse -q --verify HEAD >/dev/null || GIT_INDEX_FILE="$i" git read-tree HEAD; } && GIT_INDEX_FILE="$i" git add -A && GIT_INDEX_FILE="$i" git write-tree; rm -f "$i"
 ```
 
-The index file stays inside the git dir, so nothing is left in the temporary directory and no name can race. `git read-tree --empty` clears it first, so each snapshot is built from nothing: deletions and renames count, and a file ignored now is left out even if an earlier snapshot held it. Take one snapshot at a time in a checkout: two at once would share the index file. After the fixes, build `<fix-now>` the same way.
+The index file lives in the git dir and is removed before and after each snapshot, so no stale index is left behind and no name can race. Each snapshot starts from `HEAD` (or from nothing before the first commit), the same temporary-index pattern the defect check's listing uses. Starting from `HEAD` keeps every tracked file, a tracked file that `.gitignore` matches included, so a fix to one shows in the diff. Deletions and renames count, and an untracked file ignored after the base is left out even if the base snapshot held it. Take one snapshot at a time in a checkout: two at once would share the index file. After the fixes, build `<fix-now>` the same way.
 
 **What a round's fix diff holds.** Everything that changed between `<fix-base>` and the next review: the review fixes, and any gate fix made before that review runs. Round 1's fix diff is what round 2 reads; a fix made after round 2 starts a new `<fix-base>`. The fix diff is `git diff <fix-base> <fix-now>`. Compare the two trees, not the tree with the checkout: `git diff <fix-base>` alone reads the checkout through the real index, so a file untracked at the base shows as deleted and a file the fix adds is missing.
 
@@ -171,7 +171,7 @@ End with a section "Concurrency and ordering paths this fix touches": each share
 
 An uncovered path is a Pass 2 concern like any other.
 
-**Fix-diff pass (after round-2 fixes).** This runs when round 2 found issues, the run escalated, and the operator chose to fix them. Record `<fix-base>` before the fixes, then invoke `code-reviewer` once:
+**Fix-diff pass (after round-2 fixes).** This runs after every round-2 fix: the fix the run makes on the different-types row before it escalates, and a fix the operator chooses at either escalation. Record `<fix-base>` before the fixes, apply them, re-run the gate, then invoke `code-reviewer` once; on the different-types row the escalation reports both the gate and the pass:
 
 ```
 Fix-diff pass. Review only this diff: the fixes made after round 2 of the review. Do not review the rest of the change.
@@ -184,7 +184,7 @@ Return one line per concern (CONCERN: file:line — <reason>), then a section "C
 - `OVERALL: OK` → go on to Phase 4 once the operator agrees.
 - `OVERALL: CONCERNS` → escalate to the operator with the findings.
 
-The pass never opens a third fix round. Self-review stays at two fix rounds; this pass only passes or escalates, so it cannot loop.
+The pass never opens a third fix round. Self-review stays at two fix rounds; this pass only passes or escalates, so it cannot loop. When the operator chooses to fix what a pass escalated, that fix is a new round-2 fix: record a new `<fix-base>`, re-run the gate, and run the pass once more over that fix diff. Each such pass waits on the operator's choice, so the run never repeats it on its own.
 
 ## Spec Deviation Check
 
