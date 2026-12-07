@@ -40,6 +40,7 @@ notes: optional one-liner
 - an expectation chosen from the output under test (`if (result.isEmpty) expect(…) else expect(…)`) instead of from what the test controls
 - a test that can finish without reaching its assertion — an early `return`, an exception handler around the assertion (`try`/`catch`, `try`/`except`), a loop over a possibly empty collection as the only assertion site
 - an expected value computed through the code path under test (the same helper, lookup table or localization bundle)
+- an equality that compares by identity (records or tuples holding maps or lists, objects without value equality), which never passes: check each expected value against a value-equal copy of itself before calling the RED valid
 
 If the only viable assertion you can produce is one of these, mark `status: failed` and explain in `notes`. The orchestrator will halt rather than ship a shallow test. A precondition the test cannot control is a declared skip that says why, never a quiet exit; an AC whose only test would skip never goes RED, so report it with `status: failed`.
 
