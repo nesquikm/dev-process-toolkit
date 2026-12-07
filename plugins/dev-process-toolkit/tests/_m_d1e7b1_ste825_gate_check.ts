@@ -161,7 +161,7 @@ export const STE_923_EDITS: ReadonlyArray<{ line: number; prefix: string; before
   { line: 142, prefix: "54. ", before: "an `agent:` resolving to an existing `plugins/dev-process-toolkit/agents/<name>.md`", after: "an `agent:` of `dev-process-toolkit:<name>` resolving to the paired `plugins/dev-process-toolkit/agents/<name>.md`" },
 ];
 
-/** The file with the STE-923 rewrites taken out, or the input unchanged if either is not byte-for-byte in place. Amended by AC-STE-923.4 (M_c11bba) */
+/** The file with the STE-923 rewrites taken out, or the input unchanged if any is not byte-for-byte in place. Amended by AC-STE-923.4 (M_c11bba) */
 export function undoSte923(text: string): string {
   const lines = text.split("\n");
   for (const e of STE_923_EDITS) {
