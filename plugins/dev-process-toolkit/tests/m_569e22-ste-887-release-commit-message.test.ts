@@ -10,8 +10,8 @@
 //                  Unversioned-run paragraph.
 //   AC-STE-887.4 — step 7's two new bullets, directly after the `- **Footers** —` one.
 //   AC-STE-887.6 — the reference documents the front door; in files mode its output
-//                  is byte-identical to the old step-7 template, and it reproduces
-//                  this repository's own v3.13.0 release message.
+//                  is the old step-7 template plus the FRs: list STE-922 added, and it
+//                  reproduces this repository's own v3.13.0 release message with that list.
 //
 // AC-STE-887.5 (the freeze admission) lives in m_2306b6-ste-618-live-proof-gate.test.ts.
 // Every fixture is an invented project under the OS temp directory.

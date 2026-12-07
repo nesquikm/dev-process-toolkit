@@ -369,7 +369,7 @@ Refs: <milestone>
 BREAKING CHANGE: <title>; <title>   (only when a bound FR has breaking: true)
 ```
 
-The `BREAKING CHANGE:` footer joins the titles of every bound FR carrying `breaking: true`, in file order. With no breaking FR the message is byte-identical to the old hand-written step-7 template, in files mode, with or without `Spans:` lines.
+The `BREAKING CHANGE:` footer joins the titles of every bound FR carrying `breaking: true`, in file order. With no breaking FR the message is the old hand-written step-7 template plus the `FRs:` list (STE-922), in files mode, with or without `Spans:` lines.
 
 **Refusals.** Every refusal is printed on stderr in the NFR-10 canonical shape (verdict / `Remedy:` / `Context:`), exits 1, and leaves stdout empty, so no partial message can reach `git commit`:
 
