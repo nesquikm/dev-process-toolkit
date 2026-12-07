@@ -71,6 +71,13 @@ describe("dpt#157 — refused from a DPT fork", () => {
     "FOO=1 git stash",
     "git -c core.pager=cat stash",
     "/usr/bin/git stash",
+    // An autostash stashes the tree under another subcommand's name.
+    "git pull --autostash",
+    "git rebase --autostash main",
+    "git merge --autostash topic",
+    "git -c rebase.autoStash=true rebase main",
+    "git -c rebase.autostash pull --rebase",
+    "git -c merge.autoStash=yes merge topic",
   ];
   for (const command of refused) {
     test(`refuses ${JSON.stringify(command)}`, () => {
@@ -81,15 +88,13 @@ describe("dpt#157 — refused from a DPT fork", () => {
     });
   }
 
-  test("refuses for every DPT agent, prefixed or bare", () => {
+  test("refuses for every DPT agent under its prefixed name", () => {
     const names = readdirSync(join(PLUGIN_ROOT, "agents"))
       .filter((f) => f.endsWith(".md"))
       .map((f) => f.slice(0, -3));
     expect(names.length).toBeGreaterThan(0);
     for (const n of names) {
-      for (const agentType of [n, `dev-process-toolkit:${n}`]) {
-        expect(run(payload("git stash", { agentId: "a1", agentType })).exitCode).toBe(2);
-      }
+      expect(run(payload("git stash", { agentId: "a1", agentType: `dev-process-toolkit:${n}` })).exitCode).toBe(2);
     }
   });
 
@@ -152,6 +157,20 @@ describe("dpt#157 — allowed", () => {
 
   test("an operator's own subagent may stash", () => {
     expect(run(payload("git stash", { agentId: "a1", agentType: "general-purpose" })).exitCode).toBe(0);
+  });
+
+  test("an operator's own agent sharing a DPT stem is not a DPT fork (bare names pass)", () => {
+    for (const agentType of ["code-reviewer", "tdd-implementer", "spec-reviewer"]) {
+      expect(run(payload("git stash", { agentId: "a1", agentType })).exitCode).toBe(0);
+    }
+    // CONTROL: the same stem under the plugin prefix is refused.
+    expect(run(payload("git stash", { agentId: "a1", agentType: "dev-process-toolkit:code-reviewer" })).exitCode).toBe(2);
+  });
+
+  test("an autostash turned off, and pull/rebase/merge without one, pass", () => {
+    for (const command of ["git pull --no-autostash", "git -c rebase.autoStash=false rebase main", "git merge topic", "git -c core.pager=cat pull"]) {
+      expect(run(payload(command, DPT_FORK)).exitCode).toBe(0);
+    }
   });
 
   test("a fork with no agent_type is not a DPT fork", () => {

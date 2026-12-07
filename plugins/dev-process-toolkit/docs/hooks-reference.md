@@ -272,8 +272,9 @@ One opt-in hook is again registered install-side, in project-local settings and 
 - **Name:** `pre-fork-git-guard`
 - **Event:** `PreToolUse`
 - **Matcher:** `Bash` (shim `templates/hooks/process/pre-fork-git-guard.sh`, module `templates/hooks/_lib/hooks/pre-fork-git-guard.ts`; STE-916)
-- **Behavior:** Blocking gate for this plugin's own forked agents. **Fork scope:** it acts only when the payload carries `agent_id` and its `agent_type` names one of this plugin's agents (a stem under `agents/`, bare or prefixed `dev-process-toolkit:`). The main session, an operator's own subagent, a fork payload with no `agent_type`, and empty or unparseable stdin all exit 0. Inside that scope it refuses with exit 2:
+- **Behavior:** Blocking gate for this plugin's own forked agents. **Fork scope:** it acts only when the payload carries `agent_id` and its `agent_type` names one of this plugin's agents (`dev-process-toolkit:<stem>`, a stem under `agents/`). A bare stem is an operator's own agent, such as their own `code-reviewer`. The main session, an operator's own subagent, a fork payload with no `agent_type`, and empty or unparseable stdin all exit 0. Inside that scope it refuses with exit 2:
   - any git invocation whose subcommand, after git's global options (`-C <dir>`, `-c <k=v>`, `--git-dir=…` and the like), is `stash` (except `stash list` and `stash show`), `reset`, `checkout`, `switch`, `restore` or `clean` — each rewrites the shared working tree, index or stash stack under the orchestrator and the other forks;
+  - any git invocation run with an autostash: `--autostash` on `pull`, `rebase` or `merge`, or a `-c` setting such as `rebase.autoStash=true` — it stashes the shared tree under another subcommand's name;
   - a call with `tool_input.run_in_background` set to `true` — a background command outlives the fork's turn and keeps touching the checkout after the fork has returned.
   - a command it cannot read: a shell nested past the shell reader's depth bound, or one the reader fails on. The guard fails open on the payload and closed on the command.
 
