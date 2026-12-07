@@ -10,7 +10,7 @@
 //         model: sonnet
 //   (b) skills/tdd-spec-review/SKILL.md exists with frontmatter
 //         context: fork
-//         agent: tdd-spec-reviewer
+//         agent: dev-process-toolkit:tdd-spec-reviewer
 //         user-invocable: false
 //         allowed-tools (if present) excludes Agent
 //
@@ -48,7 +48,7 @@ function buildMessage(noteBody: string, file: string): string {
       "(AUDIT) stage depends on (a) agents/tdd-spec-reviewer.md carrying " +
       "`tools: Read, Grep, Glob` (no Write/Edit/Bash/Agent), `maxTurns: 8`, " +
       "and `model: sonnet`, and (b) skills/tdd-spec-review/SKILL.md carrying " +
-      "`context: fork`, `agent: tdd-spec-reviewer`, `user-invocable: false`, " +
+      "`context: fork`, `agent: dev-process-toolkit:tdd-spec-reviewer`, `user-invocable: false`, " +
       "and (if present) an `allowed-tools` that excludes `Agent`. Re-add " +
       "the missing shape per skills/tdd-spec-review/SKILL.md and " +
       "agents/tdd-spec-reviewer.md.",
@@ -197,7 +197,7 @@ export async function runTddSpecReviewerInvariantsProbe(
         );
       }
 
-      // agent: tdd-spec-reviewer exact.
+      // agent: dev-process-toolkit:tdd-spec-reviewer exact.
       const agentName = fm.agent ?? "";
       if (agentName !== EXPECTED_AGENT) {
         pushViolation(

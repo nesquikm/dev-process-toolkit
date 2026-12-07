@@ -285,6 +285,25 @@ describe("AC-STE-923.4 — docs show the prefixed plugin agent name", () => {
     });
   }
 
+  // Spec-review drift fix: a probe's Remedy text and the /gate-check probe
+  // catalogue told the operator to write the bare name while the probe refused
+  // it. Every shipped surface — prose AND probe source — is swept, not only the
+  // three docs above.
+  test("no shipped skill, doc, agent or probe source names a plugin agent bare", () => {
+    const hits: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (/\.(md|ts)$/.test(e.name) && !/\.test\.ts$/.test(e.name)) {
+          for (const m of bareAgentMentions(readFileSync(p, "utf-8"))) hits.push(`${p.slice(pluginDir.length + 1)}: ${m}`);
+        }
+      }
+    };
+    for (const d of ["skills", "docs", "agents", join("adapters", "_shared", "src")]) walk(join(pluginDir, d));
+    expect(hits).toEqual([]);
+  });
+
   test("skill-anatomy.md states a plugin skill must prefix its plugin's agent name", () => {
     const text = readFileSync(join(pluginDir, "docs", "skill-anatomy.md"), "utf-8");
     const sentences = text.split(/(?<=[.!?])\s+|\n\n/);

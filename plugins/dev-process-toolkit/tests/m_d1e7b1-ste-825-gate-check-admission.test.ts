@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { STE_756_BLOCK, STE_756_BLOCK_LINE, STE_825_EDITS, STE_825_ROW, STE_825_ROW_LINE, currentGateCheckLine, currentGateCheckLineM_d1e7b1, undoGateCheckM_d1e7b1, undoSte756, undoSte825, undoSte869, STE_869_AFTER, STE_869_BEFORE, STE_869_LINE, undoSte879, STE_879_ROW, STE_879_ROW_LINE, STE_879_JOIN_BEFORE, STE_879_JOIN_LINE, STE_879_NEXT_AFTER, STE_879_NEXT_BEFORE, STE_879_NEXT_LINE, undoSte894, STE_894_AFTER, STE_894_BEFORE, STE_894_LINE, undoSte898, STE_898_EDITS } from "./_m_d1e7b1_ste825_gate_check"; // Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35)
+import { STE_756_BLOCK, STE_756_BLOCK_LINE, STE_825_EDITS, STE_825_ROW, STE_825_ROW_LINE, currentGateCheckLine, currentGateCheckLineM_d1e7b1, undoGateCheckM_d1e7b1, undoSte756, undoSte825, undoSte869, STE_869_AFTER, STE_869_BEFORE, STE_869_LINE, undoSte879, STE_879_ROW, STE_879_ROW_LINE, STE_879_JOIN_BEFORE, STE_879_JOIN_LINE, STE_879_NEXT_AFTER, STE_879_NEXT_BEFORE, STE_879_NEXT_LINE, undoSte894, STE_894_AFTER, STE_894_BEFORE, STE_894_LINE, undoSte898, STE_898_EDITS, undoSte923, STE_923_EDITS } from "./_m_d1e7b1_ste825_gate_check"; // Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35)
 
 const PLUGIN_ROOT = join(import.meta.dir, "..");
 const REL = "plugins/dev-process-toolkit/skills/gate-check/SKILL.md";
@@ -22,7 +22,9 @@ const PRE_EDIT = "8a5a273f";
 // Amended by AC-STE-879.4 (M_43bc84): every leg reads the file with the later STE-879 registration taken out.
 // Amended by AC-STE-894.5 (M_8a3c35): every leg reads the file with the later STE-894 rewrite taken out.
 // Amended by AC-STE-898.6 (M_8a3c35): and with the later STE-898 insertions taken out first.
-const diskBytes = (): string => readFileSync(join(PLUGIN_ROOT, "skills", "gate-check", "SKILL.md"), "utf-8");
+// Amended by AC-STE-923.4 (M_c11bba): and with the later STE-923 rewrites taken out before anything else.
+const rawDiskBytes = (): string => readFileSync(join(PLUGIN_ROOT, "skills", "gate-check", "SKILL.md"), "utf-8");
+const diskBytes = (): string => undoSte923(rawDiskBytes());
 const fileBytes = (): string => undoSte898(diskBytes());
 const onDisk = (): string => undoSte894(fileBytes());
 const shipped = (): string => undoSte879(onDisk());
@@ -257,6 +259,35 @@ describe("AC-STE-898.6 — undoSte898 admits exactly the #41 and #64 decode sent
     l[beside - 1] = `${l[beside - 1]}x`;
     const undone = undoSte898(l.join("\n")).split("\n");
     const before = fileBytes().split("\n");
+    expect(undone.map((u, i) => (u === before[i] ? -1 : i + 1)).filter((n) => n > 0)).toEqual([beside]);
+  });
+});
+
+// Amended by AC-STE-923.4 (M_c11bba)
+describe("AC-STE-923.4 — undoSte923 admits exactly the #50 and #51 prefixed agent names", () => {
+  test("both rewrites are in place on their entries' own lines, once each, with the line count unchanged", () => {
+    const l = rawDiskBytes().split("\n");
+    for (const e of STE_923_EDITS) {
+      expect(l[e.line - 1]!.startsWith(e.prefix)).toBe(true);
+      expect(l[e.line - 1]!.split(e.after).length).toBe(2);
+    }
+    expect(l.length).toBe(diskBytes().split("\n").length);
+  });
+
+  test("the file without the rewrites is a fixed point (nothing to undo)", () => {
+    expect(undoSte923(diskBytes()) === diskBytes()).toBe(true);
+  });
+
+  test("CONTROL: one drifted rewrite leaves both in place, and a change beside them survives the undo", () => {
+    for (const e of STE_923_EDITS) {
+      const drifted = rawDiskBytes().replace(e.after, e.after.replace("dev-process-toolkit:", "dev-process-toolkit::"));
+      expect(undoSte923(drifted)).toBe(drifted);
+    }
+    const l = rawDiskBytes().split("\n");
+    const beside = STE_923_EDITS[1]!.line + 1;
+    l[beside - 1] = `${l[beside - 1]}x`;
+    const undone = undoSte923(l.join("\n")).split("\n");
+    const before = diskBytes().split("\n");
     expect(undone.map((u, i) => (u === before[i] ? -1 : i + 1)).filter((n) => n > 0)).toEqual([beside]);
   });
 });
