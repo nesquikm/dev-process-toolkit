@@ -1,18 +1,19 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// AC-STE-897.5: the defect check's recipe, followed on a scratch Python module.
-// Python reuses cached bytecode when the source's size and the second of its
-// last change match. The plants below are the same size as the original and
-// carry its exact mtime (`touch -r` + `cp -p`), so the same-second case is
-// forced rather than raced.
+// AC-STE-918.2 (supersedes AC-STE-897.5): the defect check's recipe, followed
+// on a scratch Python module in a scratch git repository. Python reuses cached
+// bytecode when the source's size and the second of its last change match. The
+// plants below are the same size as the original and carry its exact mtime
+// (`touch -r` + `cp -p`), so the same-second case is forced rather than raced.
 //
-// The recipe is taken from the skill's step 5, not restated here: the export
-// runs only when step 5 instructs it, and the cache removal runs after every
-// copy into place (the trap's restore included) only when step 5 instructs it.
-// A skill that drops the recipe leaves the second plant GREEN on stale bytecode.
+// The export line is taken from the skill's step 5, not restated here: the
+// first backticked `export PYTHONDONTWRITEBYTECODE=1 …` span, with `<git-dir>`
+// and `<AC-id>` filled in. The check's body removes nothing — no `rm` of any
+// `.pyc` — so a skill whose export line does not keep Python off the source
+// tree's stale cache leaves the second plant GREEN.
 
 const PLUGIN = join(import.meta.dir, "..");
 const SKILL = readFileSync(join(PLUGIN, "skills/tdd-implement/SKILL.md"), "utf8");
@@ -21,10 +22,12 @@ const STEP5 = (() => {
   const end = SKILL.indexOf("6. **Emit**", start);
   return start >= 0 && end > start ? SKILL.slice(start, end) : "";
 })();
+const SKILL_EXPORT_LINE = (STEP5.match(/`(export PYTHONDONTWRITEBYTECODE=1[^`]*)`/) ?? [])[1] ?? "";
 
 const PYTHON = Bun.which("python3");
 const SKIP_LABEL = PYTHON ? "" : " [skipped: python3 not found on PATH]";
 
+const AC_ID = "AC-STE-918.2";
 const ORIGINAL = "def add(a, b):\n    return a + b\n";
 const PLANT1 = "def add(a, b):\n    return b + a\n"; // equivalent mutant: GREEN
 const PLANT2 = "def add(a, b):\n    return a - b\n"; // real bug: must be RED
@@ -51,10 +54,16 @@ function sh(cwd: string, script: string): { code: number; out: string } {
   return { code: r.exitCode ?? -1, out: r.stdout.toString() + r.stderr.toString() };
 }
 
-/** Scratch module, one GREEN run outside the check (writes bytecode), plants pinned to its mtime. */
-function scratch(): string {
-  const dir = mkdtempSync(join(tmpdir(), "ste-897-"));
+/**
+ * Scratch git repo with a module, one GREEN run outside the check (writes
+ * bytecode into the source tree's __pycache__), plants pinned to its mtime.
+ */
+function scratch(): { dir: string; gitDir: string } {
+  const dir = mkdtempSync(join(tmpdir(), "ste-918-"));
   dirs.push(dir);
+  const init = sh(dir, "git init -q && git rev-parse --absolute-git-dir");
+  expect(init.code).toBe(0);
+  const gitDir = init.out.trim();
   writeFileSync(join(dir, "mod.py"), ORIGINAL);
   const first = sh(dir, RUN);
   expect(first.code).toBe(0);
@@ -64,51 +73,80 @@ function scratch(): string {
   writeFileSync(join(dir, ".bak/mod.py.plant2"), PLANT2);
   const pin = sh(dir, "touch -r mod.py .bak/mod.py .bak/mod.py.plant1 .bak/mod.py.plant2");
   expect(pin.code).toBe(0);
-  return dir;
+  return { dir, gitDir };
 }
 
-/** The check's bash -c body, built from what step 5 instructs. */
-function checkScript(opts: { exportEnv: boolean; removeCache: boolean }): string {
-  const rm = opts.removeCache ? "; rm -f __pycache__/mod.*.pyc" : "";
+/** The check's bash -c body: the first line is `firstLine`; no cache removal anywhere. */
+function checkScript(firstLine: string): string {
   return [
-    opts.exportEnv ? "export PYTHONDONTWRITEBYTECODE=1" : ":",
-    `trap 'cp -p .bak/mod.py mod.py${rm}' EXIT`,
-    `cp -p .bak/mod.py.plant1 mod.py${rm}`,
+    firstLine,
+    `trap 'cp -p .bak/mod.py mod.py' EXIT`,
+    `cp -p .bak/mod.py.plant1 mod.py`,
     `${RUN}; echo "plant1=$?"`,
-    `cp -p .bak/mod.py.plant2 mod.py${rm}`,
+    `cp -p .bak/mod.py.plant2 mod.py`,
     `${RUN}; echo "plant2=$?"`,
-    `cp -p .bak/mod.py mod.py${rm}`,
+    `cp -p .bak/mod.py mod.py`,
     `${RUN}; echo "restore=$?"`,
   ].join("\n");
 }
 
-function runCheck(dir: string, opts: { exportEnv: boolean; removeCache: boolean }) {
+function runCheck(dir: string, firstLine: string) {
   // Single-quoted, so the outer shell neither joins the body's lines nor expands its `$?`.
-  const r = sh(dir, `bash -c '${checkScript(opts).replace(/'/g, `'\\''`)}'`);
+  const r = sh(dir, `bash -c '${checkScript(firstLine).replace(/'/g, `'\\''`)}'`);
   const status = (k: string) => Number((r.out.match(new RegExp(`${k}=(\\d+)`)) ?? [])[1] ?? NaN);
   return { plant2: status("plant2"), restore: status("restore"), out: r.out };
 }
 
-describe("AC-STE-897.5: the defect check's recipe on a same-second, same-size Python plant", () => {
+/** The skill's export line with its placeholders filled for this scratch repo. */
+function filledExportLine(gitDir: string): string {
+  const line = SKILL_EXPORT_LINE.replaceAll("<git-dir>", gitDir).replaceAll("<AC-id>", AC_ID);
+  expect(line).not.toContain("<");
+  return line;
+}
+
+describe("AC-STE-918.2: the defect check's recipe on a same-second, same-size Python plant", () => {
+  test("the skill's step 5 carries an export line that sets PYTHONPYCACHEPREFIX", () => {
+    expect(SKILL_EXPORT_LINE).toContain("PYTHONPYCACHEPREFIX=");
+  });
+
   test.skipIf(!PYTHON)(
-    "control: without the recipe, stale bytecode hides the second plant" + SKIP_LABEL,
+    "control: with no environment set, stale bytecode hides the second plant" + SKIP_LABEL,
     () => {
-      const dir = scratch();
-      const r = runCheck(dir, { exportEnv: false, removeCache: false });
+      const { dir } = scratch();
+      const r = runCheck(dir, ":");
       expect(r.plant2).toBe(0);
     },
   );
 
   test.skipIf(!PYTHON)(
-    "following step 5's recipe, the second plant goes RED and the restore GREEN" + SKIP_LABEL,
+    "following the skill's export line verbatim, the second plant goes RED with no removal" + SKIP_LABEL,
     () => {
-      const dir = scratch();
-      const r = runCheck(dir, {
-        exportEnv: STEP5.includes("export PYTHONDONTWRITEBYTECODE=1"),
-        removeCache: STEP5.includes("__pycache__/<stem>.*.pyc"),
-      });
+      const { dir, gitDir } = scratch();
+      const r = runCheck(dir, filledExportLine(gitDir));
       expect(r.plant2).toBe(1);
+    },
+  );
+
+  test.skipIf(!PYTHON)(
+    "following the skill's export line verbatim, the restore runs GREEN" + SKIP_LABEL,
+    () => {
+      const { dir, gitDir } = scratch();
+      const r = runCheck(dir, filledExportLine(gitDir));
       expect(r.restore).toBe(0);
+    },
+  );
+
+  test.skipIf(!PYTHON)(
+    "following the skill's export line verbatim, the prefix directory stays absent and the source cache stays" +
+      SKIP_LABEL,
+    () => {
+      const { dir, gitDir } = scratch();
+      const before = readdirSync(join(dir, "__pycache__")).filter((f) => f.startsWith("mod.") && f.endsWith(".pyc"));
+      expect(before.length).toBe(1);
+      runCheck(dir, filledExportLine(gitDir));
+      expect(existsSync(join(gitDir, "dpt-defect-check", AC_ID, "pycache"))).toBe(false);
+      const after = readdirSync(join(dir, "__pycache__")).filter((f) => f.startsWith("mod.") && f.endsWith(".pyc"));
+      expect(after).toEqual(before);
     },
   );
 });
