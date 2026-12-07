@@ -132,9 +132,9 @@ describe("AC-STE-296.2 — tdd-spec-review child skill frontmatter", () => {
     expect(fm.context).toBe("fork");
   });
 
-  test("agent: tdd-spec-reviewer", () => {
+  test("agent: dev-process-toolkit:tdd-spec-reviewer", () => {
     const fm = parseFrontmatter(read(skillPath));
-    expect(fm.agent).toBe("tdd-spec-reviewer");
+    expect(fm.agent).toBe("dev-process-toolkit:tdd-spec-reviewer");
   });
 
   test("allowed-tools (if present) excludes Agent", () => {

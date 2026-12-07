@@ -161,11 +161,25 @@ describe("AC-STE-614.11 — each gate skill orders the front door exactly once",
     expect(count("STE-1 STE-22")).toBe(2);
   });
 
+  // Amended by AC-STE-923.1 (M_c11bba): the audit fork's `agent:` line gains the
+  // plugin prefix — the harness resolves a plugin agent only in that form. That
+  // one exact substitution is admitted; every other frontmatter byte stays frozen.
+  const STE923_AGENT = { from: "agent: spec-reviewer", to: "agent: dev-process-toolkit:spec-reviewer" };
+  const unprefix = (fm: string): string =>
+    fm.split("\n").map((l) => (l === STE923_AGENT.to ? STE923_AGENT.from : l)).join("\n");
+
   test("the audit fork and the spec-reviewer agent keep byte-identical frontmatter", () => {
     for (const rel of ["skills/spec-review-audit/SKILL.md", "agents/spec-reviewer.md"]) {
-      expect({ rel, fm: frontMatter(read(rel)) })
+      expect({ rel, fm: unprefix(frontMatter(read(rel))) })
         .toEqual({ rel, fm: frontMatter(readAtBase(rel)) });
     }
+  });
+
+  test("CONTROL: the STE-923 admission covers only its exact line", () => {
+    const fm = frontMatter(read("skills/spec-review-audit/SKILL.md"));
+    expect(fm.split("\n")).toContain(STE923_AGENT.to);
+    const widened = fm.replace(STE923_AGENT.to, `${STE923_AGENT.to}-v2`);
+    expect(unprefix(widened)).not.toEqual(frontMatter(readAtBase("skills/spec-review-audit/SKILL.md")));
   });
 
   test("the front-door order is written portably, through ${CLAUDE_PLUGIN_ROOT}", () => {

@@ -52,6 +52,13 @@ const TDD_STE774_SENTENCE =
 // file-existence claims against the tree. It is admitted by its exact bytes.
 const SPEC_REVIEW_STE826_LINE =
   "   **Re-check the tree before rendering.** Re-check each file-existence claim in the audit result (a file exists, is absent, or was deleted) against the tree with one Glob per claimed path. A contradicted claim is dropped from the traceability rows and findings before the report is rendered; a claim is contradicted when Glob finds a file the audit called absent or deleted, or finds nothing where it said a file exists. The report says so in one line: `dropped <N> file-existence claim(s) the tree contradicts: <path>, \u2026`.";
+// Amended by AC-STE-923.4 (M_c11bba): skills/spec-review/SKILL.md step 2 names the
+// fork's agent with the plugin prefix. One line is SUBSTITUTED, not added: it is
+// admitted by its exact bytes and compared as the v3.0.0 line it replaces.
+const SPEC_REVIEW_STE923_FROM = "agent: spec-reviewer`. It runs in an isolated context";
+const SPEC_REVIEW_STE923_TO = "agent: dev-process-toolkit:spec-reviewer`. It runs in an isolated context";
+const SPEC_REVIEW_STE923_LINE =
+  "   The child skill carries `context: fork` + `user-invocable: false` + `agent: dev-process-toolkit:spec-reviewer`. It runs in an isolated context with a read-only toolset (`Read, Grep, Glob`); it cannot Write, Edit, run Bash, or spawn nested Agents. It does the trace + classify + drift-scan work and ends its turn with exactly one fenced ` ```spec-review-result ` block.";
 /** The admitted STE-774 lines per line-guarded skill. */
 const STE774_LINES: Record<string, number> = { "spec-review": 1 };
 
@@ -108,6 +115,8 @@ function driftBeyondOutcomeLines(before: string, after: string): { drift: string
     if (isOutcomeLine(line) && !a.includes(line)) added++;
     else if (line === SPEC_REVIEW_STE774_LINE && !a.includes(line)) ste774++;
     else if (line === SPEC_REVIEW_STE826_LINE && !a.includes(line)) ste826++;
+    // Amended by AC-STE-923.4 (M_c11bba): the exact substituted line reads as its v3.0.0 form.
+    else if (line === SPEC_REVIEW_STE923_LINE && !a.includes(line)) kept.push(line.replace(SPEC_REVIEW_STE923_TO, SPEC_REVIEW_STE923_FROM));
     // Amended by AC-STE-826.3 (M_d1e7b1): the one blank line that separates the
     // STE-826 paragraph from the fence above it, admitted only in that position.
     else if (line === "" && afterLines[i + 1] === SPEC_REVIEW_STE826_LINE && !a.includes(SPEC_REVIEW_STE826_LINE)) continue;
@@ -142,11 +151,20 @@ describe("AC-STE-715.18 line guards for tdd and spec-review", () => {
     test(`NEIGHBOUR CONTROL: one other changed line in a temp copy of skills/${skill}/SKILL.md is reported`, () => {
       const lines = now(skill).split("\n");
       // Amended by AC-STE-774.4 (M_4daa6e): the neighbour is never the admitted STE-774 line itself.
-      const target = lines.findIndex((l, i) => i > 20 && l.trim().length > 0 && !isOutcomeLine(l) && l !== SPEC_REVIEW_STE774_LINE && l !== SPEC_REVIEW_STE826_LINE);
+      const target = lines.findIndex((l, i) => i > 20 && l.trim().length > 0 && !isOutcomeLine(l) && l !== SPEC_REVIEW_STE774_LINE && l !== SPEC_REVIEW_STE826_LINE && l !== SPEC_REVIEW_STE923_LINE);
       lines[target] = `${lines[target]} Then Read every file under specs/ first.`;
       const r = driftBeyondOutcomeLines(atV300(rel(skill)), lines.join("\n"));
       expect(r.drift.length).toBe(1);
       expect(r.drift[0]).toMatch(/^line \d+$/);
+    });
+
+    // Amended by AC-STE-923.4 (M_c11bba). Kills: the STE-923 admission widened past its exact bytes.
+    test(`CONTROL: the admitted STE-923 line of skills/${skill}/SKILL.md, edited by one clause, is reported`, () => {
+      const lines = now(skill).split("\n");
+      const at = lines.indexOf(SPEC_REVIEW_STE923_LINE);
+      expect(at).toBeGreaterThan(0);
+      lines[at] = `${lines[at]} Then Read every file under specs/ first.`;
+      expect(driftBeyondOutcomeLines(atV300(rel(skill)), lines.join("\n")).drift).not.toEqual([]);
     });
 
     // Amended by AC-STE-774.4 (M_4daa6e). Kills: the STE-774 admission widened past its exact bytes.
@@ -161,7 +179,7 @@ describe("AC-STE-715.18 line guards for tdd and spec-review", () => {
     // Amended by AC-STE-826.3 (M_d1e7b1). Kills: the blank-line admission widened past its one position.
     test(`CONTROL: a blank line added anywhere else in skills/${skill}/SKILL.md is reported`, () => {
       const lines = now(skill).split("\n");
-      const at = lines.findIndex((l, i) => i > 20 && l.trim().length > 0 && !isOutcomeLine(l) && l !== SPEC_REVIEW_STE774_LINE && l !== SPEC_REVIEW_STE826_LINE);
+      const at = lines.findIndex((l, i) => i > 20 && l.trim().length > 0 && !isOutcomeLine(l) && l !== SPEC_REVIEW_STE774_LINE && l !== SPEC_REVIEW_STE826_LINE && l !== SPEC_REVIEW_STE923_LINE);
       lines.splice(at, 0, "");
       expect(driftBeyondOutcomeLines(atV300(rel(skill)), lines.join("\n")).drift).not.toEqual([]);
     });

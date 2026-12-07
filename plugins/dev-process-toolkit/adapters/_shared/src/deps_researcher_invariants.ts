@@ -29,13 +29,16 @@ import {
   type IntegrityReport,
   type IntegrityViolation,
   type Severity,
+  pluginAgentName,
+  pluginAgentProblem,
 } from "./tdd_probe_helpers";
 
 export type { IntegrityReport, IntegrityViolation, Severity };
 
 const AGENT_FILE = "deps-researcher.md";
 const SKILL_DIR = "deps-research";
-const EXPECTED_AGENT = "deps-researcher";
+const AGENT_STEM = "deps-researcher";
+const EXPECTED_AGENT = pluginAgentName(AGENT_STEM);
 
 const REQUIRED_TOOLS: ReadonlyArray<string> = ["Read", "Grep", "Glob"];
 const FORBIDDEN_TOOLS: ReadonlyArray<string> = ["Write", "Edit", "Bash", "Agent"];
@@ -195,6 +198,11 @@ export async function runDepsResearcherInvariantsProbe(
           `child skill \`agent:\` must be \`${EXPECTED_AGENT}\` ` +
             `(got \`${agentName.length > 0 ? agentName : "<absent>"}\`)`,
         );
+      } else {
+        const problem = pluginAgentProblem(agentName, AGENT_STEM, agentsBase);
+        if (problem !== null) {
+          pushViolation(violations, projectRoot, skillPath, lineNumberOfKey(body, "agent"), problem);
+        }
       }
 
       // user-invocable: false exact.

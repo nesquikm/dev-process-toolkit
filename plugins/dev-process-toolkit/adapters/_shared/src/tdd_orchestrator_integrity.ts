@@ -25,6 +25,7 @@ import {
   type IntegrityReport,
   type IntegrityViolation,
   type Severity,
+  pluginAgentProblem,
 } from "./tdd_probe_helpers";
 
 export type { IntegrityReport, IntegrityViolation, Severity };
@@ -140,26 +141,11 @@ export async function runTddOrchestratorIntegrityProbe(
         `child skill is missing \`agent:\` field`,
       );
     } else {
-      const agentPath = join(agentsBase, `${agentName}.md`);
-      if (!existsSync(agentPath)) {
-        pushViolation(
-          violations,
-          projectRoot,
-          childPath,
-          lineNumberOfKey(body, "agent"),
-          `child skill \`agent: ${agentName}\` does not resolve to ` +
-            `agents/${agentName}.md`,
-        );
+      const problem = pluginAgentProblem(agentName, expectedAgent, agentsBase);
+      if (problem !== null) {
+        pushViolation(violations, projectRoot, childPath, lineNumberOfKey(body, "agent"), problem);
       }
     }
-    if (agentName !== expectedAgent && agentName.length > 0) {
-      // Soft consistency check — log expected mapping. We don't fail
-      // when the agent file exists but is named differently from the
-      // canonical mapping; the canonical pairing is documented in the
-      // FR but not part of the load-bearing invariants the probe
-      // enforces.
-    }
-
     // (d) — user-invocable: false.
     if (fm["user-invocable"] !== "false") {
       pushViolation(

@@ -2,7 +2,7 @@
 name: tdd-implement
 description: Internal TDD implementer fork — invoked exclusively by /dev-process-toolkit:tdd via context:fork pairing with the tdd-implementer subagent, once per AC. Implements the minimum code to turn one AC's failing test GREEN. Do not invoke directly.
 context: fork
-agent: tdd-implementer
+agent: dev-process-toolkit:tdd-implementer
 user-invocable: false
 argument-hint: '<AC-id> + failing-test command'
 ---

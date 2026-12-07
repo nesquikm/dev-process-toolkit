@@ -2,7 +2,7 @@
 name: deps-research
 description: Internal research fork — invoked exclusively by /brainstorm and /spec-write via context:fork pairing with the deps-researcher subagent. Returns topic-aware sibling-package retrieval as a ≤25-line block. Do not invoke directly.
 context: fork
-agent: deps-researcher
+agent: dev-process-toolkit:deps-researcher
 user-invocable: false
 argument-hint: '<topic>'
 ---

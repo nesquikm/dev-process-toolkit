@@ -2,7 +2,7 @@
 name: tdd-refactor
 description: Internal TDD refactorer fork — invoked exclusively by /dev-process-toolkit:tdd via context:fork pairing with the tdd-refactorer subagent, exactly once at end of FR after all ACs are GREEN. Do not invoke directly.
 context: fork
-agent: tdd-refactorer
+agent: dev-process-toolkit:tdd-refactorer
 user-invocable: false
 argument-hint: '<changed-files list>'
 ---

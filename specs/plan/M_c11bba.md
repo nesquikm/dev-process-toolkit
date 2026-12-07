@@ -36,7 +36,7 @@ codename: Clean Hands
 
 ### Tasks
 
-- [ ] The seven fork skills use the prefixed agent name, and probes #39/#50/#51/#54 plus a sweep refuse the bare form (STE-923)
+- [x] The seven fork skills use the prefixed agent name, and probes #39/#50/#51/#54 plus a sweep refuse the bare form (STE-923)
   verify: `plugins/dev-process-toolkit/tests/fork-agent-prefix.test.ts` and the amended probe tests green
 - [ ] The fork git guard hook, its registration and the fork prompt rule (STE-916)
   verify: `plugins/dev-process-toolkit/tests/pre-fork-git-guard.test.ts` and the amended `plugins/dev-process-toolkit/tests/bundled-hooks-shape.test.ts` green

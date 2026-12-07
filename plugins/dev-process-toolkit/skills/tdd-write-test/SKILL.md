@@ -2,7 +2,7 @@
 name: tdd-write-test
 description: Internal TDD test-writer fork — invoked exclusively by /dev-process-toolkit:tdd via context:fork pairing with the tdd-test-writer subagent. Writes failing tests for the full AC list of one FR. Do not invoke directly.
 context: fork
-agent: tdd-test-writer
+agent: dev-process-toolkit:tdd-test-writer
 user-invocable: false
 argument-hint: '<FR-id> + AC list'
 ---

@@ -10,12 +10,14 @@
 //   - locate the 1-based line number of a frontmatter key
 //   - split a comma-separated tools list into trimmed non-empty tokens
 //   - push a canonical `IntegrityViolation` (with formatted message)
+//   - resolve a fork skill's prefixed `agent:` value to `agents/<stem>.md`
 //
 // Frontmatter regex is intentionally shared so behavior tracks 1:1
 // across probes; per-probe `buildMessage` lives next to the call site
 // to keep remedy text discoverable from the probe file.
 
-import { relative } from "node:path";
+import { existsSync } from "node:fs";
+import { join, relative } from "node:path";
 import { normalizeFrontmatterSource } from "./frontmatter";
 
 export type Severity = "error";
@@ -62,6 +64,51 @@ export function lineNumberOfKey(body: string, key: string): number {
     if (lines[i]!.split(":")[0]!.trim() === key) return i + 2; // +1 for `---` line, +1 for 1-based
   }
   return 1;
+}
+
+/** The harness resolves a plugin skill's `agent:` only in its prefixed form. */
+export const PLUGIN_NAME = "dev-process-toolkit";
+
+/** `dev-process-toolkit:<stem>` — the `agent:` value a plugin fork skill must carry. */
+export function pluginAgentName(stem: string): string {
+  return `${PLUGIN_NAME}:${stem}`;
+}
+
+/** The agent-file stem of a prefixed `agent:` value; `null` for a bare or foreign value. */
+export function agentStemOf(value: string): string | null {
+  const prefix = `${PLUGIN_NAME}:`;
+  if (!value.startsWith(prefix)) return null;
+  const stem = value.slice(prefix.length);
+  return stem.length > 0 ? stem : null;
+}
+
+/**
+ * Why a fork skill's `agent:` value fails to name a plugin agent, or `null`
+ * when it resolves to the expected agent: a bare value lacks the prefix, a
+ * prefixed value whose stem has no `agents/<stem>.md` does not resolve, and a
+ * prefixed value naming another existing agent is refused. The message names
+ * `pluginAgentName(expectedStem)` as the value to write.
+ */
+export function pluginAgentProblem(
+  agentName: string,
+  expectedStem: string,
+  agentsBase: string,
+): string | null {
+  const expected = pluginAgentName(expectedStem);
+  const stem = agentStemOf(agentName);
+  if (stem === null) {
+    return `child skill \`agent: ${agentName}\` lacks the plugin prefix — expected \`${expected}\``;
+  }
+  if (!existsSync(join(agentsBase, `${stem}.md`))) {
+    return (
+      `child skill \`agent: ${agentName}\` does not resolve to ` +
+      `agents/${stem}.md — expected \`${expected}\``
+    );
+  }
+  if (stem !== expectedStem) {
+    return `child skill \`agent: ${agentName}\` names another agent — expected \`${expected}\``;
+  }
+  return null;
 }
 
 export function splitToolsList(value: string): string[] {

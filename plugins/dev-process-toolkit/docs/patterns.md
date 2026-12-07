@@ -507,10 +507,10 @@ A one-time migration helper for projects that ran `/setup` before the workspace-
 plugins/dev-process-toolkit/
 ├── skills/
 │   ├── tdd/SKILL.md               # orchestrator (main context, no `context: fork`)
-│   ├── tdd-write-test/SKILL.md    # `context: fork` + `agent: tdd-test-writer` + `user-invocable: false`
-│   ├── tdd-implement/SKILL.md     # `context: fork` + `agent: tdd-implementer` + `user-invocable: false`
-│   ├── tdd-refactor/SKILL.md      # `context: fork` + `agent: tdd-refactorer` + `user-invocable: false`
-│   └── tdd-spec-review/SKILL.md   # `context: fork` + `agent: tdd-spec-reviewer` + `user-invocable: false`
+│   ├── tdd-write-test/SKILL.md    # `context: fork` + `agent: dev-process-toolkit:tdd-test-writer` + `user-invocable: false`
+│   ├── tdd-implement/SKILL.md     # `context: fork` + `agent: dev-process-toolkit:tdd-implementer` + `user-invocable: false`
+│   ├── tdd-refactor/SKILL.md      # `context: fork` + `agent: dev-process-toolkit:tdd-refactorer` + `user-invocable: false`
+│   └── tdd-spec-review/SKILL.md   # `context: fork` + `agent: dev-process-toolkit:tdd-spec-reviewer` + `user-invocable: false`
 └── agents/
     ├── tdd-test-writer.md         # tools: Read, Grep, Glob, Write, Edit, Bash; maxTurns: 8
     ├── tdd-implementer.md         # same allowlist; maxTurns: 8
