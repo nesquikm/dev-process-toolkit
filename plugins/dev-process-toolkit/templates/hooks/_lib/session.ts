@@ -44,6 +44,8 @@ export type HookPayload = {
   };
   tool_use_id?: string;
   prompt?: string;
+  agent_id?: string;
+  agent_type?: string;
 };
 
 // ---------------------------------------------------------------------------

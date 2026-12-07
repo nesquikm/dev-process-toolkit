@@ -133,11 +133,13 @@ describe("AC-STE-289.1 / AC-STE-289.6 — bundled hooks.json shape", () => {
   // PreToolUse (UserPromptSubmit unchanged at 1).
   // Amended by AC-STE-810.4: total 5 → 7 — `run-start-snapshot` joins
   // PreToolUse (matcher `Skill`) and UserPromptSubmit.
-  test("hooks.json carries exactly 7 total hook entries", () => {
+  // Amended by AC-STE-916.2 (dpt#157): total 7 → 8 — `pre-fork-git-guard` joins PreToolUse
+  // under matcher `Bash`.
+  test("hooks.json carries exactly 8 total hook entries", () => {
     const parsed = readHooksJson();
     const pre = flattenEvent(parsed.hooks?.PreToolUse);
     const ups = flattenEvent(parsed.hooks?.UserPromptSubmit);
-    expect(pre.length + ups.length).toBe(7);
+    expect(pre.length + ups.length).toBe(8);
   });
 
   // STE-607 pin move (2 of 3): PreToolUse 3 → 4 entries.
@@ -147,14 +149,17 @@ describe("AC-STE-289.1 / AC-STE-289.6 — bundled hooks.json shape", () => {
   // (`^mcp__.+__(…)$`, graded in tests/hook-modules-pre-tracker-write-gate.test.ts).
   // Amended by AC-STE-810.4: PreToolUse 4 → 5 — `run-start-snapshot` sits
   // under matcher `Skill`.
-  test("PreToolUse has 5 hooks: 3 under matcher `Bash`, 1 (`pre-tracker-write-gate`) under an `mcp__` matcher, 1 (`run-start-snapshot`) under `Skill`", () => {
+  // Amended by AC-STE-916.2 (dpt#157): PreToolUse 5 → 6 — `pre-fork-git-guard` is the fourth
+  // `Bash` entry.
+  test("PreToolUse has 6 hooks: 4 under matcher `Bash` (`pre-fork-git-guard` among them), 1 (`pre-tracker-write-gate`) under an `mcp__` matcher, 1 (`run-start-snapshot`) under `Skill`", () => {
     const parsed = readHooksJson();
     const pre = flattenEvent(parsed.hooks?.PreToolUse);
-    expect(pre.length).toBe(5);
+    expect(pre.length).toBe(6);
     const bash = pre.filter((e) => e.matcher === "Bash");
+    expect(bash.some((e) => e.command.endsWith("/pre-fork-git-guard.sh"))).toBe(true);
     const skill = pre.filter((e) => e.matcher === "Skill");
     const other = pre.filter((e) => e.matcher !== "Bash" && e.matcher !== "Skill");
-    expect(bash.length).toBe(3);
+    expect(bash.length).toBe(4);
     expect(skill.length).toBe(1);
     expect(skill[0]!.command.endsWith("/run-start-snapshot.sh")).toBe(true);
     expect(other.length).toBe(1);

@@ -75,7 +75,8 @@ function withoutRunStart(raw: string): unknown {
   const json = JSON.parse(text) as { hooks: Record<string, Array<{ matcher?: string; hooks: Array<{ command?: string }> }>> };
   for (const [ev, groups] of Object.entries(json.hooks)) {
     json.hooks[ev] = groups
-      .map((g) => ({ ...g, hooks: g.hooks.filter((h) => !(h.command ?? "").endsWith("/run-start-snapshot.sh")) }))
+      // Amended by AC-STE-916.2 (M_c11bba): the pre-fork-git-guard entry is taken out too.
+      .map((g) => ({ ...g, hooks: g.hooks.filter((h) => !(h.command ?? "").endsWith("/run-start-snapshot.sh") && !(h.command ?? "").endsWith("/pre-fork-git-guard.sh")) }))
       .filter((g) => g.hooks.length > 0);
   }
   return json;
@@ -97,10 +98,11 @@ describe("AC-STE-716.2 hooks/hooks.json is unchanged", () => {
   test("the install-shapes bundled-hook suite equals the milestone base apart from the STE-810 entry-count edit", () => {
     const rel = "tests/hooks-reference-install-shapes.test.ts";
     const expected = atV300(`${PLUGIN_REL}/${rel}`)
-      .replace("hooks/hooks.json, seven command-type entries,", "hooks/hooks.json, nine command-type entries,")
+      // Amended by AC-STE-916.2 (M_c11bba): nine → ten — pre-fork-git-guard.
+      .replace("hooks/hooks.json, seven command-type entries,", "hooks/hooks.json, ten command-type entries,")
       .replace(
         '    expect(s).toContain("seven `command`-type entries");',
-        '    // Amended by AC-STE-810.4 (M_c46877): seven → nine entries — run-start-snapshot is wired twice.\n    expect(s).toContain("nine `command`-type entries");',
+        '    // Amended by AC-STE-810.4 (M_c46877): seven → nine entries — run-start-snapshot is wired twice.\n    // Amended by AC-STE-916.2 (M_c11bba): nine → ten entries — pre-fork-git-guard joins PreToolUse `Bash`.\n    expect(s).toContain("ten `command`-type entries");',
       );
     expect({ rel, same: readFileSync(join(PLUGIN_ROOT, rel), "utf-8") === expected }).toEqual({ rel, same: true });
   });

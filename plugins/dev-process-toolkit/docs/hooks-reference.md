@@ -2,11 +2,11 @@
 
 This is the user manual for the **plugin-bundled, harness-auto-discovered Process-category toolkit-contract enforcement hooks** shipped at `plugins/dev-process-toolkit/hooks/hooks.json` (STE-289, M74). The hooks are the byte-checkable layer of the Honored Contracts enforcement stack — the prose layer ships separately at `docs/honored-contracts.md` (STE-283).
 
-**Scope.** All hooks in this catalog are **Process** category — they enforce contracts between skills (e.g., "run `/gate-check` before `git commit`"). Quality hooks (format-on-write, lint) and Safety hooks (destructive-op blocks) are explicitly out of scope per the STE-285 `/brainstorm` decision (2026-05-13).
+**Scope.** All hooks in this catalog are **Process** category — they enforce contracts between skills (e.g., "run `/gate-check` before `git commit`"). Quality hooks (format-on-write, lint) and Safety hooks (destructive-op blocks) are explicitly out of scope per the STE-285 `/brainstorm` decision (2026-05-13). `pre-fork-git-guard` is Process category too, not a Safety hook: it enforces the contract between `/tdd` and its own forks, and the main session and every other agent can still run the same git commands.
 
 ## How the harness loads these hooks
 
-The Claude Code harness **auto-discovers** the plugin-bundled hook registration at session start. There is no `/setup` step, no user-settings.json mutation, no per-project opt-in. The 7 hooks fire across every project where the `dev-process-toolkit` plugin is enabled at user scope.
+The Claude Code harness **auto-discovers** the plugin-bundled hook registration at session start. There is no `/setup` step, no user-settings.json mutation, no per-project opt-in. The 8 hooks fire across every project where the `dev-process-toolkit` plugin is enabled at user scope.
 
 Per the Claude Code plugins reference (`code.claude.com/docs/en/plugins-reference.md#hooks` + `#environment-variables`):
 
@@ -16,7 +16,7 @@ Per the Claude Code plugins reference (`code.claude.com/docs/en/plugins-referenc
    For a local-directory marketplace (a `directory` source), nothing is copied: the plugin loads in place, so `${CLAUDE_PLUGIN_ROOT}` is the plugin's directory inside the source working tree (`plugins/dev-process-toolkit/`), and the running version and the `min_dpt_version` floor comparison are read from that working tree's `.claude-plugin/plugin.json`.
 4. Plugin hooks fire in **every project** where the plugin is enabled (user scope). No per-project opt-in mechanism; opt-out is `claude plugin disable dev-process-toolkit` per the harness contract.
 
-**Install shape.** The hook entries live in `<plugin-root>/hooks/hooks.json` as nine `command`-type entries registering the seven distinct scripts — `session-token-ledger` is wired twice, once under `SessionEnd` and once under `Stop`, and `run-start-snapshot` is wired twice, once under `PreToolUse` (matcher `Skill`) and once under `UserPromptSubmit` — each whose `command` field is the literal inline form `"${CLAUDE_PLUGIN_ROOT}"/templates/hooks/process/<name>.sh` with `timeout: 5000`. Claude Code reads `timeout` in **seconds**, and a PreToolUse command hook that times out does not block its tool call, so a gate must never be slow or hang: the tracker-write gate's own runtime is graded at tens of milliseconds (AC-STE-607.9). The plugin owns the script bodies; what a plugin update changes, and when it takes effect, depends on how the plugin was installed.
+**Install shape.** The hook entries live in `<plugin-root>/hooks/hooks.json` as ten `command`-type entries registering the eight distinct scripts — `session-token-ledger` is wired twice, once under `SessionEnd` and once under `Stop`, and `run-start-snapshot` is wired twice, once under `PreToolUse` (matcher `Skill`) and once under `UserPromptSubmit` — each whose `command` field is the literal inline form `"${CLAUDE_PLUGIN_ROOT}"/templates/hooks/process/<name>.sh` with `timeout: 5000`. Claude Code reads `timeout` in **seconds**, and a PreToolUse command hook that times out does not block its tool call, so a gate must never be slow or hang: the tracker-write gate's own runtime is graded at tens of milliseconds (AC-STE-607.9). The plugin owns the script bodies; what a plugin update changes, and when it takes effect, depends on how the plugin was installed.
 
 **When a change takes effect.** A copied install (a remote marketplace, cached under `$CLAUDE_CONFIG_DIR/plugins/cache/…`) keeps running its old paths and its old script bodies until the plugin is updated and a restart or `/reload-plugins` picks up the updated copy. For a local-directory marketplace, a script body edited in the working tree takes effect at that hook's next firing. Either way, a hooks.json change — a new, removed or re-matched registration — takes effect only after a restart or `/reload-plugins`, the only moments the harness reads hooks.json registrations (step 2).
 
@@ -30,7 +30,7 @@ Context: mode=hook, ticket=unbound, skill=<skill>, hook=<hook>
 
 Advisory (non-blocking) hooks substitute `Reminder:` for `Refusing:`. For the commit gates (`pre-commit-gate-check`, `pre-commit-tdd-orchestrator`) a `Reminder:` exits 1, never 0 — the harness shows no stderr on exit 0, so a Reminder there would be a silent allow; exit 1 is visible and the commit still proceeds.
 
-**Exit-code contract (Claude Code 2.1.x).** The 4 Refusing hooks emit blocking refusals via `exit 2`, per the empirically-verified Claude Code 2.1.141 hook contract:
+**Exit-code contract (Claude Code 2.1.x).** The 5 Refusing hooks emit blocking refusals via `exit 2`, per the empirically-verified Claude Code 2.1.141 hook contract:
 - `exit 0` → tool call proceeds (no stderr surfaced).
 - `exit 2` → tool call **blocked**; harness surfaces stderr to the model as feedback context.
 - any other non-zero (including `exit 1`) → advisory; harness shows stderr to operator only and proceeds with the tool call.
@@ -53,7 +53,7 @@ A reused command is not hook evidence: the commit and pull request gates read no
 
 Because the hooks ship bundled inside the plugin, editing them in place is not the override path — in a copied install a plugin update overwrites a forked `hooks/hooks.json`, in a local-directory marketplace the edit lands in the toolkit's own working tree, and the harness only honors `${CLAUDE_PLUGIN_ROOT}` expansion inside the plugin's own registration surface. Operators have two override paths:
 
-1. **Disable the plugin's bundled hook entirely.** Run `claude plugin disable dev-process-toolkit` (per the harness contract) to stop all 7 hooks from firing. There is no per-hook on/off; the registration is plugin-scoped.
+1. **Disable the plugin's bundled hook entirely.** Run `claude plugin disable dev-process-toolkit` (per the harness contract) to stop all 8 hooks from firing. There is no per-hook on/off; the registration is plugin-scoped.
 2. **Copy-and-override into the operator's own `.claude/`.** Snapshot-copy the seeded script from wherever the plugin is installed. For a copied install it lives in the cache (e.g., `cp "$CLAUDE_CONFIG_DIR/plugins/cache/dev-process-toolkit/dev-process-toolkit/<version>/templates/hooks/process/<name>.sh" "$CLAUDE_CONFIG_DIR/hooks/<name>.sh"`, with `$CLAUDE_CONFIG_DIR` defaulting to `~/.claude`); for a local-directory marketplace it lives in the source working tree at `plugins/dev-process-toolkit/templates/hooks/process/<name>.sh`. Edit the copy, then register the copy as a hook entry in the operator's own user-scoped `$CLAUDE_CONFIG_DIR/settings.json` (referencing the local path directly — `${CLAUDE_PLUGIN_ROOT}` does NOT expand outside the plugin's `hooks/hooks.json`). Disable the plugin's bundled version to avoid the original firing alongside the fork. Plugin updates no longer touch the operator's fork; re-snapshot manually for upstream changes.
 
 The copy-and-override path is intentionally heavier than the prior install-side model offered. It reflects the harness contract: plugin-bundled registrations are owned by the plugin, and operator customization lives in operator-scoped settings against operator-managed script paths.
@@ -266,6 +266,19 @@ One opt-in hook is again registered install-side, in project-local settings and 
   Any other value enforces and prints `pre-tracker-write-gate: ignoring unrecognised tracker_write_gate value "<value>" — enforcing (accepted: enforce, off)`. Where no shared target is declared, the hook stays silent whatever the setting.
   **Scope rule (measured):** only the user settings `pluginConfigs` reach the hook. An unset option arrives as no variable, so it reads as `enforce`. Project and local `pluginConfigs` never reach the hook. A project `env` block that names the variable does reach it. So when `.claude/settings.json` or `.claude/settings.local.json` names the variable in `env`, the hook treats `off` as `enforce` and prints `pre-tracker-write-gate: tracker_write_gate off ignored — <file> names it in its env block, or cannot be read, and is a file the model can write; enforcing`. A settings file that exists but cannot be read or parsed counts as naming the variable (fail closed). Claude Code loads project settings from the session's launch directory, which hooks receive as `CLAUDE_PROJECT_DIR`, so the hook looks there and up to that directory's git top level, and also from the call's working directory up to its git top level; a file in either place counts. When `CLAUDE_PROJECT_DIR` is unset or empty, only the working directory is scanned.
 - **Override pattern:** Set the per-user option above to `off`, disable the plugin, or copy-and-override — snapshot-copy the seeded script into `~/.claude/hooks/pre-tracker-write-gate.sh`, edit, and register the local absolute path in the operator's `~/.claude/settings.json`. Removing the shared-container declaration from the repository's CLAUDE.md also silences it for that repository.
+
+### pre-fork-git-guard
+
+- **Name:** `pre-fork-git-guard`
+- **Event:** `PreToolUse`
+- **Matcher:** `Bash` (shim `templates/hooks/process/pre-fork-git-guard.sh`, module `templates/hooks/_lib/hooks/pre-fork-git-guard.ts`; STE-916)
+- **Behavior:** Blocking gate for this plugin's own forked agents. **Fork scope:** it acts only when the payload carries `agent_id` and its `agent_type` names one of this plugin's agents (a stem under `agents/`, bare or prefixed `dev-process-toolkit:`). The main session, an operator's own subagent, a fork payload with no `agent_type`, and empty or unparseable stdin all exit 0. Inside that scope it refuses with exit 2:
+  - any git invocation whose subcommand, after git's global options (`-C <dir>`, `-c <k=v>`, `--git-dir=…` and the like), is `stash` (except `stash list` and `stash show`), `reset`, `checkout`, `switch`, `restore` or `clean` — each rewrites the shared working tree, index or stash stack under the orchestrator and the other forks;
+  - a call with `tool_input.run_in_background` set to `true` — a background command outlives the fork's turn and keeps touching the checkout after the fork has returned.
+  - a command it cannot read: a shell nested past the shell reader's depth bound, or one the reader fails on. The guard fails open on the payload and closed on the command.
+
+  The refusal names the remedy: read an old version with `git show <rev>:<path>` instead of checking it out, or do the work in a temporary worktree outside the checkout.
+- **Override pattern:** Disable the plugin, or copy-and-override — snapshot-copy `templates/hooks/process/pre-fork-git-guard.sh` into `~/.claude/hooks/`, edit (e.g., narrow the refused subcommands), and register the local absolute path in the operator's `~/.claude/settings.json`.
 
 ### run-start-snapshot
 

@@ -18,6 +18,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/templates/hooks/process/pre-commit-tdd-orchestrator.sh",
             "timeout": 5000
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/templates/hooks/process/pre-fork-git-guard.sh",
+            "timeout": 5000
           }
         ]
       },

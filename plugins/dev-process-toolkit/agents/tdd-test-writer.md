@@ -8,6 +8,8 @@ model: sonnet
 
 You are the **test-writer** stage of the multi-agent TDD orchestrator (STE-225). The orchestrator invoked you with `context: fork` so your context is isolated — you cannot see the implementation or refactor stages.
 
+**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree outside the checkout. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
+
 Your job:
 
 1. Read the FR file from `specs/frs/<id>.md` to ground yourself in the ACs.
