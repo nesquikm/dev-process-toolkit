@@ -13,17 +13,17 @@ This covers every test run a fork makes:
 
 Each one runs under one outer bound of `<s>` seconds, using one of these three forms:
 
-- `perl -e '$SIG{ALRM}=sub{$SIG{TERM}="IGNORE"; kill "TERM",-$$; sleep 5; kill "KILL",-$$}; setpgrp; alarm shift; system @ARGV; exit $?>>8' <s>`
+- `perl -e '$t=shift; $p=fork; if(!$p){setpgrp; exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "TERM",-$p; for(1..50){select undef,undef,undef,.1; waitpid $p,1; kill(0,-$p) or exit 124} kill "KILL",-$p; exit 137}; alarm $t; waitpid $p,0; exit $?>>8' <s>`
 - `timeout -k 5 <s>`
 - `gtimeout -k 5 <s>`
 
-Each form is a process-group timeout. At `<s>` it sends TERM to every process in the runner's process group, not only the shell, and KILL after a 5 s grace, so a host that ignores TERM ends too. The perl form needs no extra binary, and it sends KILL to the whole group after the grace. `timeout -k` sends KILL only while the runner it started is still alive, so prefer the perl form when a test host may ignore TERM. A bare `alarm`, or a runner's own per-test timeout, is not enough, because neither ends a synchronous hang. Set the Bash call's own timeout parameter above `<s>` plus the grace. Its default is 120 s.
+Each form is a process-group timeout. At `<s>` it sends TERM to every process in the runner's process group, not only the shell, and KILL after a 5 s grace, so a host that ignores TERM ends too. A `trap … EXIT` in the runner's shell runs on the TERM, before any KILL. The perl form needs no extra binary. It starts the runner in a group of its own and watches that whole group: it exits 124 as soon as the group is gone after the TERM, or sends KILL to the whole group after the grace and exits 137, as `timeout -k` does. `timeout -k` sends KILL only while the runner it started is still alive, so prefer the perl form when a test host may ignore TERM. A bare `alarm`, or a runner's own per-test timeout, is not enough, because neither ends a synchronous hang. Set the Bash call's own timeout parameter above `<s>` plus the grace. Its default is 120 s.
 
 **Limits.** A process that leaves the group escapes every form: one that starts its own session (`setsid`, or a spawn with `detached: true`) is out of reach of a group signal. Such a host falls to the teardown rule below, so the test that starts it must end it.
 
 Never start a test run in the background: not with `run_in_background`, not with a trailing `&`, and not with `nohup … &`. A background run outlives the fork, and nobody is left to end it.
 
-The implementer's defect check uses the same bound and keeps its own wording in the implementer's files.
+The implementer's defect check uses the same three forms, written out in the implementer's files.
 
 ## Release what a test holds
 

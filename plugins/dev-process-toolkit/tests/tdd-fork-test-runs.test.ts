@@ -27,7 +27,12 @@ const FORK_FILES = [
 
 const TEST_WRITER_FILES = ["agents/tdd-test-writer.md", "skills/tdd-write-test/SKILL.md"];
 
-const PERL_FORM = `perl -e '$SIG{ALRM}=sub{$SIG{TERM}="IGNORE"; kill "TERM",-$$; sleep 5; kill "KILL",-$$}; setpgrp; alarm shift; system @ARGV; exit $?>>8' <s>`;
+const PERL_FORM = `perl -e '$t=shift; $p=fork; if(!$p){setpgrp; exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "TERM",-$p; for(1..50){select undef,undef,undef,.1; waitpid $p,1; kill(0,-$p) or exit 124} kill "KILL",-$p; exit 137}; alarm $t; waitpid $p,0; exit $?>>8' <s>`;
+
+// The TERM-only perl bound this PR retired: a host that ignores TERM outlived it.
+const RETIRED_TERM_ONLY_PERL = `$SIG{ALRM}=sub{kill "TERM",-$$}; setpgrp; alarm shift`;
+
+const IMPLEMENTER_FILES = ["agents/tdd-implementer.md", "skills/tdd-implement/SKILL.md"];
 
 // ---------------------------------------------------------------------------
 // AC-STE-917.1 — the doc and the eight fork files state the rule.
@@ -110,6 +115,21 @@ describe("AC-STE-917.1 — each fork file cites the doc, the process-group timeo
   });
 });
 
+describe("AC-STE-917.1 — the defect check uses the same three bounded forms", () => {
+  test.each(IMPLEMENTER_FILES)("%s carries the doc's perl line verbatim and both -k forms", (rel) => {
+    const text = read(rel);
+    expect({ perl: text.includes(PERL_FORM), timeout: text.includes("`timeout -k 5 <s>`"), gtimeout: text.includes("`gtimeout -k 5 <s>`") }).toEqual({
+      perl: true,
+      timeout: true,
+      gtimeout: true,
+    });
+  });
+
+  test.each(IMPLEMENTER_FILES)("%s no longer carries the TERM-only perl bound", (rel) => {
+    expect(read(rel)).not.toContain(RETIRED_TERM_ONLY_PERL);
+  });
+});
+
 describe("AC-STE-917.1 — the test-writer files carry the teardown rule", () => {
   test.each(TEST_WRITER_FILES)("%s states the teardown rule", (rel) => {
     const text = read(rel);
@@ -131,6 +151,16 @@ describe("AC-STE-917.1 — the test-writer files carry the teardown rule", () =>
 const HANG_SCRIPT = `#!/bin/bash
 pf="$1"
 bash -c 'sleep 60 & echo $! >> "$0"; echo $$ >> "$0"; wait' "$pf" &
+echo $$ >> "$pf"
+wait
+`;
+
+// The defect check's shape: a shell whose EXIT trap restores the source, and a
+// descendant that ignores TERM. The trap must run on the TERM, before the KILL.
+const HANG_WITH_RESTORE_TRAP = `#!/bin/bash
+pf="$1"
+trap 'echo restored > "$pf.restored"' EXIT
+bash -c 'trap "" TERM; sleep 60 & echo $! >> "$0"; echo $$ >> "$0"; wait' "$pf" &
 echo $$ >> "$pf"
 wait
 `;
@@ -210,7 +240,7 @@ async function runBoundedHang(boundArgv: (script: string, pidFile: string) => st
     await Bun.sleep(50);
     survivors = pids.filter(alive);
   }
-  return { pidCount: pids.length, survivors, elapsedMs };
+  return { pidCount: pids.length, survivors, elapsedMs, exitCode: proc.exitCode, restored: existsSync(`${pidFile}.restored`) };
 }
 
 function perlScriptFromDoc(): string {
@@ -244,6 +274,29 @@ describe("AC-STE-917.2 — the bounded forms leave no descendant of a hung tree"
     const r = await runBoundedHang((script, pf) => ["perl", "-e", perlScript, "1", "bash", script, pf], HANG_DESCENDANTS_IGNORE_TERM);
     expect({ pidCount: r.pidCount, survivors: r.survivors }).toEqual({ pidCount: 3, survivors: [] });
   }, 30_000);
+
+  test("the doc's perl form exits 124 as soon as a tree that takes TERM is gone, without waiting out the grace", async () => {
+    const perlScript = perlScriptFromDoc();
+    const r = await runBoundedHang((script, pf) => ["perl", "-e", perlScript, "1", "bash", script, pf]);
+    expect({ survivors: r.survivors, exitCode: r.exitCode, beforeGrace: r.elapsedMs < 4_000 }).toEqual({ survivors: [], exitCode: 124, beforeGrace: true });
+  }, 30_000);
+
+  test("the doc's perl form: the runner's EXIT trap runs on the TERM, then the TERM-ignoring descendant is KILLed (exit 137)", async () => {
+    const perlScript = perlScriptFromDoc();
+    const r = await runBoundedHang((script, pf) => ["perl", "-e", perlScript, "1", "bash", script, pf], HANG_WITH_RESTORE_TRAP);
+    expect({ pidCount: r.pidCount, survivors: r.survivors, restored: r.restored, exitCode: r.exitCode }).toEqual({
+      pidCount: 3,
+      survivors: [],
+      restored: true,
+      exitCode: 137,
+    });
+  }, 30_000);
+
+  test("the doc's perl form passes a runner's own exit code through", async () => {
+    const perlScript = perlScriptFromDoc();
+    const r = Bun.spawnSync(["perl", "-e", perlScript, "5", "bash", "-c", "exit 3"]);
+    expect(r.exitCode).toBe(3);
+  });
 
   test.skipIf(timeoutBin === null)(
     "timeout (or gtimeout), 1 s bound: shell, child and grandchild are all gone — skipped when neither binary exists",

@@ -84,12 +84,14 @@ describe("the implementer's plant procedure", () => {
 
   // A bare `perl -e 'alarm …; exec …'` signals only the shell and leaves a
   // hung runner spinning; the fallback must end the whole process group.
+  // Amended by STE-917 (round 2): the fallback now runs the runner in a group of its own,
+  // TERMs that group and KILLs it after a 5 s grace (docs/tdd-fork-test-runs.md).
   test("the skill's perl fallback ends the whole process group", () => {
-    expect(read(IMPLEMENTER_SKILL)).toContain(`$SIG{ALRM}=sub{kill "TERM",-$$}; setpgrp; alarm shift; system @ARGV`);
+    expect(read(IMPLEMENTER_SKILL)).toContain(`$p=fork; if(!$p){setpgrp; exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "TERM",-$p;`);
   });
 
   test("the agent's perl fallback ends the whole process group", () => {
-    expect(read(IMPLEMENTER_AGENT)).toContain(`$SIG{ALRM}=sub{kill "TERM",-$$}; setpgrp; alarm shift; system @ARGV`);
+    expect(read(IMPLEMENTER_AGENT)).toContain(`$p=fork; if(!$p){setpgrp; exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "TERM",-$p;`);
   });
 
   test("two GREEN plants are the only verdict row", () => {
