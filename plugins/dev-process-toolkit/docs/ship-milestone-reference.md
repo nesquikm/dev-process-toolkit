@@ -281,7 +281,7 @@ files:
 
 `version: 0.1.0+15` → `version: 0.2.0+15` (build suffix passes through unchanged).
 
-**`kind: changelog`** — inserts `## [X.Y.Z] — YYYY-MM-DD — "Codename"` above the topmost prior version section. Skipped entirely when `docs.changelog_ci_owned` in `specs/settings.yaml` (legacy: CLAUDE.md `## Docs`) is `true` — CI owns the file.
+**`kind: changelog`** — inserts `## [X.Y.Z] — YYYY-MM-DD — "Codename"` above the topmost prior version section. When the topmost section is `## [Unreleased]`, the release goes directly below it, so Unreleased stays on top as Keep a Changelog orders them; an Unreleased heading further down is left where it is. Skipped entirely when `docs.changelog_ci_owned` in `specs/settings.yaml` (legacy: CLAUDE.md `## Docs`) is `true` — CI owns the file.
 
 **`kind: regex`** — universal escape hatch for free-form patterns:
 
@@ -348,10 +348,10 @@ bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/release_commit_message.ts <pr
 - `<planPath>` — the milestone's plan file, absolute or relative to `<projectRoot>` (`specs/plan/M<N>.md`, or `specs/plan/archive/M<N>.md` once archived).
 - `<version>` — the release version, `X.Y.Z`.
 - `--codename <name>` — the release codename (required, non-empty).
-- `--summary <text>` — the message body (required, non-empty), printed verbatim between the subject and the footers.
+- `--summary <text>` — the message summary (required, non-empty), printed verbatim after the subject; the FR list follows it.
 - `--spans-file <file>` — optional; a relative path resolves against `<projectRoot>`, as `<planPath>` does. One `<repo>@<version>` per line, blank lines ignored. Each line becomes a `Spans:` footer. A line that already starts with `Spans: `, as refusal #4's stdout does, keeps a single prefix, so that output can be saved to the file as printed.
 
-**Bound FRs.** The script reads the plan's `milestone:` and then every `*.md` FR file under `specs/frs/` and `specs/frs/archive/` — active and archived alike — whose frontmatter `milestone:` equals it. Each bound FR contributes its `title:` and its `breaking:` flag; FRs bound to another milestone are ignored.
+**Bound FRs.** The script reads the plan's `milestone:` and then every `*.md` FR file under `specs/frs/` and `specs/frs/archive/` — active and archived alike — whose frontmatter `milestone:` equals it. Each bound FR contributes its `title:`, listed in the body, and its `breaking:` flag; FRs bound to another milestone are ignored.
 
 **Output.** On success it prints the message on stdout, exits 0 and writes nothing on stderr:
 
@@ -359,6 +359,9 @@ bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/release_commit_message.ts <pr
 chore(release): v<version>
 
 <summary>
+
+FRs:
+- <title>                      (one line per bound FR)
 
 Release: v<version> "<codename>"
 Spans: <repo>@<version>        (one per --spans-file line, if any)

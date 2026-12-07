@@ -75,9 +75,17 @@ function plainProject(): string {
   ]);
 }
 
-/** The old step-7 template from skills/ship-milestone/SKILL.md, rendered by hand. */
-function oldTemplate(version: string, codename: string, summary: string, milestone: string, spans: string[] = []): string {
-  return [`chore(release): v${version}`, "", summary, "", `Release: v${version} "${codename}"`, ...spans.map((s) => `Spans: ${s}`), `Refs: ${milestone}`].join("\n") + "\n";
+/** The plain fixture's bound FRs, as the release body lists them (STE-922). */
+const PLAIN_TITLES = ["Widgets learn to count", "Gadgets stop double counting"];
+
+/**
+ * The step-7 template from skills/ship-milestone/SKILL.md, rendered by hand,
+ * with the `FRs:` list STE-922 (dpt#161 item 5) puts between the summary and
+ * the footers. Amended by name from the old template, which had no list.
+ */
+function template(version: string, codename: string, summary: string, milestone: string, titles: string[], spans: string[] = []): string {
+  const list = titles.length > 0 ? ["FRs:", ...titles.map((t) => `- ${t}`), ""] : [];
+  return [`chore(release): v${version}`, "", summary, "", ...list, `Release: v${version} "${codename}"`, ...spans.map((s) => `Spans: ${s}`), `Refs: ${milestone}`].join("\n") + "\n";
 }
 
 // ===========================================================================
@@ -90,7 +98,8 @@ describe("AC-STE-887.1 — release_commit_message.ts prints the release message"
     const r = run(root, [root, PLAN, "1.4.0", "--codename", "Plain Name", "--summary", "Widgets count once."]);
     expect(r.stderr).toBe("");
     expect(r.status).toBe(0);
-    expect(r.stdout).toBe('chore(release): v1.4.0\n\nWidgets count once.\n\nRelease: v1.4.0 "Plain Name"\nRefs: M_fx1a2b\n');
+    // Amended by name for STE-922: the body lists the bound FRs.
+    expect(r.stdout).toBe('chore(release): v1.4.0\n\nWidgets count once.\n\nFRs:\n- Widgets learn to count\n- Gadgets stop double counting\n\nRelease: v1.4.0 "Plain Name"\nRefs: M_fx1a2b\n');
   }, T);
 
   test("Refs names the plan's frontmatter milestone", () => {
@@ -156,7 +165,7 @@ describe("AC-STE-887.2 — breaking and spans footers", () => {
     const r = run(root, [root, PLAN, "4.0.0", "--codename", "Clean Break", "--summary", "The old endpoint goes."]);
     expect(r.status).toBe(0);
     expect(r.stdout).toBe(
-      'chore(release): v4.0.0\n\nThe old endpoint goes.\n\nRelease: v4.0.0 "Clean Break"\nRefs: M_fx1a2b\nBREAKING CHANGE: Drop the legacy endpoint\n',
+      'chore(release): v4.0.0\n\nThe old endpoint goes.\n\nFRs:\n- Drop the legacy endpoint\n- A quiet fix\n\nRelease: v4.0.0 "Clean Break"\nRefs: M_fx1a2b\nBREAKING CHANGE: Drop the legacy endpoint\n',
     );
   }, T);
 
@@ -173,7 +182,7 @@ describe("AC-STE-887.2 — breaking and spans footers", () => {
     writeFileSync(spans, "zeta-api@2.3.0\nalpha-web@pending\n", "utf-8");
     const r = run(root, [root, PLAN, "1.4.0", "--codename", "Plain Name", "--summary", "s", "--spans-file", spans]);
     expect(r.status).toBe(0);
-    expect(r.stdout).toBe('chore(release): v1.4.0\n\ns\n\nRelease: v1.4.0 "Plain Name"\nSpans: zeta-api@2.3.0\nSpans: alpha-web@pending\nRefs: M_fx1a2b\n');
+    expect(r.stdout).toBe('chore(release): v1.4.0\n\ns\n\nFRs:\n- Widgets learn to count\n- Gadgets stop double counting\n\nRelease: v1.4.0 "Plain Name"\nSpans: zeta-api@2.3.0\nSpans: alpha-web@pending\nRefs: M_fx1a2b\n');
   }, T);
 
   // Review finding (STE-887 audit): refusal #4's front door prints its footer lines as
@@ -198,7 +207,7 @@ describe("AC-STE-887.2 — breaking and spans footers", () => {
     const r = run(root, [root, PLAN, "1.4.0", "--codename", "Plain Name", "--summary", "s", "--spans-file", spans]);
     expect(r.status).toBe(0);
     expect(r.stdout).not.toContain("Spans: Spans:");
-    expect(r.stdout).toBe('chore(release): v1.4.0\n\ns\n\nRelease: v1.4.0 "Plain Name"\nSpans: zeta-api@v2.3.0\nSpans: alpha-web@pending\nRefs: M_fx1a2b\n');
+    expect(r.stdout).toBe('chore(release): v1.4.0\n\ns\n\nFRs:\n- Widgets learn to count\n- Gadgets stop double counting\n\nRelease: v1.4.0 "Plain Name"\nSpans: zeta-api@v2.3.0\nSpans: alpha-web@pending\nRefs: M_fx1a2b\n');
   }, T);
 });
 
@@ -292,24 +301,26 @@ describe("AC-STE-887.6 — reference and byte-identity", () => {
     expect(section, "the bad-version refusal").toMatch(/version/i);
   });
 
-  test("a non-breaking fixture's message equals the old step-7 template byte for byte", () => {
+  test("a non-breaking fixture's message equals the step-7 template plus its FR list byte for byte", () => {
     const root = plainProject();
     const summary = "Widgets count once and gadgets stop doubling.";
     const r = run(root, [root, PLAN, "1.4.0", "--codename", "Plain Name", "--summary", summary]);
     expect(r.status).toBe(0);
-    expect(r.stdout).toBe(oldTemplate("1.4.0", "Plain Name", summary, M));
+    expect(r.stdout).toBe(template("1.4.0", "Plain Name", summary, M, PLAIN_TITLES));
   }, T);
 
-  test("with spans, the message equals the old template's Spans form byte for byte", () => {
+  test("with spans, the message equals the template's Spans form plus its FR list byte for byte", () => {
     const root = plainProject();
     const spans = join(root, "spans.txt");
     writeFileSync(spans, "beta-svc@1.0.0\n", "utf-8");
     const r = run(root, [root, PLAN, "1.4.1", "--codename", "Plain Name", "--summary", "s", "--spans-file", spans]);
     expect(r.status).toBe(0);
-    expect(r.stdout).toBe(oldTemplate("1.4.1", "Plain Name", "s", M, ["beta-svc@1.0.0"]));
+    expect(r.stdout).toBe(template("1.4.1", "Plain Name", "s", M, PLAIN_TITLES, ["beta-svc@1.0.0"]));
   }, T);
 
-  test("on this repository it reproduces the v3.13.0 release commit 3f359171", () => {
+  // Amended by name for STE-922: the stored commit predates the FR list, so the
+  // expected message is that commit with its milestone's five FR titles added.
+  test("on this repository it reproduces the v3.13.0 release commit 3f359171, plus its FR list", () => {
     const raw = spawnSync("git", ["-C", REPO, "cat-file", "commit", "3f359171"], { encoding: "utf-8" });
     expect(raw.status, raw.stderr).toBe(0);
     const message = raw.stdout.slice(raw.stdout.indexOf("\n\n") + 2);
@@ -324,6 +335,14 @@ describe("AC-STE-887.6 — reference and byte-identity", () => {
     const r = run(REPO, [REPO, "specs/plan/archive/M_6802bc.md", "3.13.0", "--codename", "House Tools", "--summary", summary]);
     expect(r.stderr).toBe("");
     expect(r.status).toBe(0);
-    expect(r.stdout).toBe(message);
+    const titles = [
+      "Gate capture refuses bun test when package.json names another runner",
+      "/ship-milestone releases a project whose releaser owns the version files",
+      "The traceability row finds its matrix by heading and says when it cannot",
+      "A worker name resolves a relative repository root",
+      "acPrefix takes only the fields it reads",
+    ];
+    const footers = ls.slice(footerBlank + 1).join("\n");
+    expect(r.stdout).toBe(`${ls.slice(0, footerBlank).join("\n")}\n\nFRs:\n${titles.map((t) => `- ${t}`).join("\n")}\n\n${footers}\n`);
   }, T);
 });
