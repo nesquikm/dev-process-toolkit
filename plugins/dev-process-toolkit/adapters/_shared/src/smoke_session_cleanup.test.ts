@@ -115,6 +115,7 @@ const DEAD_PID_A1 = 4_000_101;
 // ---------------------------------------------------------------------------
 
 const procs: ChildProcess[] = [];
+const groupLeaders = new Set<ChildProcess>();
 const tempRoots: string[] = [];
 const chmodRestore: string[] = [];
 
@@ -125,6 +126,11 @@ afterEach(() => {
     } catch {}
   }
   for (const p of procs.splice(0)) {
+    // A holder spawned `detached` leads its own process group: kill the group,
+    // so a child it forked (the shell's `sleep`) is not reparented to pid 1.
+    try {
+      if (groupLeaders.delete(p) && typeof p.pid === "number") process.kill(-p.pid, "SIGKILL");
+    } catch {}
     try {
       p.kill("SIGKILL");
     } catch {}
@@ -663,7 +669,11 @@ function holdForReal(fx: Fixture): void {
     closeSync(fd);
   }
   procs.push(spawn("sleep", ["300"], { cwd: fx.f.lockHeld, stdio: "ignore" }));
-  procs.push(spawn("/bin/sh", ["-c", "sleep 300; :", fx.f.snapNamed], { stdio: "ignore" }));
+  // The shell forks its `sleep` (the `; :` keeps it from exec'ing), so it
+  // leads its own group and the teardown kills the group (STE-917).
+  const sh = spawn("/bin/sh", ["-c", "sleep 300; :", fx.f.snapNamed], { stdio: "ignore", detached: true });
+  groupLeaders.add(sh);
+  procs.push(sh);
 }
 
 function cli(fx: Fixture, extra: string[]): { code: number | null; out: string } {

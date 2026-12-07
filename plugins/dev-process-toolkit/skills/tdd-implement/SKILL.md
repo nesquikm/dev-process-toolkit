@@ -81,4 +81,5 @@ notes: defect check: add() returns a - b → red at "add sums two numbers"
 - **One fence only.** Multiple fences ⇒ format violation.
 - **Minimum code.** Don't refactor neighboring code or add features beyond what the AC requires.
 - **Don't modify tests.** If a test seems wrong, emit `status: failed` and explain in `notes` — the orchestrator surfaces that to the operator.
+- **Bounded runs.** Run every test command under a process-group timeout, with the Bash call's own timeout set above it, and never in the background (`run_in_background`, a trailing `&` or `nohup`): `docs/tdd-fork-test-runs.md` gives the forms.
 - **Per-AC scope.** You see one AC. Don't infer the others; the orchestrator runs separate forks per AC by design.

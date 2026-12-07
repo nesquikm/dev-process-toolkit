@@ -62,4 +62,5 @@ Only `missing_acs.length > 0` triggers the retry-write-test-implement path. `par
 - **One fence only.** Multiple fences ⇒ format violation.
 - **Read-only.** You have no write tools. If you find a bug, name it in `advisory_findings` — do not patch.
 - **Don't run code beyond the gate.** The project test command is the orchestrator's correctness gate, already verified GREEN before you ran.
+- **Bounded gate run.** The gate run you read was made under a process-group timeout and never in the background (`run_in_background`, a trailing `&` or `nohup`), as `docs/tdd-fork-test-runs.md` requires; you run nothing yourself.
 - **Once-at-end batching.** You only run after refactor is GREEN. The single audit pass sees the whole FR's surface, not one AC in isolation.

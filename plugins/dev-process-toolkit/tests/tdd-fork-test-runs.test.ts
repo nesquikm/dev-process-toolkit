@@ -1,0 +1,234 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// STE-917: every test run a /tdd fork makes is bounded by a process-group
+// timeout and never runs in the background, and a test releases what it holds
+// in its own teardown. The rule lives once, in docs/tdd-fork-test-runs.md; the
+// eight fork files cite it. The contract rows read the files; the behavioural
+// rows run the doc's own bounded forms around a hung process tree.
+
+const PLUGIN = join(import.meta.dir, "..");
+const read = (rel: string) => readFileSync(join(PLUGIN, rel), "utf8");
+
+const DOC = "docs/tdd-fork-test-runs.md";
+
+const FORK_FILES = [
+  "agents/tdd-test-writer.md",
+  "agents/tdd-implementer.md",
+  "agents/tdd-refactorer.md",
+  "agents/tdd-spec-reviewer.md",
+  "skills/tdd-write-test/SKILL.md",
+  "skills/tdd-implement/SKILL.md",
+  "skills/tdd-refactor/SKILL.md",
+  "skills/tdd-spec-review/SKILL.md",
+];
+
+const TEST_WRITER_FILES = ["agents/tdd-test-writer.md", "skills/tdd-write-test/SKILL.md"];
+
+const PERL_FORM = `perl -e '$SIG{ALRM}=sub{kill "TERM",-$$}; setpgrp; alarm shift; system @ARGV; exit $?>>8' <s>`;
+
+// ---------------------------------------------------------------------------
+// AC-STE-917.1 — the doc and the eight fork files state the rule.
+// ---------------------------------------------------------------------------
+
+describe("AC-STE-917.1 — docs/tdd-fork-test-runs.md states the rule", () => {
+  test("names `timeout <s>` verbatim", () => {
+    expect(read(DOC)).toContain("`timeout <s>`");
+  });
+
+  test("names `gtimeout <s>` verbatim", () => {
+    expect(read(DOC)).toContain("`gtimeout <s>`");
+  });
+
+  test("names the perl process-group form verbatim", () => {
+    expect(read(DOC)).toContain(PERL_FORM);
+  });
+
+  test("covers the RED run", () => {
+    expect(read(DOC)).toContain("RED");
+  });
+
+  test("covers the GREEN run", () => {
+    expect(read(DOC)).toContain("GREEN");
+  });
+
+  test("covers the refactor runs", () => {
+    expect(read(DOC)).toMatch(/refactor/i);
+  });
+
+  test("covers the spec-reviewer's gate run", () => {
+    expect(read(DOC)).toMatch(/gate run/i);
+  });
+
+  test("forbids a shell-level background run: a trailing & and nohup", () => {
+    const sentence = read(DOC).split(/(?<=\.)\s+/).find((x) => /^Never start a test run in the background/.test(x)) ?? "";
+    expect(sentence).toContain("a trailing `&`");
+    expect(sentence).toContain("`nohup … &`");
+  });
+
+  test("forbids run_in_background", () => {
+    expect(read(DOC)).toMatch(/never[^.\n]*run_in_background/i);
+  });
+
+  test("states the teardown rule: held replies, gates, completers and fake timers are released in the test's own teardown", () => {
+    const doc = read(DOC);
+    expect({
+      teardown: /teardown/i.test(doc),
+      reply: /repl(y|ies)/i.test(doc),
+      completer: /completer/i.test(doc),
+      fakeTimer: /fake timer/i.test(doc),
+    }).toEqual({ teardown: true, reply: true, completer: true, fakeTimer: true });
+  });
+});
+
+describe("AC-STE-917.1 — each fork file cites the doc, the process-group timeout and the background ban", () => {
+  test.each(FORK_FILES)("%s cites docs/tdd-fork-test-runs.md", (rel) => {
+    expect(read(rel)).toContain("docs/tdd-fork-test-runs.md");
+  });
+
+  test.each(FORK_FILES)("%s names the process-group timeout", (rel) => {
+    expect(read(rel)).toContain("process-group timeout");
+  });
+
+  test.each(FORK_FILES)("%s bans a shell-level background run too (a trailing & and nohup)", (rel) => {
+    expect(read(rel)).toContain("a trailing `&` or `nohup`");
+  });
+
+  test.each(FORK_FILES)("%s names run_in_background", (rel) => {
+    expect(read(rel)).toContain("run_in_background");
+  });
+});
+
+describe("AC-STE-917.1 — the test-writer files carry the teardown rule", () => {
+  test.each(TEST_WRITER_FILES)("%s states the teardown rule", (rel) => {
+    const text = read(rel);
+    expect({
+      teardown: /teardown/i.test(text),
+      reply: /repl(y|ies)/i.test(text),
+      completer: /completer/i.test(text),
+      fakeTimer: /fake timer/i.test(text),
+    }).toEqual({ teardown: true, reply: true, completer: true, fakeTimer: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-STE-917.2 — the doc's bounded forms end the whole hung tree.
+// ---------------------------------------------------------------------------
+
+// A shell whose child forks a grandchild and hangs. Each of the three writes
+// its pid to the pid file, so the test can probe every one afterwards.
+const HANG_SCRIPT = `#!/bin/bash
+pf="$1"
+bash -c 'sleep 60 & echo $! >> "$0"; echo $$ >> "$0"; wait' "$pf" &
+echo $$ >> "$pf"
+wait
+`;
+
+interface Spawned {
+  boundPid: number;
+  pidFile: string;
+  dir: string;
+}
+
+const spawned: Spawned[] = [];
+
+function readPids(pidFile: string): number[] {
+  if (!existsSync(pidFile)) return [];
+  return readFileSync(pidFile, "utf8")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "")
+    .map(Number);
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Teardown: whatever the assertions saw, nothing this file spawned survives it.
+afterEach(() => {
+  while (spawned.length > 0) {
+    const s = spawned.pop()!;
+    for (const target of [-s.boundPid, s.boundPid, ...readPids(s.pidFile)]) {
+      try {
+        process.kill(target, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+async function runBoundedHang(boundArgv: (script: string, pidFile: string) => string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "ste-917-"));
+  const script = join(dir, "hang.sh");
+  const pidFile = join(dir, "pids");
+  writeFileSync(script, HANG_SCRIPT);
+  chmodSync(script, 0o755);
+
+  const started = Date.now();
+  const proc = Bun.spawn(boundArgv(script, pidFile), { stdout: "ignore", stderr: "ignore" });
+  spawned.push({ boundPid: proc.pid, pidFile, dir });
+
+  const limitMs = 15_000;
+  const finished = await Promise.race([
+    proc.exited.then(() => true),
+    new Promise<false>((r) => setTimeout(() => r(false), limitMs)),
+  ]);
+  if (!finished) throw new Error(`the bounded run did not exit within ${limitMs} ms of a 1 s bound`);
+  const elapsedMs = Date.now() - started;
+
+  const pids = readPids(pidFile);
+  // Poll (bounded) for the reaper to clear any just-killed descendant.
+  const deadline = Date.now() + 3_000;
+  let survivors = pids.filter(alive);
+  while (survivors.length > 0 && Date.now() < deadline) {
+    await Bun.sleep(50);
+    survivors = pids.filter(alive);
+  }
+  return { pidCount: pids.length, survivors, elapsedMs };
+}
+
+function perlScriptFromDoc(): string {
+  const doc = read(DOC);
+  const m = doc.match(/perl -e '([^`\n]*)' <s>/);
+  if (!m) throw new Error(`no perl -e '…' <s> form found in ${DOC}`);
+  return m[1];
+}
+
+const timeoutBin = Bun.which("timeout") ?? Bun.which("gtimeout");
+
+describe("AC-STE-917.2 — the bounded forms leave no descendant of a hung tree", () => {
+  test("the doc's perl form, 1 s bound: shell, child and grandchild are all gone", async () => {
+    const perlScript = perlScriptFromDoc();
+    const r = await runBoundedHang((script, pf) => ["perl", "-e", perlScript, "1", "bash", script, pf]);
+    expect({ pidCount: r.pidCount, survivors: r.survivors, boundFired: r.elapsedMs < 10_000 }).toEqual({
+      pidCount: 3,
+      survivors: [],
+      boundFired: true,
+    });
+  }, 30_000);
+
+  test.skipIf(timeoutBin === null)(
+    "timeout (or gtimeout), 1 s bound: shell, child and grandchild are all gone — skipped when neither binary exists",
+    async () => {
+      // The doc must name the form the row exercises.
+      expect(read(DOC)).toContain("`timeout <s>`");
+      const r = await runBoundedHang((script, pf) => [timeoutBin!, "1", "bash", script, pf]);
+      expect({ pidCount: r.pidCount, survivors: r.survivors, boundFired: r.elapsedMs < 10_000 }).toEqual({
+        pidCount: 3,
+        survivors: [],
+        boundFired: true,
+      });
+    },
+    30_000,
+  );
+});
