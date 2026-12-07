@@ -1,7 +1,7 @@
 {
   "measured_at": "dafb1edb (M_2306b6 kickoff), 2026-09-21",
   "measure": "every line under tests/**/*.ts and adapters/**/*.test.ts (the two STE-616 suites excluded) calling a conditional or unconditional skip/todo form of test, it or describe, as `<path>: <trimmed line>`",
-  "amended_by": "AC-STE-897.5 (M_8a3c35): the two named python3 skip guards of tests/ste-897-defect-check-python-bytecode.test.ts are added; no other site changes. AC-STE-918.2 (M_c11bba): that file is rewritten around the PYTHONPYCACHEPREFIX export and now carries four such guards, so two more of the same line are added; no other site changes. AC-STE-917.2 (M_c11bba): the timeout-binary guard of tests/tdd-fork-test-runs.test.ts is added; no other site changes.",
+  "amended_by": "AC-STE-897.5 (M_8a3c35): the two named python3 skip guards of tests/ste-897-defect-check-python-bytecode.test.ts are added; no other site changes. AC-STE-918.2 (M_c11bba): that file is rewritten around the PYTHONPYCACHEPREFIX export and now carries four such guards, so two more of the same line are added; no other site changes. AC-STE-917.2 (M_c11bba): the timeout-binary guard of tests/tdd-fork-test-runs.test.ts is added; no other site changes. AC-STE-917.2, review round 3: a second, identical guard is added for the row that shows a timeout-bounded defect check leaves a survivor; no other site changes.",
   "sites": [
     "adapters/_shared/src/signature_extractor_dart.test.ts: // under `describe.skipIf(!hasDart)` so machines without the SDK pass cleanly",
     "adapters/_shared/src/signature_extractor_dart.test.ts: describe.skipIf(!hasDart)(\"extractSignatures dart-analyzer \u2014 AC-STE-103.4/.5/.6/.7 happy path\", () => {",
@@ -40,6 +40,7 @@
     "tests/ste-897-defect-check-python-bytecode.test.ts: test.skipIf(!PYTHON)(",
     "tests/ste-897-defect-check-python-bytecode.test.ts: test.skipIf(!PYTHON)(",
     "tests/ste-897-defect-check-python-bytecode.test.ts: test.skipIf(!PYTHON)(",
+    "tests/tdd-fork-test-runs.test.ts: test.skipIf(timeoutBin === null)(",
     "tests/tdd-fork-test-runs.test.ts: test.skipIf(timeoutBin === null)(",
     "tests/toolkit-managed-predicate.test.ts: test.skipIf(isRoot)(\"chmod 000 CLAUDE.md (EACCES) \u2192 [] and false, no throw\", () => {"
   ]

@@ -27,7 +27,7 @@ const FORK_FILES = [
 
 const TEST_WRITER_FILES = ["agents/tdd-test-writer.md", "skills/tdd-write-test/SKILL.md"];
 
-const PERL_FORM = `perl -e '$t=shift; $p=fork; if(!$p){setpgrp; exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "TERM",-$p; for(1..50){select undef,undef,undef,.1; waitpid $p,1; kill(0,-$p) or exit 124} kill "KILL",-$p; exit 137}; alarm $t; waitpid $p,0; exit $?>>8' <s>`;
+const PERL_FORM = `perl -e '$t=shift; $p=fork; if(!$p){setpgrp; exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "TERM",-$p; for(1..50){select undef,undef,undef,.1; waitpid $p,1; kill(0,-$p) or exit 124} kill "KILL",-$p; exit 137}; alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' <s>`;
 
 // The TERM-only perl bound this PR retired: a host that ignores TERM outlived it.
 const RETIRED_TERM_ONLY_PERL = `$SIG{ALRM}=sub{kill "TERM",-$$}; setpgrp; alarm shift`;
@@ -116,13 +116,24 @@ describe("AC-STE-917.1 — each fork file cites the doc, the process-group timeo
 });
 
 describe("AC-STE-917.1 — the defect check uses the same three bounded forms", () => {
-  test.each(IMPLEMENTER_FILES)("%s carries the doc's perl line verbatim and both -k forms", (rel) => {
+  // Round 3: the defect check runs under the perl form alone. Its runner is a
+  // `bash -c` that ends on the TERM, so `timeout -k` never sends its KILL.
+  test.each(IMPLEMENTER_FILES)("%s carries the doc's perl line verbatim and offers no -k form as the bound", (rel) => {
     const text = read(rel);
     expect({ perl: text.includes(PERL_FORM), timeout: text.includes("`timeout -k 5 <s>`"), gtimeout: text.includes("`gtimeout -k 5 <s>`") }).toEqual({
       perl: true,
-      timeout: true,
-      gtimeout: true,
+      timeout: false,
+      gtimeout: false,
     });
+  });
+
+  test.each(IMPLEMENTER_FILES)("%s says why the -k forms do not bound the defect check", (rel) => {
+    expect(read(rel)).toMatch(/`bash -c` ends on the TERM/);
+  });
+
+  test("the doc says the defect check uses the perl form alone, and why", () => {
+    expect(read(DOC)).toContain("The implementer's defect check uses the perl form alone");
+    expect(read(DOC)).toContain("`timeout -k` then sees its runner gone and never sends the KILL");
   });
 
   test.each(IMPLEMENTER_FILES)("%s no longer carries the TERM-only perl bound", (rel) => {
@@ -297,6 +308,31 @@ describe("AC-STE-917.2 — the bounded forms leave no descendant of a hung tree"
     const r = Bun.spawnSync(["perl", "-e", perlScript, "5", "bash", "-c", "exit 3"]);
     expect(r.exitCode).toBe(3);
   });
+
+  test("the doc's perl form reports a runner killed by a signal as 128 + the signal, never 0", () => {
+    const perlScript = perlScriptFromDoc();
+    const r = Bun.spawnSync(["perl", "-e", perlScript, "5", "bash", "-c", "kill -SEGV $$"]);
+    expect(r.exitCode).toBe(139);
+  });
+
+  // Why the defect check does not use `timeout -k`: its runner is the `bash -c`
+  // wrapper, which ends on the TERM (running its trap), so timeout sees its child
+  // gone and never sends the KILL. The TERM-ignoring descendant survives.
+  test.skipIf(timeoutBin === null)(
+    "a timeout-shaped defect check leaves the TERM-ignoring descendant alive; the perl form leaves none — skipped when neither binary exists",
+    async () => {
+      const t = await runBoundedHang((script, pf) => [timeoutBin!, "-k", "5", "1", "bash", script, pf], HANG_WITH_RESTORE_TRAP);
+      const perlScript = perlScriptFromDoc();
+      const p = await runBoundedHang((script, pf) => ["perl", "-e", perlScript, "1", "bash", script, pf], HANG_WITH_RESTORE_TRAP);
+      expect({
+        timeoutRestored: t.restored,
+        timeoutLeftSurvivors: t.survivors.length > 0,
+        perlRestored: p.restored,
+        perlSurvivors: p.survivors,
+      }).toEqual({ timeoutRestored: true, timeoutLeftSurvivors: true, perlRestored: true, perlSurvivors: [] });
+    },
+    40_000,
+  );
 
   test.skipIf(timeoutBin === null)(
     "timeout (or gtimeout), 1 s bound: shell, child and grandchild are all gone — skipped when neither binary exists",
