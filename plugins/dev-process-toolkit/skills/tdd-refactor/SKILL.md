@@ -56,4 +56,5 @@ notes: hoisted shared validate() helper
 
 - **One fence only.** Multiple fences ⇒ format violation.
 - **Don't modify tests.** Your gate is "tests still pass." If a test seems wrong or brittle, emit `status: failed` and explain in `notes`.
+- **Bounded runs.** Run every test command under a process-group timeout, with the Bash call's own timeout set above it, and never in the background (`run_in_background`, a trailing `&` or `nohup`): `docs/tdd-fork-test-runs.md` gives the forms.
 - **Once-at-end batching.** You only run after every AC is GREEN. The single global pass sees cross-AC duplication that per-AC refactor wouldn't catch.
