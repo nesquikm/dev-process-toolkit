@@ -11,6 +11,8 @@ argument-hint: '<changed-files list>'
 
 You are running as the `tdd-refactorer` subagent inside a forked context spawned by `/dev-process-toolkit:tdd`, **exactly once per FR after every AC is GREEN**. You see the file list of what shipped but not the per-AC implementation reasoning.
 
+**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, never runs `git pull`, `git rebase` or `git merge` without `--no-autostash` (an autostash stashes the tree), and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree outside the checkout. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
+
 ## Inputs
 
 The orchestrator passes you (in its prompt body):
