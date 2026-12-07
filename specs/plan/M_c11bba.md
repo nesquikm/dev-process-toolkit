@@ -25,6 +25,7 @@ codename: Clean Hands
 
 | FR | Title | Tracker |
 |----|-------|---------|
+| STE-923 | Fork skills name their agent with the plugin prefix, so a fork runs as the agent it names | linear:`STE-923` |
 | STE-916 | A /tdd fork never mutates the shared tree through git, and never runs in the background | linear:`STE-916` |
 | STE-917 | Every /tdd fork test run is bounded by a process-group timeout, and tests release what they hold | linear:`STE-917` |
 | STE-918 | The defect check keeps stale Python bytecode out without deleting files | linear:`STE-918` |
@@ -35,6 +36,8 @@ codename: Clean Hands
 
 ### Tasks
 
+- [ ] The seven fork skills use the prefixed agent name, and probes #39/#50/#51/#54 plus a sweep refuse the bare form (STE-923)
+  verify: `plugins/dev-process-toolkit/tests/fork-agent-prefix.test.ts` and the amended probe tests green
 - [ ] The fork git guard hook, its registration and the fork prompt rule (STE-916)
   verify: `plugins/dev-process-toolkit/tests/pre-fork-git-guard.test.ts` and the amended `plugins/dev-process-toolkit/tests/bundled-hooks-shape.test.ts` green
 - [ ] The fork test-run rule doc, cited by all eight fork files, with the teardown rule (STE-917)
@@ -54,6 +57,7 @@ codename: Clean Hands
 
 ### PR split
 
+0. STE-923 (fork agent prefix), alone, ahead of STE-916; STE-916 stacks on it.
 1. STE-916 (fork git guard).
 2. STE-917, STE-918, STE-919: they all edit the implementer's defect-check paragraph, so they ship together.
 3. STE-920.
@@ -62,7 +66,7 @@ codename: Clean Hands
 ### Dependency graph
 
 ```
-STE-916   STE-917 -> STE-918 -> STE-919   STE-920   STE-921   STE-922
+STE-923 -> STE-916   STE-917 -> STE-918 -> STE-919   STE-920   STE-921   STE-922
 ```
 
 STE-917, STE-918 and STE-919 share the defect-check text of `agents/tdd-implementer.md` and `skills/tdd-implement/SKILL.md`; implement them in that order. The rest are independent.
