@@ -11,7 +11,7 @@
 //   (b) plugins/dev-process-toolkit/skills/deps-research/SKILL.md exists
 //       with frontmatter:
 //         context: fork
-//         agent: deps-researcher
+//         agent: dev-process-toolkit:deps-researcher
 //         user-invocable: false
 //         argument-hint: <topic>
 //         allowed-tools (if present) excludes Agent

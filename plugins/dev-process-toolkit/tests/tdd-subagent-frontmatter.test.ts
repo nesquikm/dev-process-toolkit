@@ -7,7 +7,7 @@ import { join } from "node:path";
 // Each TDD subagent (test-writer, implementer, refactorer) lives at
 // `plugins/dev-process-toolkit/agents/tdd-<role>.md` and must declare:
 //   - tools: Read, Grep, Glob, Write, Edit, Bash    (allowlist; no Agent / WebFetch / WebSearch)
-//   - maxTurns: 8
+//   - maxTurns: 12 (test-writer, implementer) or 8 (refactorer)
 //   - description naming the orchestrator as the sole invoker
 //
 // AC.10 inverse: none of the three subagents declares `hooks:`,
@@ -64,9 +64,12 @@ describe("AC-STE-225.2 — TDD subagent frontmatter shape", () => {
       expect(tools).not.toContain("WebSearch");
     });
 
-    test(`${file} declares maxTurns: 8`, () => {
+    // STE-923 (M_c11bba): the test-writer and implementer get 12 turns, the
+    // refactorer keeps 8 — measured on a live /tdd smoke; see the FR's Notes.
+    const turns = role === "refactorer" ? "8" : "12";
+    test(`${file} declares maxTurns: ${turns}`, () => {
       const fm = parseFrontmatter(readAgent(file));
-      expect(fm.maxTurns).toBe("8");
+      expect(fm.maxTurns).toBe(turns);
     });
 
     test(`${file} description names /tdd as the sole invoker for role=${role}`, () => {

@@ -149,13 +149,16 @@ export function undoSte898(text: string): string {
 }
 
 /**
- * STE-923 (M_c11bba) — probes #50 and #51 name their fork skill's agent with the plugin prefix:
+ * STE-923 (M_c11bba) — probes #50 and #51 name their fork skill's agent with the plugin prefix,
+ * and the #39 and #54 entries say the value must be prefixed and name the paired agent:
  * one in-place rewrite per entry line, as exact bytes; nothing else in the file moves.
  * Amended by AC-STE-923.4 (M_c11bba)
  */
 export const STE_923_EDITS: ReadonlyArray<{ line: number; prefix: string; before: string; after: string }> = [
   { line: 138, prefix: "50. ", before: "`agent: tdd-spec-reviewer`", after: "`agent: dev-process-toolkit:tdd-spec-reviewer`" },
   { line: 139, prefix: "51. ", before: "`agent: deps-researcher`", after: "`agent: dev-process-toolkit:deps-researcher`" },
+  { line: 119, prefix: "39. ", before: "(c) each child's `agent:` field resolves to an existing `agents/*.md`", after: "(c) each child's `agent:` field is `dev-process-toolkit:<name>` and resolves to its paired `agents/<name>.md`" },
+  { line: 142, prefix: "54. ", before: "an `agent:` resolving to an existing `plugins/dev-process-toolkit/agents/<name>.md`", after: "an `agent:` of `dev-process-toolkit:<name>` resolving to the paired `plugins/dev-process-toolkit/agents/<name>.md`" },
 ];
 
 /** The file with the STE-923 rewrites taken out, or the input unchanged if either is not byte-for-byte in place. Amended by AC-STE-923.4 (M_c11bba) */

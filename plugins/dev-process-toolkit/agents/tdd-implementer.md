@@ -2,7 +2,7 @@
 name: tdd-implementer
 description: Internal TDD implementer subagent for /dev-process-toolkit:tdd. Invoked exclusively by the /tdd orchestrator via the tdd-implement child skill, once per AC. Do not invoke directly. Implements the minimum code to turn the failing test for one specific AC GREEN, emits a single tdd-result fenced block.
 tools: Read, Grep, Glob, Write, Edit, Bash
-maxTurns: 8
+maxTurns: 12
 model: sonnet
 ---
 

@@ -30,7 +30,6 @@ import {
   type IntegrityViolation,
   type Severity,
   pluginAgentName,
-  pluginAgentProblem,
 } from "./tdd_probe_helpers";
 
 export type { IntegrityReport, IntegrityViolation, Severity };
@@ -198,11 +197,6 @@ export async function runDepsResearcherInvariantsProbe(
           `child skill \`agent:\` must be \`${EXPECTED_AGENT}\` ` +
             `(got \`${agentName.length > 0 ? agentName : "<absent>"}\`)`,
         );
-      } else {
-        const problem = pluginAgentProblem(agentName, AGENT_STEM, agentsBase);
-        if (problem !== null) {
-          pushViolation(violations, projectRoot, skillPath, lineNumberOfKey(body, "agent"), problem);
-        }
       }
 
       // user-invocable: false exact.

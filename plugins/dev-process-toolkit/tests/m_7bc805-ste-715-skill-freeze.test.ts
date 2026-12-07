@@ -24,6 +24,9 @@
 // Amended by AC-STE-880 (M_43bc84): the tdd digest pin moves once more, to the
 // post-change digest of skills/tdd/SKILL.md after STE-880's edits. Every control
 // is unchanged and still rejects any unadmitted change to the new file.
+//
+// Amended by AC-STE-923 (M_c11bba): the pin moves again, to the digest after the mode-E line
+// names each role's maxTurns. Every control is unchanged.
 
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -78,7 +81,10 @@ const TDD_REBASE = {
   // Amended by AC-STE-880 (M_43bc84): STE-880 edits skills/tdd/SKILL.md (ACs AC-STE-880.1–.4, .6), so the pin is
   // re-based to the post-change digest of that file, the same way AC-STE-738.3 re-based AC-STE-715.18.
   // Prior pin (AC-STE-738.3): 6012ecf504e9741c00b0db3ee86b31998bea5f76a464db95779673ede92214f1.
-  sha256: "1591e93dcf2c46b5597304255d90f2c10adc22987fef4472ebc1c2aad5dd3942",
+  // Amended by AC-STE-923 (M_c11bba): the mode-E line names each role's own maxTurns (12 for the
+  // test-writer and implementer, 8 for the refactorer and spec-reviewer), so the pin is re-based once more.
+  // Prior pin (AC-STE-880): 1591e93dcf2c46b5597304255d90f2c10adc22987fef4472ebc1c2aad5dd3942.
+  sha256: "289622469002c21f83d09ff80f86a48d0ae806bd6e29e79aa18880187e2ff381",
 } as const;
 
 /** The guard after the re-base: drift is any byte that moves the digest. */

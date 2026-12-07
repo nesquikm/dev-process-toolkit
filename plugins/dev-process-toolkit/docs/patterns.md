@@ -512,8 +512,8 @@ plugins/dev-process-toolkit/
 │   ├── tdd-refactor/SKILL.md      # `context: fork` + `agent: dev-process-toolkit:tdd-refactorer` + `user-invocable: false`
 │   └── tdd-spec-review/SKILL.md   # `context: fork` + `agent: dev-process-toolkit:tdd-spec-reviewer` + `user-invocable: false`
 └── agents/
-    ├── tdd-test-writer.md         # tools: Read, Grep, Glob, Write, Edit, Bash; maxTurns: 8
-    ├── tdd-implementer.md         # same allowlist; maxTurns: 8
+    ├── tdd-test-writer.md         # tools: Read, Grep, Glob, Write, Edit, Bash; maxTurns: 12
+    ├── tdd-implementer.md         # same allowlist; maxTurns: 12
     ├── tdd-refactorer.md          # same allowlist; maxTurns: 8
     └── tdd-spec-reviewer.md       # READ-ONLY: tools: Read, Grep, Glob — no Write, no Edit, no Bash
 ```

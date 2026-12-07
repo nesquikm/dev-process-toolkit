@@ -71,7 +71,7 @@ notes: defect check: add() returns a - b → red at "add sums two numbers"
 **Required fields:** `role`, `status`, `files`, `command`, `output_excerpt`. `notes` is optional in the block's schema; this stage always fills it with the defect-check line.
 
 - `status: ok` — test is GREEN and the defect check went RED at the assertion (or is `n/a` / `not run` with a reason).
-- `status: failed` — could not reach GREEN within `maxTurns: 8`. Orchestrator counts this as **mode B** (or **mode E** on hard maxTurns exhaustion) and decides retry-vs-halt per the bounded-retry budget.
+- `status: failed` — could not reach GREEN within `maxTurns: 12`. Orchestrator counts this as **mode B** (or **mode E** on hard maxTurns exhaustion) and decides retry-vs-halt per the bounded-retry budget.
 - `status: failed` with `notes: defect check: <plant 1>; <plant 2> → still GREEN` — the test does not guard this AC. Do not edit the test; the orchestrator halts and the operator decides.
 
 ## Rules
