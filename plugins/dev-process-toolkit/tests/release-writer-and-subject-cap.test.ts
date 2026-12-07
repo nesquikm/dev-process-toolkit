@@ -9,12 +9,58 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bumpChangelog, releaseCommitMessage } from "../adapters/_shared/src/release_config";
+import { STE_921_APPEND, STE_921_INDEX, undoSte921 } from "./_m_5f3c43_ste738_implement_admissions";
 
 const PLUGIN = join(import.meta.dir, "..");
+const IMPLEMENT = readFileSync(join(PLUGIN, "skills/implement/SKILL.md"), "utf8");
+const HOOK = join(PLUGIN, "templates/git-hooks/commit-msg.sh");
 
 const dirs: string[] = [];
 afterAll(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+describe("dpt#159 — the subject cap is checked while drafting", () => {
+  const FORMAT = (() => {
+    const start = IMPLEMENT.indexOf("### Commit message format");
+    return IMPLEMENT.slice(start, IMPLEMENT.indexOf("\n### ", start + 4));
+  })();
+
+  test("the draft runs through the project's installed commit-msg hook before the approval gate", () => {
+    expect(FORMAT).toContain('"$(git rev-parse --git-path hooks)/commit-msg"');
+    expect(FORMAT).toMatch(/before[^.]*step 14 approval/);
+  });
+
+  test("a refused draft is shortened and re-checked, and the operator approves the final subject", () => {
+    expect(FORMAT).toMatch(/re-?run|re-?check/i);
+    expect(FORMAT).toMatch(/subject (the operator|you) approve[s]? is the (one|subject) that lands/i);
+  });
+
+  test("the freeze admits the passage only as the exact append to line 252", () => {
+    const lines = IMPLEMENT.split("\n");
+    const r = undoSte921(lines);
+    expect("error" in r).toBe(false);
+    if (!("error" in r)) expect(r.lines[STE_921_INDEX]!.endsWith("§ Commit message format.")).toBe(true);
+    const reworded = [...lines];
+    reworded[STE_921_INDEX] = reworded[STE_921_INDEX]!.replace("re-check", "recheck");
+    expect("error" in undoSte921(reworded)).toBe(true);
+    const doubled = [...lines];
+    doubled[STE_921_INDEX] = doubled[STE_921_INDEX]! + STE_921_APPEND;
+    expect("error" in undoSte921(doubled)).toBe(true);
+  });
+
+  test("the hook a draft runs through refuses a 74-character subject and accepts 72", () => {
+    const dir = mkdtempSync(join(tmpdir(), "dpt-159-"));
+    dirs.push(dir);
+    const check = (subject: string) => {
+      const f = join(dir, "msg");
+      writeFileSync(f, `${subject}\n\nRefs: STE-1\n`);
+      return Bun.spawnSync(["bash", HOOK, f], { stdout: "pipe", stderr: "pipe" }).exitCode;
+    };
+    const head = "fix(skills/implement): ";
+    expect(check(head + "x".repeat(74 - head.length))).toBe(1);
+    expect(check(head + "x".repeat(72 - head.length))).toBe(0);
+  });
 });
 
 describe("dpt#161 item 4 — a release section goes below Unreleased", () => {
