@@ -6,6 +6,7 @@ kickoff_branch: null
 frozen_at: null
 migration: none
 codename: Clean Hands
+shipped_in: v3.17.0
 ---
 
 # Implementation Plan
