@@ -565,6 +565,24 @@ export function bumpChangelog(
 }
 
 /**
+ * Offset where the file's closing run of link-definition lines
+ * (`[label]: target`) begins, blank lines between them allowed; -1 when the
+ * last non-blank line is not one.
+ */
+function trailingLinkDefinitionsStart(content: string): number {
+  const lines = content.split("\n");
+  let i = lines.length;
+  while (i > 0 && lines[i - 1]!.trim() === "") i--;
+  let start = -1;
+  while (i > 0 && (/^\[[^\]]+\]:\s*\S/.test(lines[i - 1]!) || (start >= 0 && lines[i - 1]!.trim() === ""))) {
+    i--;
+    if (lines[i]!.trim() !== "") start = i;
+  }
+  if (start < 0) return -1;
+  return lines.slice(0, start).reduce((n, l) => n + l.length + 1, 0);
+}
+
+/**
  * Insert `newSection` above the topmost `## [` heading, followed by
  * `separator`; if there is none, append it after the intro block with a
  * blank-line separator. With `belowUnreleased` (dpt#161), a topmost
@@ -582,6 +600,12 @@ function insertAboveFirstSection(content: string, newSection: string, separator:
     if (next) {
       const at = afterHeading + next.index;
       return content.slice(0, at) + newSection + separator + content.slice(at);
+    }
+    // A trailing block of link definitions (`[unreleased]: …`) stays at the end.
+    const linksAt = trailingLinkDefinitionsStart(content);
+    if (linksAt > afterHeading) {
+      const head = content.slice(0, linksAt).replace(/\s+$/, "");
+      return `${head}\n\n${newSection}\n${content.slice(linksAt)}`;
     }
     return `${content.replace(/\s+$/, "")}\n\n${newSection}`;
   }
@@ -624,8 +648,9 @@ export interface ReleaseCommitInput {
 
 /**
  * The release commit message: `chore(release): v<X.Y.Z>`, the summary, an
- * `FRs:` list of the bound FRs' titles when there are any, then the footer block — `Release:`, one `Spans:` per declared sibling, and `Refs:`,
- * plus `BREAKING CHANGE:` naming the breaking FRs' titles when any FR is
+ * `FRs:` list of the bound FRs' titles when there are any, then the footer
+ * block — `Release:`, one `Spans:` per declared sibling, and `Refs:`, plus
+ * `BREAKING CHANGE:` naming the breaking FRs' titles when any FR is
  * `breaking: true`.
  */
 export function releaseCommitMessage(input: ReleaseCommitInput): string {

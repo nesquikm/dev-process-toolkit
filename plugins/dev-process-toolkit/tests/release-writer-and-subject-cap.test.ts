@@ -84,6 +84,23 @@ describe("dpt#161 item 4 — a release section goes below Unreleased", () => {
     expect(after.indexOf("## [Unreleased]")).toBeLessThan(after.indexOf("## [0.1.0]"));
   });
 
+  test("with Unreleased alone and trailing link definitions, the release goes above the links", () => {
+    const links = "[unreleased]: https://example.com/compare/v0.0.0...HEAD\n[0.0.0]: https://example.com/tag/v0.0.0\n";
+    const after = bumpChangelog(`${INTRO}${UNRELEASED}${links}`, "0.1.0", "First", "2026-02-01", "- first");
+    const u = after.indexOf("## [Unreleased]");
+    const n = after.indexOf("## [0.1.0]");
+    expect(u).toBeGreaterThan(-1);
+    expect(u).toBeLessThan(n);
+    expect(n).toBeLessThan(after.indexOf("[unreleased]: "));
+    expect(after.endsWith(links)).toBe(true);
+  });
+
+  test("a link definition inside the Unreleased body is not a trailing block", () => {
+    const body = "## [Unreleased]\n\n- see [x]\n\n[x]: https://example.com/x\n\n- later note\n";
+    const after = bumpChangelog(`${INTRO}${body}`, "0.1.0", "First", "2026-02-01", "- first");
+    expect(after.indexOf("- later note")).toBeLessThan(after.indexOf("## [0.1.0]"));
+  });
+
   test("an Unreleased heading below the newest release is not on top, so the release goes first", () => {
     const before = `${INTRO}## [1.0.0] — 2026-01-01 — "One"\n\n- first\n\n## [Unreleased]\n\n## [0.9.0] — 2025-12-01 — "Zero"\n\n- zero\n`;
     const after = bumpChangelog(before, "1.1.0", "Two", "2026-02-01", "- second");
