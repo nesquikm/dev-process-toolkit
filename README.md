@@ -201,7 +201,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.16.0 — "Read Like Bash"** (M_ef060c, gates that read what bash runs. The commit, PR and outcome gates see calls run through heredocs, unquoted heredoc substitutions and partly quoted delimiters, a comment no longer counts as a call, a release refuses when its traceability rows miss a file the fixes touched, and the deps and best-practices skills join the commit-producing list)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.17.0 — "Clean Hands"** (M_c11bba, forks keep the tree and every fix gets reviewed. A /tdd fork never rewrites the shared tree through git or runs in the background, every fork test run is bounded by a process-group timeout, defect-check plants must change behaviour, /implement reviews its own fixes, and the release writer keeps Unreleased on top and lists its FRs)
 
 ## Core Philosophy
 

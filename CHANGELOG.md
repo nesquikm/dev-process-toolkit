@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.17.0] — 2026-12-08 — "Clean Hands"
+
+### Changed
+
+- Defect-check plants must change the behaviour (STE-919). The fork instructions name the plants that prove nothing: one that only renames a key, and one that goes red on a timeout rather than at the assertion. A plant hidden by a guard earlier in the code gets its own outcome, masked by guard, instead of reading as a test that does not guard its AC. The test writer checks a comparison by identity before relying on it.
+- /implement reviews its own fixes (STE-920). Before a round's fixes, it snapshots the tree with a temporary index, so the fix diff includes files the fix added. Round two reviews the round-one fix diff and lists each concurrency or ordering path it touches, with the test that covers it or `CONCERN: uncovered`. Fixes made after round two get one narrow review of their own diff that can only pass or escalate; there is still no third fix round.
+
+### Fixed
+
+- Fork skills name their agent with the plugin prefix (STE-923), so each fork runs as the read-only or limited agent it names rather than a general-purpose one with every tool. Probes #39, #50, #51 and #54 and a sweep refuse the bare name.
+- A /tdd fork never rewrites the shared working tree through git and never starts a background run (STE-916). The new `pre-fork-git-guard` hook refuses stash, reset, checkout, switch, restore and clean from the toolkit's own forks, and pull, rebase and merge without `--no-autostash`. The main session and the operator's own subagents are unaffected.
+- Every /tdd fork test run is bounded by a process-group timeout and runs in the foreground (STE-917), and a test releases any reply it holds open before the next one starts, so hung test hosts are no longer left behind.
+- The defect check keeps stale Python bytecode out by pointing Python's cache outside the source tree (STE-918), instead of deleting cached files, which the harness's safety check refused.
+- The commit subject is checked against the installed commit-msg hook before the approval question (STE-921), so the subject the operator approves is the one that lands.
+- The release writer puts a new release below a topmost `## [Unreleased]` section (STE-922), and the release commit body lists the titles of the FRs it ships.
+
+Milestone M_c11bba, forks keep the tree and every fix gets reviewed.
+
+Total test count at release: 31684 tests, 0 failures, 0 errors.
+
 ## [3.16.0] — 2026-12-02 — "Read Like Bash"
 
 ### Added

@@ -1,10 +1,12 @@
 ---
 milestone: M_c11bba
-status: active
+status: archived
+archived_at: 2026-12-08T00:33:33Z
 kickoff_branch: null
 frozen_at: null
 migration: none
 codename: Clean Hands
+shipped_in: v3.17.0
 ---
 
 # Implementation Plan
@@ -38,21 +40,21 @@ codename: Clean Hands
 
 - [x] The seven fork skills use the prefixed agent name, and probes #39/#50/#51/#54 plus a sweep refuse the bare form (STE-923)
   verify: `plugins/dev-process-toolkit/tests/fork-agent-prefix.test.ts` and the amended probe tests green
-- [ ] The fork git guard hook, its registration and the fork prompt rule (STE-916)
+- [x] The fork git guard hook, its registration and the fork prompt rule (STE-916)
   verify: `plugins/dev-process-toolkit/tests/pre-fork-git-guard.test.ts` and the amended `plugins/dev-process-toolkit/tests/bundled-hooks-shape.test.ts` green
-- [ ] The fork test-run rule doc, cited by all eight fork files, with the teardown rule (STE-917)
+- [x] The fork test-run rule doc, cited by all eight fork files, with the teardown rule (STE-917)
   verify: `plugins/dev-process-toolkit/tests/tdd-fork-test-runs.test.ts` green, behavioural rows included
-- [ ] The defect check exports a cache prefix and removes no bytecode (STE-918)
+- [x] The defect check exports a cache prefix and removes no bytecode (STE-918)
   verify: the A18 rows of `plugins/dev-process-toolkit/tests/tdd-defect-check-contract.test.ts` and `plugins/dev-process-toolkit/tests/ste-897-defect-check-python-bytecode.test.ts` green
-- [ ] Plant validity, the masked-by-guard outcome and the value-equal copy check (STE-919)
+- [x] Plant validity, the masked-by-guard outcome and the value-equal copy check (STE-919)
   verify: `plugins/dev-process-toolkit/tests/tdd-plant-validity.test.ts` green
-- [ ] /implement's fix base, round-2 fix diff and the fix-diff pass (STE-920)
+- [x] /implement's fix base, round-2 fix diff and the fix-diff pass (STE-920)
   verify: `plugins/dev-process-toolkit/tests/implement-fix-diff-review.test.ts` green
-- [ ] The subject draft runs through the installed commit-msg hook before approval (STE-921)
+- [x] The subject draft runs through the installed commit-msg hook before approval (STE-921)
   verify: the dpt#159 rows of `plugins/dev-process-toolkit/tests/release-writer-and-subject-cap.test.ts` green
-- [ ] bumpChangelog below Unreleased, and the FR list in the release body (STE-922)
+- [x] bumpChangelog below Unreleased, and the FR list in the release body (STE-922)
   verify: the dpt#161 rows of `plugins/dev-process-toolkit/tests/release-writer-and-subject-cap.test.ts` green; pinned release-message tests amended
-- [ ] One full suite run, then /gate-check
+- [x] One full suite run, then /gate-check
   verify: 0 fail; skip identities equal main's baseline by name
 
 ### PR split
