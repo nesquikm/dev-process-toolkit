@@ -90,22 +90,17 @@ const RUN_ROWS: Array<{ label: string; command: string; expected: string }> = [
   },
 ];
 
-// Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
-// A call inside a substitution in an unquoted heredoc body is still not read, so it is still named; every other row is read.
-const stillUnread = (label: string): boolean => /in an unquoted heredoc body$/.test(label);
-
 describe("AC-STE-908.1 — a receipt call run through a heredoc or after a comment is a near miss", () => {
   for (const row of RUN_ROWS) {
     test(`${row.label} → ${row.expected} with no subject`, () => {
-      expect(gateReceiptNearMiss(row.command)).toBe(stillUnread(row.label) ? row.expected : null);
+      expect(gateReceiptNearMiss(row.command)).toBe(row.expected);
     });
     test(`${row.label} → ${row.expected} for the gate-check subject`, () => {
-      expect(gateReceiptNearMiss(row.command, GATE)).toBe(stillUnread(row.label) ? row.expected : null);
+      expect(gateReceiptNearMiss(row.command, GATE)).toBe(row.expected);
     });
   }
   test("announcesGateReceipt is false for every row", () => {
-    // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
-    expect(RUN_ROWS.map((r) => announcesGateReceipt(r.command))).toEqual(RUN_ROWS.map((r) => !stillUnread(r.label)));
+    expect(RUN_ROWS.map((r) => announcesGateReceipt(r.command))).toEqual(RUN_ROWS.map(() => false));
   });
 });
 
@@ -131,10 +126,10 @@ const OPTION_ARG_ROWS: Array<{ label: string; command: string; expected: string 
 describe("AC-STE-908.10 — a shell named past an option argument or by an absolute path, fed a heredoc, is a near miss", () => {
   for (const row of OPTION_ARG_ROWS) {
     test(`${row.label} → ${row.expected} with no subject`, () => {
-      expect(gateReceiptNearMiss(row.command)).toBe(stillUnread(row.label) ? row.expected : null);
+      expect(gateReceiptNearMiss(row.command)).toBe(row.expected);
     });
     test(`${row.label} → ${row.expected} for the gate-check subject`, () => {
-      expect(gateReceiptNearMiss(row.command, GATE)).toBe(stillUnread(row.label) ? row.expected : null);
+      expect(gateReceiptNearMiss(row.command, GATE)).toBe(row.expected);
     });
   }
 });
@@ -160,14 +155,14 @@ const OPTION_CLUSTER_ROWS: Array<{ label: string; command: string; expected: str
 
 describe("AC-STE-910.31 — a shell past an `O`-cluster option argument is a near miss", () => {
   test("CONTROL — the single-option `bash -O extglob -c` form is a shellBody near miss", () => {
-    expect(gateReceiptNearMiss(`bash -O extglob -c 'bun run ${D} gate-check ${ABS}'`, GATE)).toBeNull(); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+    expect(gateReceiptNearMiss(`bash -O extglob -c 'bun run ${D} gate-check ${ABS}'`, GATE)).toBe("shellBody");
   });
   for (const row of OPTION_CLUSTER_ROWS) {
     test(`${row.label} → ${row.expected} with no subject`, () => {
-      expect(gateReceiptNearMiss(row.command)).toBe(stillUnread(row.label) ? row.expected : null);
+      expect(gateReceiptNearMiss(row.command)).toBe(row.expected);
     });
     test(`${row.label} → ${row.expected} for the gate-check subject`, () => {
-      expect(gateReceiptNearMiss(row.command, GATE)).toBe(stillUnread(row.label) ? row.expected : null);
+      expect(gateReceiptNearMiss(row.command, GATE)).toBe(row.expected);
     });
   }
 });
@@ -179,10 +174,10 @@ describe("AC-STE-910.31 — a shell past an `O`-cluster option argument is a nea
 describe("AC-STE-908.2 — a tdd heredoc run is scoped to the tdd gate", () => {
   const tddHeredoc = `bash <<'X'\nbun run ${D} tdd ${ABS}\nX`;
   test("→ redirection under the tdd subject", () => {
-    expect(gateReceiptNearMiss(tddHeredoc, TDD)).toBeNull(); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+    expect(gateReceiptNearMiss(tddHeredoc, TDD)).toBe("redirection");
   });
   test("→ redirection with no subject", () => {
-    expect(gateReceiptNearMiss(tddHeredoc)).toBeNull(); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+    expect(gateReceiptNearMiss(tddHeredoc)).toBe("redirection");
   });
   test("→ null under the gate-check subject", () => {
     expect(gateReceiptNearMiss(tddHeredoc, GATE)).toBeNull();
@@ -330,9 +325,7 @@ describe("AC-STE-908.5 — the shipped hook explains a heredoc run and a run aft
         redirection: r.stderr.includes(`${WHAT_MADE} a redirection`),
       },
       show(r),
-    ).toEqual({ exit: 2, frontDoorSentence: false, redirection: false }); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
-    // The call is read, and it targets another path than B, so B's line was printed beside it.
-    expect(r.stderr).toContain("beside the call");
+    ).toEqual({ exit: 2, frontDoorSentence: true, redirection: true });
   });
 
   test("a run after a comment holding a quote: exit 2, the `#` construct named", async () => {
@@ -340,9 +333,7 @@ describe("AC-STE-908.5 — the shipped hook explains a heredoc run and a run aft
     expect(
       { exit: r.exitCode, whatMade: r.stderr.includes(WHAT_MADE), namesHash: constructsNamed(r.stderr).includes("#") },
       show(r),
-    ).toEqual({ exit: 2, whatMade: false, namesHash: false }); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
-    // The call is read; with no recorded directory, its `$PWD` binds no checkout.
-    expect(r.stderr).toContain("beside the call");
+    ).toEqual({ exit: 2, whatMade: true, namesHash: true });
   });
 
   test("GUARD: `$(…)` in a backslashed-delimiter heredoc: exit 2, no non-plain sentence", async () => {

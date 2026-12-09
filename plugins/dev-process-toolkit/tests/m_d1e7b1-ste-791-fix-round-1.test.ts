@@ -105,7 +105,7 @@ describe("AC-STE-791.1 — the cd form counts for the spec-review and tdd receip
     );
 
     test(
-      `AC-STE-791.1 — ${hook} hook: the same cd form with \`; echo ok\` appended now counts`,
+      `AC-STE-791.1 — ${hook} hook: the same cd form with \`; echo ok\` appended is not counted`,
       async () => {
         const root = makeTree(`791r1-${hook}-neg`, "on");
         stageCodeAndTest(root);
@@ -115,14 +115,14 @@ describe("AC-STE-791.1 — the cd form counts for the spec-review and tdd receip
           ...bashCall("b0", `${cd(root)}; echo ok`, `${run.run.stdout}ok\n`),
         ]);
         const r = await runHook(hook, root, tr);
-        // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
-        expect(r.exitCode).toBe(0);
+        // Amended by AC-STE-926.1 (M_29ab3f), then by review of #181 (M_29ab3f): a segment after the call leaves it unread again.
+        expect(r.exitCode).toBe(2);
       },
       T,
     );
 
     test(
-      `AC-STE-791.1 — ${hook} hook: the same cd form with \`&& true\` appended now counts`,
+      `AC-STE-791.1 — ${hook} hook: the same cd form with \`&& true\` appended is not counted`,
       async () => {
         const root = makeTree(`791r1-${hook}-neg2`, "on");
         stageCodeAndTest(root);
@@ -132,8 +132,8 @@ describe("AC-STE-791.1 — the cd form counts for the spec-review and tdd receip
           ...bashCall("b0", `${cd(root)} && true`, run.run.stdout),
         ]);
         const r = await runHook(hook, root, tr);
-        // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
-        expect(r.exitCode).toBe(0);
+        // Amended by AC-STE-926.1 (M_29ab3f), then by review of #181 (M_29ab3f): a segment after the call leaves it unread again.
+        expect(r.exitCode).toBe(2);
       },
       T,
     );

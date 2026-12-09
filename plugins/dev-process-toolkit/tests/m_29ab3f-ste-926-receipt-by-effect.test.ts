@@ -18,6 +18,7 @@ import { join } from "node:path";
 
 import { FRONT_DOOR, PLUGIN_ROOT, forgetAnnouncements, mintedAnnouncements, writeGateReceipt, writeManagedClaudeMd } from "./_gate_receipt_fixture";
 import { announcesGateReceipt } from "../adapters/_shared/src/gate_receipt";
+import { announceReceipt } from "../adapters/_shared/src/tracker_receipts";
 
 setDefaultTimeout(120_000);
 
@@ -182,7 +183,6 @@ describe("STE-926 a chained or relocated receipt call counts by its receipt", ()
     const word = WORD_OF[hook];
     const forms: Array<[string, () => string]> = [
       ["after &&", () => `make lint && bun run "${FRONT_DOOR}" ${word} "${ACTION[hook].root()}"`],
-      ["after ;", () => `echo start; bun run "${FRONT_DOOR}" ${word} "${ACTION[hook].root()}"`],
       ["piped", () => `bun run "${FRONT_DOOR}" ${word} "${ACTION[hook].root()}" | tail -5`],
       ["cd into the checkout, $PWD target", () => `cd "${ACTION[hook].root()}/sub" && bun run "${FRONT_DOOR}" ${word} "$PWD"`],
       ["cd into the checkout, . target", () => `cd "${ACTION[hook].root()}" && bun run "${FRONT_DOOR}" ${word} .`],
@@ -220,10 +220,19 @@ describe("STE-926 a chained or relocated receipt call counts by its receipt", ()
 
 describe("STE-926 what is still refused", () => {
   test("a line printed beside a call that targets another checkout is refused, and the refusal says so", async () => {
-    // The call's own output goes to /dev/null; the one line in the result is B's receipt, printed by something else.
-    const r = await rowFor("gate", `bun run "${FRONT_DOOR}" gate-check "${A}" > /dev/null; true`, `ok\n${bLine}`);
+    // Amended by review of #181: a discarded call (`> /dev/null; true`) is no longer read at all, so the
+    // binding check is shown on a shape that is read: the one line is B's receipt, the call targets A.
+    const r = await rowFor("gate", `true && bun run "${FRONT_DOOR}" gate-check "${A}"`, `ok\n${bLine}`);
     expect(r.exitCode, show(r)).toBe(2);
     expect(r.stderr).toContain("beside the call");
+  });
+
+  test("a call after `;`, or one whose output is discarded, is not read, and the refusal names the construct", async () => {
+    for (const cmd of [`echo start; bun run "${FRONT_DOOR}" gate-check "${B}"`, `bun run "${FRONT_DOOR}" gate-check "${A}" > /dev/null; true`]) {
+      const r = await rowFor("gate", cmd, `ok\n${bLine}`);
+      expect(r.exitCode, `${cmd}\n${show(r)}`).toBe(2);
+      expect(r.stderr).toContain("non-plain form");
+    }
   });
 
   test("a line printed beside a call whose target cannot be named is refused", async () => {
@@ -297,7 +306,102 @@ describe("STE-926 the reader itself", () => {
 
   test("docs/hooks-reference.md states the effect rule", () => {
     const doc = readFileSync(join(PLUGIN_ROOT, "docs", "hooks-reference.md"), "utf-8");
-    expect(doc).toMatch(/at any position/);
+    // Amended by review of #181 (M_29ab3f): the rule is the `&&`-chain shape, and the forged-line reason is stated.
+    expect(doc).toMatch(/counts in an `&&` chain/);
     expect(doc).toMatch(/receipt (?:file )?itself/);
+    expect(doc).toMatch(/hand-written receipt echoed beside a call that never ran/);
+  });
+});
+
+// ===========================================================================
+// Review of #181: a forged receipt beside a door call that never ran, or whose
+// output never reached the result. The store has no authenticity of its own
+// (plain JSON, digest of its own bytes), so a hand-written copy plus its
+// announcement must not count unless the shape proves the door's own line is
+// in the result, where the one-line rule refuses a second, forged one.
+// ===========================================================================
+
+let forgeSeq = 0;
+/** A hand-written store file: a copy of a real receipt under a new name and createdAt, and its announcement. */
+function forge(realLine: string): string {
+  const path = /dpt-receipt:\s+(\S+)/.exec(realLine)?.[1];
+  if (!path) throw new Error(`fixture: no path in ${realLine}`);
+  const body = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
+  body.createdAt = new Date(Date.now() + 1000 * ++forgeSeq).toISOString();
+  const forged = path.replace(/\.json$/, `-forged-${forgeSeq}.json`);
+  writeFileSync(forged, JSON.stringify(body));
+  return announceReceipt(forged);
+}
+
+describe("STE-926 a forged receipt beside a door call is refused (review of #181)", () => {
+  for (const hook of ["gate", "tdd", "pr"] as const) {
+    const word = WORD_OF[hook];
+    const door = (): string => `bun run "${FRONT_DOOR}" ${word} "${ACTION[hook].root()}"`;
+    const forgeries: Array<[string, (f: string) => string]> = [
+      ["the door never runs (false &&)", (f) => `false && ${door()}; echo '${f}'`],
+      ["the door's output is discarded", (f) => `${door()} >/dev/null 2>&1; echo '${f}'`],
+      ["the door sits in a function never called", (f) => `f() { ${door()}; }; echo '${f}'`],
+      ["the door sits in an if false body", (f) => `if false; then ${door()}; fi; echo '${f}'`],
+      ["exit 0 before the door", (f) => `echo '${f}'; exit 0; ${door()}`],
+      ["the door runs under bash -c, then an echo", (f) => `bash -c '${door()}'; echo '${f}'`],
+    ];
+    for (const [name, cmd] of forgeries) {
+      test(`${hook}: ${name}`, async () => {
+        const forged = forge(ACTION[hook].line());
+        const r = await rowFor(hook, cmd(forged), `ok\n${forged}`);
+        expect(r.exitCode, show(r)).toBe(2);
+      });
+    }
+  }
+
+  const gateDoor = (): string => `bun run "${FRONT_DOOR}" gate-check "${B}"`;
+  const more: Array<[string, (f: string) => string]> = [
+    ["an exit predecessor in an && chain", (f) => `echo '${f}' && exit 0 && ${gateDoor()}`],
+    ["an exec predecessor that redirects the shell's stdout", (f) => `echo '${f}' && exec >/dev/null && ${gateDoor()}`],
+    ["a pipe into head that drops the door's line, behind a printing predecessor", (f) => `echo '${f}' && ${gateDoor()} | head -n 0`],
+    ["the door's stdout sent to stderr", (f) => `echo '${f}' && ${gateDoor()} >&2`],
+    ["a wrapper on the door", (f) => `echo '${f}' && timeout 60 ${gateDoor()}`],
+    ["an assignment prefix on the door", (f) => `echo '${f}' && PATH=/nonexistent ${gateDoor()}`],
+    ["the door is not last", (f) => `${gateDoor()} >/dev/null && echo '${f}'`],
+    ["an || after the door", (f) => `${gateDoor()} >/dev/null || echo '${f}'`],
+    ["the door in the background", (f) => `echo '${f}' && ${gateDoor()} &`],
+    ["a newline between the forgery and the door", (f) => `echo '${f}'\n${gateDoor()} >/dev/null`],
+    ["a subshell around the door", (f) => `echo '${f}' && (${gateDoor()} >/dev/null)`],
+    ["a here-string feeding the predecessor", (f) => `cat <<< '${f}' && ${gateDoor()} >/dev/null`],
+  ];
+  for (const [name, cmd] of more) {
+    test(`gate: ${name}`, async () => {
+      const forged = forge(bLine);
+      const r = await rowFor("gate", cmd(forged), `ok\n${forged}`);
+      expect(r.exitCode, show(r)).toBe(2);
+    });
+  }
+
+  test("an errored result does not count even in a sound shape", async () => {
+    const r = await runHook(
+      "gate",
+      B,
+      commitInto(B),
+      transcript([
+        ...skillCall("tu1", SKILL_OF.gate, PAST),
+        JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), message: { content: [{ type: "tool_use", id: "b1", name: "Bash", input: { command: `make lint && ${gateDoor()}` } }] } }),
+        JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b1", is_error: true, content: `ok\n${bLine}` }] } }),
+      ]),
+    );
+    expect(r.exitCode, show(r)).toBe(2);
+  });
+
+  test("still counted: make lint && door, cd && door | tail, and door | tail alone", async () => {
+    for (const cmd of [`make lint && ${gateDoor()}`, `cd "${B}" && ${gateDoor()} 2>&1 | tail -5`, `${gateDoor()} | tail -5`]) {
+      const r = await rowFor("gate", cmd);
+      expect(r.exitCode, `${cmd}\n${show(r)}`).toBe(0);
+    }
+  });
+
+  test("AC-STE-926.4: `bun $X tdd .` is refused with the near miss named", async () => {
+    const r = await rowFor("tdd", `bun $X tdd .`);
+    expect(r.exitCode, show(r)).toBe(2);
+    expect(r.stderr).toContain("non-plain form");
+    expect(r.stderr).toContain("a `$` variable");
   });
 });

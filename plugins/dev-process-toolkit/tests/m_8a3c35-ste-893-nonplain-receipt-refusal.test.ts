@@ -362,11 +362,28 @@ describe("AC-STE-893.3 — each non-plain shape names its own construct", () => 
     { label: "`| tail -1`", command: () => `${literalCall("gate-check", B)} | tail -1`, names: PIPE },
     { label: "`2>&1`", command: () => `${literalCall("gate-check", B)} 2>&1`, names: REDIRECTION },
   ];
-  for (const row of rows) {
+  // Amended by review of #181 (M_29ab3f): a call followed by `;` is unread again and names its construct; the pipe into tail and `2>&1` still count.
+  for (const row of rows.filter((r) => r.names !== SEMICOLON)) {
     test(`${row.label} → counted: exit 0, nothing named (was ${row.names})`, async () => {
       const r = await gateRowFor(row.command());
       // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
       expect({ exit: r.exitCode, stderr: r.stderr }, show(r)).toEqual({ exit: 0, stderr: "" });
+    });
+  }
+  for (const row of rows.filter((r) => r.names === SEMICOLON)) {
+    test(`${row.label} → exit 2, nothing-read sentence, names ${row.names}`, async () => {
+      const base = await baselineRefusal();
+      const r = await gateRowFor(row.command());
+      expect(
+        {
+          exit: r.exitCode,
+          nothingRead: NOTHING_READ.test(r.stderr),
+          sentence: NON_PLAIN.test(r.stderr),
+          names: r.stderr.includes(row.names),
+          baselineNames: base.stderr.includes(row.names),
+        },
+        show(r),
+      ).toEqual({ exit: 2, nothingRead: true, sentence: true, names: true, baselineNames: false });
     });
   }
 
@@ -590,7 +607,7 @@ describe("AC-STE-893.6 — /tdd and PR gates emit the same sentence; announcesGa
       announcesGateReceipt(`cd /tmp && ${pwdCall("gate-check")}`),
       announcesGateReceipt(literalCall("gate-check", root)),
       announcesGateReceipt(`cd ${PLUGIN_ROOT} && bun run "${FRONT_DOOR}" gate-check "${root}"`),
-    ]).toEqual([true, true, true, true, true, true, true]); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
+    ]).toEqual([true, false, true, true, true, true, true]); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets. Amended by review of #181 (M_29ab3f): not after `;`.
   });
 });
 

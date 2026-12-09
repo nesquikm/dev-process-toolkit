@@ -191,8 +191,8 @@ describe("AC-STE-902.1 — a command that only mentions the call is no near miss
 
   test("GUARD: a real run followed by a trailing `#` comment is still a near miss", () => {
     const cmd = `bun run "${D}" gate-check "$PWD" # note`;
-    // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
-    expect([announcesGateReceipt(cmd), gateReceiptNearMiss(cmd), gateReceiptNearMiss(cmd, GATE)]).toEqual([true, null, null]);
+    // Amended by AC-STE-926.1 (M_29ab3f), then by review of #181: a comment leaves the call unread, so it is a near miss again.
+    expect([announcesGateReceipt(cmd), gateReceiptNearMiss(cmd), gateReceiptNearMiss(cmd, GATE)]).toEqual([false, "variable", "variable"]);
   });
 
   // The near miss stays; the construct is the first by position (`#` mid-word is a refused character).
@@ -272,10 +272,13 @@ describe("AC-STE-902.3 — real runs keep their construct", () => {
       expected: null,
     },
   ];
+  // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+  // Amended by review of #181 (M_29ab3f): only a call last in an `&&` chain, unredirected but for `2>&1`, piped only into head/tail, counts.
+  const REFUSED = new Set(["`; echo done`"]);
   for (const row of rows) {
     test(`${row.label} → ${row.expected}`, () => {
-      // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
-      expect([announcesGateReceipt(row.command), gateReceiptNearMiss(row.command)]).toEqual([true, null]);
+      const counted = !REFUSED.has(row.label);
+      expect([announcesGateReceipt(row.command), gateReceiptNearMiss(row.command)]).toEqual(counted ? [true, null] : [false, row.expected]);
     });
   }
 });
@@ -297,8 +300,8 @@ describe("AC-STE-902.4 — mention plus run is still a near miss", () => {
   ];
   for (const row of rows) {
     test(`${row.label} → ${row.expected}`, () => {
-      // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
-      expect([announcesGateReceipt(row.command), gateReceiptNearMiss(row.command)]).toEqual([true, null]);
+      // Amended by AC-STE-926.1 (M_29ab3f), then by review of #181: a `;`, a wrapper or a pipe into the door leaves it unread again.
+      expect([announcesGateReceipt(row.command), gateReceiptNearMiss(row.command)]).toEqual([false, row.expected]);
     });
   }
 });
@@ -369,7 +372,8 @@ describe("AC-STE-902.6 — widenings and the former losses", () => {
   ];
   // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
   // A `bash -c` body, a backslash-newline continuation and a heredoc fed to bash are runs the reader reads.
-  const READ_NOW = new Set(["bash -c body", "backslash-newline continuation", "bash fed a heredoc (STE-910: read as a script)"]);
+  // Amended by review of #181 (M_29ab3f): none of these shapes is read now (a `-c` body, a continuation, a heredoc).
+  const READ_NOW = new Set<string>([]);
   for (const row of rows) {
     test(`${row.label} → ${row.expected}`, () => {
       expect(gateReceiptNearMiss(row.command)).toBe(READ_NOW.has(row.label) ? null : row.expected);
@@ -444,7 +448,7 @@ describe("AC-STE-902.8 — announcesGateReceipt verdicts are unchanged", () => {
       announcesGateReceipt(`cat > /tmp/n.md <<'X'\nbun run ${D} gate-check "$PWD"\nX`),
       announcesGateReceipt(literal),
       announcesGateReceipt(`cd ${PLUGIN_ROOT} && bun run "${D}" gate-check "${ABS}"`),
-    ]).toEqual([true, true, true, true, true, false, false, true, true]); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+    ]).toEqual([true, false, true, true, true, false, false, true, true]); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss. Amended by review of #181 (M_29ab3f): not after `;`.
   });
 
 });
@@ -484,7 +488,7 @@ describe("STE-902 fix round 2 — many comment lines stay fast", () => {
     const t0 = performance.now();
     const verdict = gateReceiptNearMiss(command);
     const ms = performance.now() - t0;
-    expect({ verdict, fast: ms < 500 }).toEqual({ verdict: null, fast: true }); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+    expect({ verdict, fast: ms < 500 }).toEqual({ verdict: "comment", fast: true }); // Amended by AC-STE-926.1 (M_29ab3f), then by review of #181 (M_29ab3f): a comment or newline leaves the call unread again.
   });
 
   test("a heredoc opened before a comment still hides its body", () => {

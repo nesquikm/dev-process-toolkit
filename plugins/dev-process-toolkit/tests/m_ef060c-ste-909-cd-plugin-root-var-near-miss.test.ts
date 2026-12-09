@@ -152,11 +152,17 @@ const VARIABLE_ROWS: Array<{ ac: string; rows: Row[] }> = [
 // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
 // A relative door behind a variable `cd` has no literal directory to resolve, so it is still not read and still named.
 const isRelativeDoorRow = (row: Row): boolean => / relative door$/.test(row.label);
+/** Amended by review of #181 (M_29ab3f): a line break or a backtick leaves the call unread again, so it is named again. */
+const REFUSED_AFTER_REVIEW: ReadonlySet<string> = new Set([
+  "a trailing line break (not newline)",
+  "cd head with a backtick substitution",
+  "cd ${V}, line break, then &&",
+]);
 for (const group of VARIABLE_ROWS) {
   describe(`${group.ac} — named as the \`$\` variable`, () => {
     for (const row of group.rows) {
       test(`${row.label} → variable`, () => {
-        const counted = !isRelativeDoorRow(row);
+        const counted = !isRelativeDoorRow(row) && !REFUSED_AFTER_REVIEW.has(row.label);
         expect([announcesGateReceipt(row.command), gateReceiptNearMiss(row.command)]).toEqual(counted ? [true, null] : [false, "variable"]);
       });
     }
@@ -263,7 +269,8 @@ describe("AC-STE-909.10 — rows outside the new branch keep their values", () =
   for (const row of rows) {
     test(`${row.label} → ${row.expected}`, () => {
       // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
-      expect([announcesGateReceipt(row.command), gateReceiptNearMiss(row.command)]).toEqual([true, null]);
+      const counted = !REFUSED_AFTER_REVIEW.has(row.label); // Amended by review of #181 (M_29ab3f)
+      expect([announcesGateReceipt(row.command), gateReceiptNearMiss(row.command)]).toEqual(counted ? [true, null] : [false, row.expected]);
     });
   }
 });
@@ -285,7 +292,7 @@ describe("AC-STE-909.11 — announcesGateReceipt verdicts are unchanged", () => 
     ];
     // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
     // Only what has no literal directory to resolve a relative door against stays unread.
-    const unread = [...VARIABLE_ROWS.flatMap((g) => g.rows).filter(isRelativeDoorRow).map((r) => r.label), ...AC7_NULL_ROWS.map((r) => r.label), "AC.3 unresolved relative door", "AC.6 residual"];
+    const unread = [...VARIABLE_ROWS.flatMap((g) => g.rows).filter(isRelativeDoorRow).map((r) => r.label), ...AC7_NULL_ROWS.map((r) => r.label), "AC.3 unresolved relative door", "AC.6 residual", "a trailing line break (not newline)"]; // Amended by review of #181 (M_29ab3f)
     expect(all.filter((r) => !announcesGateReceipt(r.command)).map((r) => r.label).sort()).toEqual(unread.sort());
   });
 

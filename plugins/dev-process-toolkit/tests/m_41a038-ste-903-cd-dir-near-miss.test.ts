@@ -434,6 +434,14 @@ describe("AC-STE-903.7 — a valid cd plus `\"$PWD\"` gives variable", () => {
 // AC-STE-903.8 — order is positional: the cd prefix comes first.
 // ===========================================================================
 
+/** Amended by review of #181 (M_29ab3f): the positional and twin rows the stricter shape rule leaves unread. */
+const REFUSED_AFTER_REVIEW: ReadonlySet<string> = new Set([
+  "`cd <missing> && <plain>; echo hi`",
+  "valid cd + plain call + a trailing line break",
+  "valid cd + plain call + `| tee x`, then a line break",
+  "valid cd + plain call + a heredoc",
+]);
+
 const POSITIONAL_ROWS: Array<{ label: string; command: () => string; expected: string }> = [
   { label: "`cd <missing> && … \"$PWD\"`", command: () => `cd ${MISSING} && bun run "${D}" gate-check "$PWD"`, expected: "cdDirMissing" },
   { label: "`cd <missing> && <plain>; echo hi`", command: () => `cd ${MISSING} && ${plain(ABS)}; echo hi`, expected: "cdDirMissing" },
@@ -443,7 +451,9 @@ describe("AC-STE-903.8 — the cd problem is named before a later construct", ()
   for (const row of POSITIONAL_ROWS) {
     test(`${row.label} → ${row.expected}`, () => {
       // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
-      expect([announcesGateReceipt(row.command()), gateReceiptNearMiss(row.command())]).toEqual([true, null]);
+      // Amended by review of #181 (M_29ab3f): a row with `;`, a newline, a pipe into anything but head/tail or a heredoc is unread again.
+      const counted = !REFUSED_AFTER_REVIEW.has(row.label);
+      expect([announcesGateReceipt(row.command()), gateReceiptNearMiss(row.command())]).toEqual(counted ? [true, null] : [false, row.expected]);
     });
   }
 });
@@ -499,7 +509,9 @@ describe("AC-STE-903.12 — the same-class twins are named, never other", () => 
   for (const row of TWIN_ROWS) {
     test(`${row.label} → ${row.expected}`, () => {
       // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
-      expect([announcesGateReceipt(row.command()), gateReceiptNearMiss(row.command())]).toEqual([true, null]);
+      // Amended by review of #181 (M_29ab3f): a row with `;`, a newline, a pipe into anything but head/tail or a heredoc is unread again.
+      const counted = !REFUSED_AFTER_REVIEW.has(row.label);
+      expect([announcesGateReceipt(row.command()), gateReceiptNearMiss(row.command())]).toEqual(counted ? [true, null] : [false, row.expected]);
     });
   }
 });
@@ -532,9 +544,14 @@ describe("AC-STE-903.10 — never other or andAnd when only the cd prefix refuse
   test("every row whose bun segment alone is announced, but whose full command is not, names neither", () => {
     const selected = allRows().filter((r) => announcesGateReceipt(segment(r.command)) && !announcesGateReceipt(r.command));
     const labels = selected.map((r) => r.label);
-    // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
-    // No such row is left: the full command is read wherever its bun segment is.
-    expect(labels).toEqual([]);
+    // Amended by AC-STE-926.1 (M_29ab3f), then by review of #181 (M_29ab3f): the rows left are the ones the
+    // shape rule refuses after the call; none of them names other or andAnd.
+    expect({
+      labels: [...labels].sort(),
+      bad: selected
+        .map((r) => ({ label: r.label, verdict: gateReceiptNearMiss(r.command) }))
+        .filter((v) => v.verdict === "other" || v.verdict === "andAnd"),
+    }).toEqual({ labels: ["valid cd + plain call + a trailing line break"], bad: [] }); // the other refused rows carry their construct in the segment itself
   });
 
   test("a valid cd prefix never gives a cdDir* key", () => {

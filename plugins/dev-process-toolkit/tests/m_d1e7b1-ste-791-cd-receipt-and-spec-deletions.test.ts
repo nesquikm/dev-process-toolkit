@@ -138,7 +138,7 @@ describe("AC-STE-791.1 — `cd <dir> && bun [run] <front door> <gate skill>` ann
   );
 
   test(
-    "AC-STE-791.1 — TWIN: the same receipt announced by `cd … && bun … ; echo $?` now counts",
+    "AC-STE-791.1 — TWIN: the same receipt announced by `cd … && bun … ; echo $?` is refused",
     async () => {
       const root = makeTree("791-hook-cd-tail", "on");
       stageCodeAndTest(root);
@@ -148,8 +148,8 @@ describe("AC-STE-791.1 — `cd <dir> && bun [run] <front door> <gate skill>` ann
         ...bashCall("b0", `cd ${root} && bun run ${ABS} gate-check ${root}; echo $?`, `${run.run.stdout}0\n`),
       ]);
       const r = await runGateHook("gate", root, tr);
-      // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
-      expect(r.exitCode).toBe(0);
+      // Amended by AC-STE-926.1 (M_29ab3f), then by review of #181 (M_29ab3f): a call followed by `;` is refused again.
+      expect(r.exitCode).toBe(2);
     },
     T,
   );
@@ -182,19 +182,19 @@ describe("AC-STE-791.2 — the cd takes one operand, and the program after it is
 
 describe("AC-STE-791.2 — any segment after the receipt call is refused", () => {
   test("AC-STE-791.2 — `; true` after the receipt call", async () => {
-    await expectReadNow(`${BASE}; true`);
+    await expectRejected(`${BASE}; true`); // Amended by review of #181 (M_29ab3f): refused again — the door is not last behind `&&`, or the shape is not a plain chain.
   });
   test("AC-STE-791.2 — `&& true` after the receipt call", async () => {
-    await expectReadNow(`${BASE} && true`);
+    await expectRejected(`${BASE} && true`); // Amended by review of #181 (M_29ab3f): refused again — the door is not last behind `&&`, or the shape is not a plain chain.
   });
   test("AC-STE-791.2 — `|| true` after the receipt call", async () => {
-    await expectReadNow(`${BASE} || true`);
+    await expectRejected(`${BASE} || true`); // Amended by review of #181 (M_29ab3f): refused again — the door is not last behind `&&`, or the shape is not a plain chain.
   });
   test("AC-STE-791.2 — a pipe after the receipt call", async () => {
-    await expectReadNow(`${BASE} | cat`);
+    await expectRejected(`${BASE} | cat`); // Amended by review of #181 (M_29ab3f): refused again — the door is not last behind `&&`, or the shape is not a plain chain.
   });
   test("AC-STE-791.2 — `; echo $?` after the receipt call", async () => {
-    await expectReadNow(`${BASE}; echo $?`);
+    await expectRejected(`${BASE}; echo $?`); // Amended by review of #181 (M_29ab3f): refused again — the door is not last behind `&&`, or the shape is not a plain chain.
   });
 });
 
@@ -203,10 +203,10 @@ describe("AC-STE-791.2 — anything before the `cd` is refused", () => {
     await expectReadNow(`true && ${BASE}`);
   });
   test("AC-STE-791.2 — `echo x; cd <dir> && bun …`", async () => {
-    await expectReadNow(`echo x; ${BASE}`);
+    await expectRejected(`echo x; ${BASE}`); // Amended by review of #181 (M_29ab3f): refused again — the door is not last behind `&&`, or the shape is not a plain chain.
   });
   test("AC-STE-791.2 — an assignment before the cd: `FOO=1 cd <dir> && bun …`", async () => {
-    await expectReadNow(`FOO=1 ${BASE}`);
+    await expectRejected(`FOO=1 ${BASE}`); // Amended by review of #181 (M_29ab3f): refused again — the door is not last behind `&&`, or the shape is not a plain chain.
   });
 });
 
@@ -229,10 +229,10 @@ describe("AC-STE-791.2 — an expansion in the directory is refused", () => {
     await expectReadNow(`cd "$HOME" && bun run ${ABS} gate-check ${DIR}`);
   });
   test("AC-STE-791.2 — `$(…)` as the directory", async () => {
-    await expectReadNow(`cd $(pwd) && bun run ${ABS} gate-check ${DIR}`);
+    await expectRejected(`cd $(pwd) && bun run ${ABS} gate-check ${DIR}`); // Amended by review of #181 (M_29ab3f): refused again — the door is not last behind `&&`, or the shape is not a plain chain.
   });
   test("AC-STE-791.2 — a backtick substitution as the directory", async () => {
-    await expectReadNow(`cd \`pwd\` && bun run ${ABS} gate-check ${DIR}`);
+    await expectRejected(`cd \`pwd\` && bun run ${ABS} gate-check ${DIR}`); // Amended by review of #181 (M_29ab3f): refused again — the door is not last behind `&&`, or the shape is not a plain chain.
   });
   test("AC-STE-791.2 — `$VAR` as a directory prefix", async () => {
     await expectReadNow(`cd $HOME/x && bun run ${ABS} gate-check ${DIR}`);
@@ -341,7 +341,7 @@ describe("AC-STE-791.2 — the cd directory is graded as the shell enters it", (
   });
 
   test("AC-STE-791.2 — a newline anywhere in the command is refused", async () => {
-    await expectReadNow(`cd ${DIR}\n&& bun run ${ABS} gate-check ${DIR}`);
+    await expectRejected(`cd ${DIR}\n&& bun run ${ABS} gate-check ${DIR}`); // Amended by review of #181 (M_29ab3f): refused again — the door is not last behind `&&`, or the shape is not a plain chain.
   });
 });
 

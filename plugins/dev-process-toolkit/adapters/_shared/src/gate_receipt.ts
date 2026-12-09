@@ -129,6 +129,8 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
     if (word === undefined || sub === undefined || !isGateSkillName(sub)) continue;
     if (subject !== undefined && gateSubject(sub) !== subject) continue;
     let module = expandPluginRoot(word);
+    // AC-STE-926.4: `bun $X <gate> …` names the door only through a variable: named as one.
+    if (/[$`]/.test(module)) return "variable";
     if (rootCd === undefined) rootCd = cd === null ? pluginRootCdPrefix(command) : null;
     // A relative door behind a `cd` is read against the directory the shell
     // would enter, when it exists, even out of normal form (AC-STE-903.13); a
@@ -341,10 +343,183 @@ export function receiptTargetRoots(command: string, cwd?: string): Set<string> |
  */
 const UNKNOWN_SESSION_CWD = "/dev/null/dpt-unknown-session-cwd";
 
+/**
+ * Review of #181 — the shapes in which a non-plain front-door call is known to have RUN and to
+ * have printed into the result. The receipt store has no authenticity of its own (plain JSON, its
+ * digest its own bytes), so a hand-written file plus an `echo` of its announcement satisfies the
+ * evidence check; what refuses it is the one-line rule, and only when the door's OWN line is in the
+ * same result. So the door call must be:
+ *
+ * - the last top-level command, reached only through `&&` (a non-error result then means every
+ *   predecessor succeeded and the door ran, and the door prints its line on every success);
+ * - spelled with a literal `bun` first word, no assignment prefix and no wrapper;
+ * - unredirected, but for `2>&1` and `2>/dev/null`;
+ * - piped, if at all, only into `head` or `tail`, and then only behind `cd` predecessors (a pipe
+ *   could drop the door's line while a predecessor prints a forged one).
+ *
+ * Each predecessor is a simple command whose first word is literal and is not a shell builtin
+ * or keyword that can end the shell, move its output or change what `bun` means (`exit`, `exec`,
+ * `source`, `eval`, `trap`, `alias`, `export`, `read`, …): an external command cannot make the
+ * shell skip the door and still exit 0. `cd`, `true`, `false`, `echo`, `test`, `[`, `pwd` and `:`
+ * are the builtins allowed. No `;`, `||`, `&`, newline, subshell, brace, function, substitution,
+ * here-document or comment anywhere: any of them leaves the call unread (fail closed).
+ */
+interface ReceiptShapeWord {
+  value: string;
+  raw: string;
+  redirect: boolean;
+}
+
+const SAFE_PREDECESSOR_BUILTINS: ReadonlySet<string> = new Set(["cd", "true", "false", "echo", "test", "[", "pwd", ":"]);
+
+/** Every bash and zsh builtin and reserved word (the safe ones aside): none may precede the door. */
+const SHELL_BUILTINS_AND_KEYWORDS: ReadonlySet<string> = new Set([
+  "!", ".", "[[", "]]", "{", "}", "alias", "autoload", "bg", "bind", "bindkey", "break", "builtin", "bye", "caller",
+  "case", "chdir", "command", "compgen", "complete", "compopt", "continue", "coproc", "declare", "dirs", "disable",
+  "disown", "do", "done", "elif", "else", "emulate", "enable", "end", "esac", "eval", "exec", "exit", "export", "fc",
+  "fg", "fi", "float", "for", "foreach", "function", "functions", "getopts", "hash", "help", "history", "if", "in",
+  "integer", "jobs", "kill", "let", "limit", "local", "logout", "mapfile", "noglob", "nocorrect", "popd", "print",
+  "printf", "private", "pushd", "pushln", "r", "read", "readarray", "readonly", "rehash", "repeat", "return", "sched",
+  "select", "set", "setopt", "shift", "shopt", "source", "suspend", "then", "time", "times", "trap", "type", "typeset",
+  "ulimit", "umask", "unalias", "unfunction", "unhash", "unlimit", "unset", "unsetopt", "until", "vared", "wait",
+  "whence", "where", "which", "while", "zcompile", "zle", "zmodload", "zparseopts", "zstyle",
+]);
+
+/** The command's `&&`/`|`-joined simple commands, or null for any other construct (fail closed). */
+function receiptShapeSegments(command: string): Array<{ op: "" | "&&" | "|"; words: ReceiptShapeWord[] }> | null {
+  const segments: Array<{ op: "" | "&&" | "|"; words: ReceiptShapeWord[] }> = [{ op: "", words: [] }];
+  let value = "";
+  let raw = "";
+  let redirect = false;
+  let inWord = false;
+  const endWord = (): boolean => {
+    if (!inWord) return true;
+    const words = segments.at(-1)!.words;
+    if (!redirect && raw === value && (value === "{" || value === "}")) return false;
+    words.push({ value, raw, redirect });
+    value = "";
+    raw = "";
+    redirect = false;
+    inWord = false;
+    return true;
+  };
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    const next = command[i + 1];
+    if (c === " " || c === "\t") {
+      if (!endWord()) return null;
+      continue;
+    }
+    if (c === "\n" || c === ";" || c === "(" || c === ")" || c === "`") return null;
+    if (c === "#" && !inWord) return null;
+    if (c === "&") {
+      if (next === "&") {
+        if (!endWord() || segments.at(-1)!.words.length === 0) return null;
+        segments.push({ op: "&&", words: [] });
+        i++;
+        continue;
+      }
+      if (raw.endsWith(">") || next === ">") {
+        raw += c;
+        redirect = true;
+        inWord = true;
+        continue;
+      }
+      return null; // background
+    }
+    if (c === "|") {
+      if (next === "|" || next === "&") return null;
+      if (!endWord() || segments.at(-1)!.words.length === 0) return null;
+      segments.push({ op: "|", words: [] });
+      continue;
+    }
+    if (c === "<" || c === ">") {
+      if (next === "(" || (c === "<" && next === "<")) return null;
+      raw += c;
+      redirect = true;
+      inWord = true;
+      continue;
+    }
+    inWord = true;
+    if (c === "\\") {
+      if (next === undefined || next === "\n") return null;
+      raw += c + next;
+      value += next;
+      i++;
+      continue;
+    }
+    if (c === "'") {
+      const close = command.indexOf("'", i + 1);
+      if (close < 0) return null;
+      raw += command.slice(i, close + 1);
+      value += command.slice(i + 1, close);
+      i = close;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      for (; j < command.length && command[j] !== '"'; j++) {
+        const d = command[j]!;
+        if (d === "`" || (d === "$" && command[j + 1] === "(")) return null;
+        if (d === "\\") j++;
+      }
+      if (j >= command.length) return null;
+      raw += command.slice(i, j + 1);
+      value += command.slice(i + 1, j);
+      i = j;
+      continue;
+    }
+    if (c === "$") {
+      if (next === "(") return null;
+      if (next === "{") {
+        const close = command.indexOf("}", i);
+        if (close < 0) return null;
+        raw += command.slice(i, close + 1);
+        value += command.slice(i, close + 1);
+        i = close;
+        continue;
+      }
+    }
+    raw += c;
+    value += c;
+  }
+  if (!endWord()) return null;
+  if (segments.some((seg) => seg.words.length === 0)) return null;
+  return segments;
+}
+
+/** The index of the door segment when the command has a shape in which the door's own output reaches the result; null otherwise. */
+function receiptShapeDoorIndex(command: string): { door: number; count: number } | null {
+  const segments = receiptShapeSegments(command);
+  if (segments === null) return null;
+  const firstPipe = segments.findIndex((seg) => seg.op === "|");
+  const door = firstPipe < 0 ? segments.length - 1 : firstPipe - 1;
+  if (door < 0) return null;
+  const literal = (w: ReceiptShapeWord | undefined): w is ReceiptShapeWord =>
+    w !== undefined && !w.redirect && !/[$`=*?]/.test(w.raw) && w.raw === w.value;
+  for (let k = 0; k < door; k++) {
+    const head = segments[k]!.words[0];
+    if (!literal(head) || segments[k + 1]!.op !== "&&") return null;
+    if (SHELL_BUILTINS_AND_KEYWORDS.has(head.value) && !SAFE_PREDECESSOR_BUILTINS.has(head.value)) return null;
+  }
+  const doorWords = segments[door]!.words;
+  const program = doorWords[0];
+  if (!literal(program) || !(program.value === "bun" || (program.value.startsWith("/") && program.value.endsWith("/bun")))) return null;
+  if (doorWords.some((w) => w.redirect && w.raw !== "2>&1" && w.raw !== "2>/dev/null")) return null;
+  for (let k = door + 1; k < segments.length; k++) {
+    const head = segments[k]!.words[0];
+    if (segments[k]!.op !== "|" || !literal(head) || (head.value !== "head" && head.value !== "tail")) return null;
+  }
+  if (door + 1 < segments.length && segments.slice(0, door).some((seg) => seg.words[0]!.value !== "cd")) return null;
+  return { door, count: segments.length };
+}
+
 function frontDoorCalls(command: string, sessionCwd: string = UNKNOWN_SESSION_CWD): FrontDoorCall[] {
   // STE-791's rule, newline aside: a character the shell does not split on but the reader may
   // (U+00A0, `\v`, `\r`, a format character) lets the shell run a word the reader never graded.
   if (/(?![ \t\n])[\p{White_Space}\p{Cc}\p{Cf}]/u.test(command)) return [];
+  const shape = receiptShapeDoorIndex(command); // review of #181: only a shape whose door ran and printed into the result
+  if (shape === null) return [];
   let invocations: ReturnType<typeof readInvocations>["invocations"];
   try {
     invocations = readInvocations(command, sessionCwd, undefined, {
@@ -356,9 +531,10 @@ function frontDoorCalls(command: string, sessionCwd: string = UNKNOWN_SESSION_CW
   } catch {
     return [];
   }
+  // One invocation per shape segment, none wrapped: the door call is the one at the door's index.
+  if (invocations.length !== shape.count || invocations.some((inv) => inv.nestingExceeded || inv.wrappers.length > 0)) return [];
   const calls: FrontDoorCall[] = [];
-  for (const inv of invocations) {
-    if (inv.nestingExceeded) continue;
+  for (const [index, inv] of invocations.entries()) {
     const { argv } = inv;
     if (argv[0] !== "bun" && !(argv0Is(argv[0], "bun") && !/[$`]/.test(argv[0] ?? ""))) continue;
     const at = argv[1] === "run" ? 2 : 1;
@@ -376,6 +552,7 @@ function frontDoorCalls(command: string, sessionCwd: string = UNKNOWN_SESSION_CW
     // its outcome segment would go unread, and a recorded fail with it (STE-825).
     if (sub === "outcome") return [];
     if (!isGateSkillName(sub)) continue;
+    if (index !== shape.door) return []; // a door call anywhere but last: its output is not known to reach the result
     calls.push({ skill: sub, target: argv[at + 2], dir: inv.dir });
   }
   return calls;

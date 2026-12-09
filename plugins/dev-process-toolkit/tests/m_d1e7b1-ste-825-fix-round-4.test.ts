@@ -260,7 +260,7 @@ describe("AC-STE-825.4 (round 4) Z2 a run minted by an uncounted receipt call", 
     expect(r.exitCode).toBe(2);
   }, T);
 
-  test("(I3) R1 counted + fail; R2 compound-minted + a plain announced pass → exit 0 (the pass's run is counted now)", async () => {
+  test("(I3) R1 counted + fail; R2 compound-minted + a plain announced pass → exit 2 (the pass's run was not counted)", async () => {
     const root = checkout("z2-i3");
     const r1 = mintRun(root);
     const f = outcome(root, "fail");
@@ -273,8 +273,7 @@ describe("AC-STE-825.4 (round 4) Z2 a run minted by an uncounted receipt call", 
       ...bashCall(uid("r"), `${receiptCommand("gate-check", root)}; echo done`, `${r2.run.stdout}done\n`),
       ...p.records,
     ]);
-    // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
-    expect(r.exitCode).toBe(0);
+    expect(r.exitCode).toBe(2);
   }, T);
 });
 
