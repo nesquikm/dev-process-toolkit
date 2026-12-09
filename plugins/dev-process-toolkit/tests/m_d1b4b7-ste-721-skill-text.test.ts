@@ -27,12 +27,14 @@ import { join } from "node:path";
 import { PLUGIN_ROOT, SKILL_PATH, SKILL_REL, TRUNK_SHA, atRev, sentencesNaming, steTokens, unflaggedFrontDoorMentions } from "./_m_d1b4b7_ste720_fixture";
 import { runNestedBunTest } from "./_nested_bun_test";
 import { specWriteStep7Map } from "./_skill-md";
+import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 const STE720_SHA = "d0ff89e8";
 const HINT = "[--full] [--dry-run] [--redact-identifiers] [--from-retro <file>]";
 const HINT_720 = "[--full] [--dry-run] [--redact-identifiers]";
 
-const now = (): string => readFileSync(SKILL_PATH, "utf-8");
+// Amended by AC-STE-929.3 (M_29ab3f): graded with the STE-929 clause sentence taken out (tests/_m_29ab3f_ste929_clause.ts).
+const now = (): string => undoSte929(readFileSync(SKILL_PATH, "utf-8"));
 const trunk = (): string => atRev(TRUNK_SHA, `plugins/dev-process-toolkit/${SKILL_REL}`);
 const at720 = (): string => atRev(STE720_SHA, `plugins/dev-process-toolkit/${SKILL_REL}`);
 const read = (rel: string): string => readFileSync(join(PLUGIN_ROOT, rel), "utf-8");

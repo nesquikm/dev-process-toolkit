@@ -34,6 +34,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { PLUGIN_REL, PLUGIN_ROOT, atV300 } from "./_m_7bc805_gate_outcome_fixture";
+import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
 
@@ -136,7 +137,8 @@ function driftBeyondOutcomeLines(before: string, after: string): { drift: string
 }
 
 const rel = (skill: string): string => `${PLUGIN_REL}/skills/${skill}/SKILL.md`;
-const now = (skill: string): string => readFileSync(join(PLUGIN_ROOT, "skills", skill, "SKILL.md"), "utf-8");
+// Amended by AC-STE-929.3 (M_29ab3f): graded with the STE-929 clause sentence taken out (tests/_m_29ab3f_ste929_clause.ts).
+const now = (skill: string): string => undoSte929(readFileSync(join(PLUGIN_ROOT, "skills", skill, "SKILL.md"), "utf-8"));
 
 describe("AC-STE-715.18 line guards for tdd and spec-review", () => {
   for (const [skill, pin] of Object.entries(GUARDED)) {

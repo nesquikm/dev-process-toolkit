@@ -26,6 +26,7 @@ import {
   unflaggedFrontDoorMentions,
 } from "./_m_d1b4b7_ste720_fixture";
 import { runNestedBunTest } from "./_nested_bun_test";
+import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 afterAll(cleanupTemps);
 
@@ -34,7 +35,8 @@ const HINT_NOW = "argument-hint: '[--full] [--dry-run] [--redact-identifiers] [-
 const HINT_TRUNK = "argument-hint: '[--full] [--dry-run]'";
 const PREVIEW = "### 7. Preview gate";
 
-const now = (): string => readFileSync(SKILL_PATH, "utf-8");
+// Amended by AC-STE-929.3 (M_29ab3f): graded with the STE-929 clause sentence taken out (tests/_m_29ab3f_ste929_clause.ts).
+const now = (): string => undoSte929(readFileSync(SKILL_PATH, "utf-8"));
 const trunk = (): string => atRev(TRUNK_SHA, `plugins/dev-process-toolkit/${SKILL_REL}`);
 
 /** The front-door paragraph: the line two above `### 7. Preview gate`. */

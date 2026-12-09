@@ -76,7 +76,7 @@ It reads the change's `retro-change` receipt and prints `revert <key>: <to> -> <
 
 ## Closing
 
-`/retro` closes with **exactly one** `stage-status-block` fence as the LAST thing in its report, with at most 12 lines of prose lead-in above it. Fixed section order, the `- (none found)` fallback and the caps live in `docs/stage-status-block.md`; adoption is graded by `adapters/_shared/src/stage_block_adoption.ts`. The block carries **one** `tripped: <tripped_count>` `summary:` row and **one** `severity: <suggested_severity>` `summary:` row; the per-rule verdicts stay in the report file. Skip this block when the invocation body carries the driven-run marker: the orchestrator drives the next step in the same turn.
+`/retro` closes with **exactly one** `stage-status-block` fence as the LAST thing in its report, with at most 12 lines of prose lead-in above it. Fixed section order, the `- (none found)` fallback and the caps live in `docs/stage-status-block.md`; adoption is graded by `adapters/_shared/src/stage_block_adoption.ts`. The block carries **one** `tripped: <tripped_count>` `summary:` row and **one** `severity: <suggested_severity>` `summary:` row; the per-rule verdicts stay in the report file. Skip this block when the invocation body carries the driven-run marker: the orchestrator drives the next step in the same turn. End the report with `Continuing with <next step>.` and start that step in the same turn.
 
 ```stage-status-block
 stage: retro   # then milestone, status, summary, gate, drive, e2e, follow_ups in fixed order — docs/stage-status-block.md

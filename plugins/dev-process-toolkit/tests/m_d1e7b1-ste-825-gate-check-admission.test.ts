@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { STE_756_BLOCK, STE_756_BLOCK_LINE, STE_825_EDITS, STE_825_ROW, STE_825_ROW_LINE, currentGateCheckLine, currentGateCheckLineM_d1e7b1, undoGateCheckM_d1e7b1, undoSte756, undoSte825, undoSte869, STE_869_AFTER, STE_869_BEFORE, STE_869_LINE, undoSte879, STE_879_ROW, STE_879_ROW_LINE, STE_879_JOIN_BEFORE, STE_879_JOIN_LINE, STE_879_NEXT_AFTER, STE_879_NEXT_BEFORE, STE_879_NEXT_LINE, undoSte894, STE_894_AFTER, STE_894_BEFORE, STE_894_LINE, undoSte898, STE_898_EDITS, undoSte923, STE_923_EDITS, undoSte924, STE_924_EDITS, undoSte925, STE_925_EDITS } from "./_m_d1e7b1_ste825_gate_check"; // Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35)
+import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 const PLUGIN_ROOT = join(import.meta.dir, "..");
 const REL = "plugins/dev-process-toolkit/skills/gate-check/SKILL.md";
@@ -25,7 +26,8 @@ const PRE_EDIT = "8a5a273f";
 // Amended by AC-STE-923.4 (M_c11bba): and with the later STE-923 rewrites taken out before anything else.
 // Amended by AC-STE-924.4 (M_29ab3f): and with the later STE-924 insertion taken out before that.
 // Amended by AC-STE-925.6 (M_29ab3f): and with the later STE-925 insertion taken out first of all.
-const diskWith925 = (): string => readFileSync(join(PLUGIN_ROOT, "skills", "gate-check", "SKILL.md"), "utf-8");
+// Amended by AC-STE-929.3 (M_29ab3f): every layer reads the file with the later STE-929 clause sentence taken out first of all.
+const diskWith925 = (): string => undoSte929(readFileSync(join(PLUGIN_ROOT, "skills", "gate-check", "SKILL.md"), "utf-8"));
 const diskWith924 = (): string => undoSte925(diskWith925());
 const rawDiskBytes = (): string => undoSte924(diskWith924());
 const diskBytes = (): string => undoSte923(rawDiskBytes());
