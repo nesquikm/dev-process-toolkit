@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { STE_756_BLOCK, STE_756_BLOCK_LINE, STE_825_EDITS, STE_825_ROW, STE_825_ROW_LINE, currentGateCheckLine, currentGateCheckLineM_d1e7b1, undoGateCheckM_d1e7b1, undoSte756, undoSte825, undoSte869, STE_869_AFTER, STE_869_BEFORE, STE_869_LINE, undoSte879, STE_879_ROW, STE_879_ROW_LINE, STE_879_JOIN_BEFORE, STE_879_JOIN_LINE, STE_879_NEXT_AFTER, STE_879_NEXT_BEFORE, STE_879_NEXT_LINE, undoSte894, STE_894_AFTER, STE_894_BEFORE, STE_894_LINE, undoSte898, STE_898_EDITS, undoSte923, STE_923_EDITS } from "./_m_d1e7b1_ste825_gate_check"; // Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35)
+import { STE_756_BLOCK, STE_756_BLOCK_LINE, STE_825_EDITS, STE_825_ROW, STE_825_ROW_LINE, currentGateCheckLine, currentGateCheckLineM_d1e7b1, undoGateCheckM_d1e7b1, undoSte756, undoSte825, undoSte869, STE_869_AFTER, STE_869_BEFORE, STE_869_LINE, undoSte879, STE_879_ROW, STE_879_ROW_LINE, STE_879_JOIN_BEFORE, STE_879_JOIN_LINE, STE_879_NEXT_AFTER, STE_879_NEXT_BEFORE, STE_879_NEXT_LINE, undoSte894, STE_894_AFTER, STE_894_BEFORE, STE_894_LINE, undoSte898, STE_898_EDITS, undoSte923, STE_923_EDITS, undoSte924, STE_924_EDITS, undoSte925, STE_925_EDITS } from "./_m_d1e7b1_ste825_gate_check"; // Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35)
 
 const PLUGIN_ROOT = join(import.meta.dir, "..");
 const REL = "plugins/dev-process-toolkit/skills/gate-check/SKILL.md";
@@ -23,7 +23,11 @@ const PRE_EDIT = "8a5a273f";
 // Amended by AC-STE-894.5 (M_8a3c35): every leg reads the file with the later STE-894 rewrite taken out.
 // Amended by AC-STE-898.6 (M_8a3c35): and with the later STE-898 insertions taken out first.
 // Amended by AC-STE-923.4 (M_c11bba): and with the later STE-923 rewrites taken out before anything else.
-const rawDiskBytes = (): string => readFileSync(join(PLUGIN_ROOT, "skills", "gate-check", "SKILL.md"), "utf-8");
+// Amended by AC-STE-924.4 (M_29ab3f): and with the later STE-924 insertion taken out before that.
+// Amended by AC-STE-925.6 (M_29ab3f): and with the later STE-925 insertion taken out first of all.
+const diskWith925 = (): string => readFileSync(join(PLUGIN_ROOT, "skills", "gate-check", "SKILL.md"), "utf-8");
+const diskWith924 = (): string => undoSte925(diskWith925());
+const rawDiskBytes = (): string => undoSte924(diskWith924());
 const diskBytes = (): string => undoSte923(rawDiskBytes());
 const fileBytes = (): string => undoSte898(diskBytes());
 const onDisk = (): string => undoSte894(fileBytes());
@@ -288,6 +292,62 @@ describe("AC-STE-923.4 — undoSte923 admits exactly the #50 and #51 prefixed ag
     l[beside - 1] = `${l[beside - 1]}x`;
     const undone = undoSte923(l.join("\n")).split("\n");
     const before = diskBytes().split("\n");
+    expect(undone.map((u, i) => (u === before[i] ? -1 : i + 1)).filter((n) => n > 0)).toEqual([beside]);
+  });
+});
+
+// Amended by AC-STE-924.4 (M_29ab3f)
+describe("AC-STE-924.4 — undoSte924 admits exactly probe #23's comment clause", () => {
+  test("the insertion is in place on its entry's own line, once, with the line count unchanged", () => {
+    const l = diskWith924().split("\n");
+    for (const e of STE_924_EDITS) {
+      expect(l[e.line - 1]!.startsWith(e.prefix)).toBe(true);
+      expect(l[e.line - 1]!.split(e.after).length).toBe(2);
+    }
+    expect(l.length).toBe(rawDiskBytes().split("\n").length);
+  });
+
+  test("the file without the insertion is a fixed point (nothing to undo)", () => {
+    expect(undoSte924(rawDiskBytes()) === rawDiskBytes()).toBe(true);
+  });
+
+  test("CONTROL: a drifted insertion is not undone, and a change beside it survives the undo", () => {
+    const e = STE_924_EDITS[0]!;
+    const drifted = diskWith924().replace(e.after, e.after.replace("are not read", "are never read"));
+    expect(undoSte924(drifted)).toBe(drifted);
+    const l = diskWith924().split("\n");
+    const beside = e.line + 1;
+    l[beside - 1] = `${l[beside - 1]}x`;
+    const undone = undoSte924(l.join("\n")).split("\n");
+    const before = rawDiskBytes().split("\n");
+    expect(undone.map((u, i) => (u === before[i] ? -1 : i + 1)).filter((n) => n > 0)).toEqual([beside]);
+  });
+});
+
+// Amended by AC-STE-925.6 (M_29ab3f)
+describe("AC-STE-925.6 — undoSte925 admits exactly probe #63's gate-entry name and window sentence", () => {
+  test("both rewrites are in place on their entry's own line, once each, with the line count unchanged", () => {
+    const l = diskWith925().split("\n");
+    for (const e of STE_925_EDITS) {
+      expect(l[e.line - 1]!.startsWith(e.prefix)).toBe(true);
+      expect(l[e.line - 1]!.split(e.after).length).toBe(2);
+    }
+    expect(l.length).toBe(diskWith924().split("\n").length);
+  });
+
+  test("the file without the insertion is a fixed point (nothing to undo)", () => {
+    expect(undoSte925(diskWith924()) === diskWith924()).toBe(true);
+  });
+
+  test("CONTROL: a drifted insertion is not undone, and a change beside it survives the undo", () => {
+    const e = STE_925_EDITS[1]!;
+    const drifted = diskWith925().replace(e.after, e.after.replace("any git doubt", "every git doubt"));
+    expect(undoSte925(drifted)).toBe(drifted);
+    const l = diskWith925().split("\n");
+    const beside = e.line + 1;
+    l[beside - 1] = `${l[beside - 1]}x`;
+    const undone = undoSte925(l.join("\n")).split("\n");
+    const before = diskWith924().split("\n");
     expect(undone.map((u, i) => (u === before[i] ? -1 : i + 1)).filter((n) => n > 0)).toEqual([beside]);
   });
 });

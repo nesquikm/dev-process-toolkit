@@ -5,6 +5,12 @@
 // file under `specs/frs/<id>.md` OR `specs/frs/archive/<id>.md`.
 // Catches broken-link drift that /spec-archive's rewrite step is meant
 // to prevent.
+//
+// STE-924: HTML comments are blanked before matching. A comment does not
+// render, so it holds no link — and the requirements template's own guidance
+// comment names an example FR path that failed every fresh project's first
+// gate. Blanking keeps newlines, so a reported line number stays the real one.
+// Amended by AC-STE-924.1 (M_29ab3f)
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -37,6 +43,47 @@ function listActivePlans(root: string): string[] {
   }
 }
 
+/** Inline code spans and fenced code lines as [start, end) offsets: a `<!--` shown as code opens no comment. Amended by AC-STE-924.1 (M_29ab3f) */
+function codeRanges(content: string): Array<[number, number]> { // Amended by AC-STE-924.1 (M_29ab3f)
+  const ranges: Array<[number, number]> = [];
+  let off = 0;
+  let fence: string | null = null;
+  for (const line of content.split("\n")) {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence !== null || f) {
+      ranges.push([off, off + line.length]);
+      if (fence === null) fence = f![1]!;
+      else if (f && f[1]![0] === fence[0] && f[1]!.length >= fence.length) fence = null;
+    } else {
+      const span = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g;
+      for (let m = span.exec(line); m !== null; m = span.exec(line)) ranges.push([off + m.index, off + m.index + m[0].length]);
+    }
+    off += line.length + 1;
+  }
+  return ranges;
+}
+
+/**
+ * Replace every `<!-- … -->` span's non-newline characters with spaces. A comment opens only at a
+ * `<!--` outside code and closes at the first `-->` after it. Amended by AC-STE-924.1 (M_29ab3f)
+ */
+export function blankHtmlComments(content: string): string { // Amended by AC-STE-924.1 (M_29ab3f)
+  const code = codeRanges(content);
+  const inCode = (i: number): boolean => code.some(([a, b]) => i >= a && i < b);
+  let out = "";
+  let at = 0;
+  for (;;) {
+    let open = content.indexOf("<!--", at);
+    while (open !== -1 && inCode(open)) open = content.indexOf("<!--", open + 4);
+    if (open === -1) break;
+    const close = content.indexOf("-->", open + 4);
+    if (close === -1) break; // an unclosed comment blanks nothing (fail closed)
+    out += content.slice(at, open) + content.slice(open, close + 3).replace(/[^\n]/g, " ");
+    at = close + 3;
+  }
+  return out + content.slice(at);
+}
+
 function buildMessage(reason: string, file: string, frId: string): string {
   return [
     `traceability_link_validity: ${reason}`,
@@ -57,7 +104,7 @@ function scanFile(absPath: string, projectRoot: string): TraceabilityLinkViolati
     return [];
   }
   const violations: TraceabilityLinkViolation[] = [];
-  const lines = content.split("\n");
+  const lines = blankHtmlComments(content).split("\n"); // Amended by AC-STE-924.1 (M_29ab3f)
   const rel = relative(projectRoot, absPath);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
