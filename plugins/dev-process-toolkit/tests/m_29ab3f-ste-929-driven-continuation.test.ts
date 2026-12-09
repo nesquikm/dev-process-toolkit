@@ -54,6 +54,18 @@ describe("STE-929 the driven continuation line", () => {
     expect(c).not.toContain("\n");
   });
 
+  test("review of #182: the continuation sentence is scoped to the marker, so a standalone close has no continuation line", () => {
+    // Every sentence of the clause that names the continuation line carries the marker condition.
+    const sentences = mod.DRIVEN_SUPPRESSION_CLAUSE.split(/(?<=\.)\s+(?=[A-Z])/);
+    const naming = sentences.filter((x) => x.includes("Continuing with"));
+    expect(naming.length).toBeGreaterThan(0);
+    for (const x of naming) expect(x).toMatch(/^Under that marker, /);
+    // And the renderer agrees: a standalone close, next step or not, ends with no continuation line.
+    const standalone = mod.stageReportFor(REPORT, "/dev-process-toolkit:spec-write STE-1", "/implement STE-1");
+    expect(standalone).toBe(REPORT);
+    expect(standalone).not.toContain(mod.DRIVEN_CONTINUATION);
+  });
+
   test("every skill that carried the clause carries the updated one", () => {
     const skillsDir = join(PLUGIN_ROOT, "skills");
     const adopters = readdirSync(skillsDir).filter((d) => {
@@ -65,15 +77,21 @@ describe("STE-929 the driven continuation line", () => {
     });
     expect(adopters.length).toBeGreaterThan(0);
     for (const d of adopters) {
-      expect({ d, has: readFileSync(join(skillsDir, d, "SKILL.md"), "utf-8").includes(mod.DRIVEN_SUPPRESSION_CLAUSE) }).toEqual({ d, has: true });
+      const text = readFileSync(join(skillsDir, d, "SKILL.md"), "utf-8");
+      expect({ d, has: text.includes(mod.DRIVEN_SUPPRESSION_CLAUSE) }).toEqual({ d, has: true });
+      // review of #182: red on trunk — the adopter carries the marker-scoped continuation sentence itself.
+      expect({ d, scoped: text.includes(STE_929_CLAUSE_HEAD + STE_929_SENTENCE) }).toEqual({ d, scoped: true });
     }
   });
 
   test("the marker-inheritance rule is stated in the stage-status doc and /deliver", () => {
     for (const rel of ["docs/stage-status-block.md", "skills/deliver/SKILL.md"]) {
       const flat = readFileSync(join(PLUGIN_ROOT, rel), "utf-8").replace(/\s+/g, " ");
-      expect({ rel, rule: /puts? (?:the marker|it) in the arguments of every toolkit skill it invokes/.test(flat) }).toEqual({ rel, rule: true });
+      // review of #182 (st-68 decision): inherited only by the chain's stages and their documented nested calls.
+      expect({ rel, rule: /in the arguments of each stage (?:its|the) (?:kickoff )?chain names, and of the nested toolkit calls those stages document/.test(flat) }).toEqual({ rel, rule: true });
       expect({ rel, why: /reads only its own invocation/.test(flat) }).toEqual({ rel, why: true });
+      expect({ rel, outside: /outside the chain[^.]*`\/upgrade`[^.]*`\/retro`[^.]*runs? without it/.test(flat) }).toEqual({ rel, outside: true });
+      expect({ rel, wide: /every toolkit skill it invokes/.test(flat) }).toEqual({ rel, wide: false });
     }
   });
 });

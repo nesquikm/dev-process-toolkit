@@ -5,7 +5,7 @@
  * Amended by AC-STE-929.3 (M_29ab3f)
  */
 export const STE_929_CLAUSE_HEAD = "the orchestrator drives the next step in the same turn.";
-export const STE_929_SENTENCE = " End the report with `Continuing with <next step>.` and start that step in the same turn.";
+export const STE_929_SENTENCE = " Under that marker, end the report with `Continuing with <next step>.` and start that step in the same turn.";
 
 /** The file with the STE-929 sentence taken out once, right after the clause head; the input unchanged if it is not there exactly once. */
 export function undoSte929(text: string): string {

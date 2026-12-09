@@ -151,7 +151,7 @@ export const DRIVEN_CONTINUATION = "Continuing with ";
 export const DRIVEN_SUPPRESSION_CLAUSE =
   "Skip this block when the invocation body carries the driven-run marker: " +
   "the orchestrator drives the next step in the same turn. " +
-  "End the report with `Continuing with <next step>.` and start that step in the same turn.";
+  "Under that marker, end the report with `Continuing with <next step>.` and start that step in the same turn.";
 
 /** Does this authoring surface document the driven-suppression branch? */
 export function documentsDrivenSuppression(skillBody: string): boolean {
