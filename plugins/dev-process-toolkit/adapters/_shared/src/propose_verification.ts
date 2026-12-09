@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MAKEFILE_NAMES } from "./detect_runnability";
 
+const DRIVE_NAME_RE = /^[A-Za-z0-9_-]+-drive$/;
 const DEV_UP_TARGET_RE = /^dev-up[ \t]*:(?!:?=)/;
 
 function devUpRunCmd(projectRoot: string): string | null {
@@ -34,7 +35,7 @@ export function proposeVerification(projectRoot: string): VerificationProposal {
     names = [];
   }
   const driveSkills = names
-    .filter((n) => n.endsWith("-drive") && existsSync(join(skillsDir, n, "SKILL.md")))
+    .filter((n) => DRIVE_NAME_RE.test(n) && existsSync(join(skillsDir, n, "SKILL.md")))
     .sort();
   return { driveSkills, runCmd: devUpRunCmd(projectRoot) };
 }

@@ -299,3 +299,83 @@ describe("AC-STE-933.9 call-list pin admits propose_verification.ts conditionall
     expect(skillText.split("\n").length).toBe(358);
   });
 });
+
+describe("AC-STE-933.10 run_cmd order in step 8c", () => {
+  const skill = readFileSync(join(PLUGIN_ROOT, "skills/setup/SKILL.md"), "utf8");
+  const doc = readFileSync(join(PLUGIN_ROOT, "docs/setup-reference.md"), "utf8");
+  const skillStep = section(skill, /^### 8c\./m, /^### 8d\./m);
+  const docStep = section(doc, /^## Step 8c/m, /^## Step (?!8c)/m);
+
+  for (const [name, get] of [
+    ["skill", () => skillStep],
+    ["reference", () => docStep],
+  ] as const) {
+    test(`${name}: a printed make dev-up is proposed first, in every branch that runs the helper`, () => {
+      expect(get()).toMatch(/make dev-up[^.\n]*(proposed|proposes?)[^.\n]*first|first[^.\n]*make dev-up|dev-up[^.\n]*first/i);
+      expect(get()).toMatch(/every branch/i);
+    });
+
+    test(`${name}: the run_cmd: none rule applies only when the helper printed none or the operator declines`, () => {
+      expect(get()).toMatch(
+        /`run_cmd: none`[^.\n]*only when the helper printed `run_cmd: none`[^.\n]*operator declines|only when the helper printed `run_cmd: none`[^.\n]*operator declines/i,
+      );
+    });
+  }
+
+  test("the skill step no longer carries the order-less 'When it returns a `runCmd`' sentence", () => {
+    expect(skillStep).not.toContain("When it returns a `runCmd`");
+  });
+
+  test("the skill step says adoption settles run_cmd the way the scaffold path does", () => {
+    expect(skillStep).toMatch(/adoption[^.\n]*run_cmd[^.\n]*(same way|as)[^.\n]*scaffold/i);
+  });
+});
+
+describe("AC-STE-933.11 only well-formed drive folder names are listed", () => {
+  const MODULE_ABS = join(PLUGIN_ROOT, "adapters/_shared/src/propose_verification.ts");
+
+  function seed(): void {
+    for (const n of ["bad\nname-drive", "a, b-drive", "a b-drive", "-drive", "app-drive"]) {
+      put(`.claude/skills/${n}/SKILL.md`, "x\n");
+    }
+    put("Makefile", "dev-up:\n\techo up\n");
+  }
+
+  test("proposeVerification lists app-drive only", async () => {
+    seed();
+    expect((await propose(root)).driveSkills).toEqual(["app-drive"]);
+  });
+
+  test("the front door prints exactly one run_cmd: line and drive_skills: app-drive", () => {
+    seed();
+    const r = Bun.spawnSync([process.execPath, "run", MODULE_ABS, root], {
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 30000,
+    });
+    expect(r.exitCode).toBe(0);
+    const lines = r.stdout.toString().split("\n");
+    expect(lines.filter((l) => l.startsWith("run_cmd:"))).toEqual(["run_cmd: make dev-up"]);
+    expect(lines).toContain("drive_skills: app-drive");
+  });
+});
+
+describe("AC-STE-933.12 declining an adoption", () => {
+  const skill = readFileSync(join(PLUGIN_ROOT, "skills/setup/SKILL.md"), "utf8");
+  const doc = readFileSync(join(PLUGIN_ROOT, "docs/setup-reference.md"), "utf8");
+  const skillStep = section(skill, /^### 8c\./m, /^### 8d\./m);
+  const docStep = section(doc, /^## Step 8c/m, /^## Step (?!8c)/m);
+
+  for (const [name, get] of [
+    ["skill", () => skillStep],
+    ["reference", () => docStep],
+  ] as const) {
+    test(`${name}: a declined adoption (or picking none) leaves verify_skill undeclared`, () => {
+      expect(get()).toMatch(/(declin|picks? none|picking none)[^.\n]*undeclared/i);
+    });
+
+    test(`${name}: a declined adoption offers no scaffold in that run`, () => {
+      expect(get()).toMatch(/(declin|picks? none|picking none)[^.\n]*(no|not|never)[^.\n]*scaffold/i);
+    });
+  }
+});
