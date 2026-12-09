@@ -7,6 +7,15 @@
 // every DPT fork carries the prefix, and an operator's own agent may share a
 // stem (`code-reviewer`). The main session and the operator's own subagents
 // are never touched. Fail-open on empty or unparseable stdin.
+//
+// STE-927 (dpt#179): a tdd fork's test run must be bounded. A call that runs a
+// known test runner outside `bounded-run`, `timeout -k`, `gtimeout -k` or the
+// STE-917 perl form is refused, with the command wrapped in `bounded-run` as
+// the remedy. A runner under `bounded-run`, `gtimeout` or perl is an argument
+// of that program, so the reader never sees it as an invocation: it passes.
+// `timeout` is a wrapper the reader strips, so its `-k` is checked on the raw
+// command. The runner list is static; an unlisted runner falls to the prose
+// rule in docs/tdd-fork-test-runs.md.
 
 import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -112,6 +121,69 @@ export function refuseCommand(
   return null;
 }
 
+/** The program word's final path segment. */
+function programOf(word: string | undefined): string {
+  return word === undefined ? "" : word.slice(word.lastIndexOf("/") + 1);
+}
+
+const PYTHONS = /^python(?:3(?:\.\d+)?)?$/;
+
+/**
+ * The test runner an argv starts, or null. Package-manager runners (`uv run`,
+ * `poetry run`, `npx`, `pnpm exec`) are read through to the program they run.
+ */
+export function testRunnerOf(argv: readonly string[]): string | null {
+  const prog = programOf(argv[0]);
+  const a1 = argv[1];
+  const a2 = argv[2];
+  if ((prog === "uv" || prog === "poetry" || prog === "pipenv" || prog === "hatch") && a1 === "run") return testRunnerOf(argv.slice(2));
+  if ((prog === "npx" || prog === "bunx") && a1 !== undefined) return testRunnerOf(argv.slice(1));
+  if (prog === "pnpm" && a1 === "exec") return testRunnerOf(argv.slice(2));
+  if (prog === "flutter" && a1 === "test") return "flutter test";
+  if (prog === "fvm" && a1 === "flutter" && a2 === "test") return "fvm flutter test";
+  if (prog === "dart" && a1 === "test") return "dart test";
+  if (prog === "bun" && a1 === "test") return "bun test";
+  if (prog === "npm" || prog === "pnpm" || prog === "yarn") {
+    if (a1 === "test" || a1 === "t" || (a1 === "run" && a2 === "test")) return `${prog} test`;
+    return null;
+  }
+  if (prog === "jest" || prog === "vitest" || prog === "pytest" || prog === "mocha") return prog;
+  if (PYTHONS.test(prog) && a1 === "-m" && a2 === "pytest") return "python -m pytest";
+  if ((prog === "go" || prog === "cargo" || prog === "mvn") && a1 === "test") return `${prog} test`;
+  if ((prog === "gradle" || prog === "gradlew") && argv.slice(1).includes("test")) return `${prog} test`;
+  if (prog === "make" && argv.slice(1).includes("test")) return "make test";
+  return null;
+}
+
+/** `timeout` with a `-k` / `--kill-after` before its duration, somewhere in the raw command. */
+const TIMEOUT_K = /(?:^|[\s;&|(])timeout\s+(?:-[^\s]+\s+)*?(?:-k\S*|--kill-after\S*)\s/;
+
+/**
+ * Why a tdd fork may not run this command as is, or null. Only an unbounded
+ * known test runner is refused.
+ */
+export function unboundedTestRun(
+  command: string,
+  cwd: string,
+  read: (command: string, cwd: string) => ShellInvocation[] = shellInvocations,
+): string | null {
+  let invocations: ShellInvocation[];
+  try {
+    invocations = read(command, cwd);
+  } catch {
+    return null; // refuseCommand already refuses a command it cannot read
+  }
+  for (const inv of invocations) {
+    const runner = testRunnerOf(inv.argv);
+    if (runner === null) continue;
+    if (inv.wrappers.includes("timeout") && TIMEOUT_K.test(command)) continue;
+    return runner;
+  }
+  return null;
+}
+
+const BOUNDED_RUN = join(PLUGIN_ROOT, "adapters", "_shared", "bin", "bounded-run");
+
 const GIT_REMEDY =
   "read an old version with `git show <rev>:<path>`, or check it out into a temporary worktree outside the checkout " +
   "(`git worktree add <dir outside the checkout> <rev>`); never stash, reset, checkout, switch, restore or clean in a fork, " +
@@ -140,10 +212,25 @@ if (import.meta.main) {
     process.exit(2);
   }
   const command = typeof input.command === "string" ? input.command : "";
-  const why = refuseCommand(command, typeof payload.cwd === "string" ? payload.cwd : process.cwd());
+  const cwd = typeof payload.cwd === "string" ? payload.cwd : process.cwd();
+  const why = refuseCommand(command, cwd);
   if (why !== null) {
     emitNFR10("Refusing", `${why}; a DPT fork shares the working tree with the session and other forks.`, GIT_REMEDY, skill, HOOK_NAME);
     process.exit(2);
+  }
+  if (stem.startsWith("tdd-")) {
+    const runner = unboundedTestRun(command, cwd);
+    if (runner !== null) {
+      emitNFR10(
+        "Refusing",
+        `\`${runner}\` runs without a process-group bound; a hung test host would outlive the fork as an orphan.`,
+        `run it under the shipped wrapper, with the Bash call's own timeout set above the bound: "${BOUNDED_RUN}" 600 ${command} ` +
+          "(or `timeout -k 5 <s>`, `gtimeout -k 5 <s>`, or the perl form in docs/tdd-fork-test-runs.md).",
+        skill,
+        HOOK_NAME,
+      );
+      process.exit(2);
+    }
   }
   process.exit(0);
 }
