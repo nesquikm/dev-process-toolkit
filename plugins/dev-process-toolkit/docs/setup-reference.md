@@ -187,15 +187,7 @@ Prompt 2's body is informational only — whether the probed tool is present doe
 
 Accept `y`/`n`/`yes`/`no` case-insensitively; other inputs re-prompt with the remedy `answer y or n`. If the project already has a `## Docs` section, show the current value inline on each prompt (e.g., `Generate user-facing docs? [current: true]`) and accept empty input as "keep current".
 
-If the user answers `no` to both prompts 1 and 2, refuse with NFR-10 canonical shape and re-ask only those two (changelog_ci_owned is preserved between retries):
-
-```
-/setup: at least one docs mode must be enabled to write the ## Docs section.
-Remedy: answer yes to either "user-facing docs?" or "packages API refs?", or decline both to skip docs configuration entirely (the ## Docs section will not be written and /docs will be a no-op).
-Context: mode=<tracker-mode>, skill=setup
-```
-
-If the user declines both on the re-ask, **still emit** the `## Docs` section with all-false defaults. The legacy "absent section ≡ all-false" backward-compat shape is preserved on **read** — `readDocsConfig` returns all-false for an absent section — but `/setup`-generated files always carry the literal block.
+If the user declines both prompts 1 and 2, that is accepted on the first answer: `/setup` still emits the `## Docs` section with all-false defaults, records `user_facing_mode: false` and `packages_mode: false` with `reason:"user-supplied"`, and moves on to prompt 3, asked once. The legacy "absent section ≡ all-false" backward-compat shape is preserved on **read** — `readDocsConfig` returns all-false for an absent section — but `/setup`-generated files always carry the literal block.
 
 On a settings-file tree the resolved answers go to `docs` through `writeProjectSettings`. On a legacy tree, write them as a `## Docs` section in `CLAUDE.md`, placed immediately after `## Task Tracking` (or at end of file if no tracker section exists). Schema L format, lowercase literal `true`/`false`, no quoting:
 

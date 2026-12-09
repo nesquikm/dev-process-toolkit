@@ -21,6 +21,7 @@ import { join } from "node:path";
 // Amended by AC-STE-878.5 (M_43bc84): line 125's lens-read bullet is undone by undoSte878.
 // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): lines 270 and 282's matrix wording is undone by undoSte884 first.
 import { ADMITTED_INDEXES, LENS_READ_INDEX, LENS_READ_OLD, STEP_11_INDEX, STEP_11_OLD, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, undoSte920, undoSte921, STE_884_PROCEDURE_INDEX, STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD, STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD } from "./_m_5f3c43_ste738_implement_admissions";
+import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 // Amended by AC-STE-774.4 (M_4daa6e): line 213 (index 212), Phase 3 step i, carries one exact append — the
 // record call gated on `review_findings: on`. Undone before the AC-STE-738.13 admissions; a line that does not
@@ -66,7 +67,8 @@ describe("AC-STE-738.4 — /implement SKILL.md is main's bytes", () => {
     // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): the matrix-wording edits are undone first of all.
     // RULING (STE-900, M_41a038, operator 2026-12-01): line 49's trunk-OK wording is undone before everything.
     // Amended by STE-921 (M_c11bba): the commit-message hook check is undone before everything.
-    const s921 = undoSte921(body.split("\n"));
+    // Amended by AC-STE-929.3 (M_29ab3f): the STE-929 clause sentence (line 282) is undone before everything.
+    const s921 = undoSte921(undoSte929(body).split("\n"));
     if ("error" in s921) return `REFUSED: ${s921.error}`;
     // Amended by STE-920 (M_c11bba): the three fix-diff-review insertions are undone before everything.
     const s920 = undoSte920(s921.lines);

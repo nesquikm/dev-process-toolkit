@@ -357,12 +357,13 @@ describe("AC-STE-566.12 — setup-docs-mode states the shipped write contract", 
     expect(docsMode).toContain("claudemd-docs-section-present");
   });
 
-  test("the NFR-10 remedy literal is left byte-identical across both docs", () => {
+  // Amended by AC-STE-928.1 (M_29ab3f): the both-false refusal is gone, so its remedy literal is in neither doc.
+  test("the retired NFR-10 remedy literal is in neither doc", () => {
     const literal =
       "Remedy: answer yes to either \"user-facing docs?\" or \"packages API refs?\", " +
       "or decline both to skip docs configuration entirely (the ## Docs section will " +
       "not be written and /docs will be a no-op).";
-    expect(docsMode).toContain(literal);
-    expect(reference).toContain(literal);
+    expect(docsMode).not.toContain(literal);
+    expect(reference).not.toContain(literal);
   });
 });

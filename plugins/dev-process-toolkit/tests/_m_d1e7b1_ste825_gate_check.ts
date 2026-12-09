@@ -9,6 +9,7 @@
  *
  * Amended by AC-STE-825.3 (M_d1e7b1)
  */
+import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 /** 1-based line of the inserted truth-table row in the current file. */
 export const STE_825_ROW_LINE = 62;
@@ -228,9 +229,9 @@ export function undoSte925(text: string): string {
   return lines.join("\n");
 }
 
-/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35); Amended by AC-STE-923.4 (M_c11bba); Amended by AC-STE-924.4 (M_29ab3f); Amended by AC-STE-925.6 (M_29ab3f) */
+/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35); Amended by AC-STE-923.4 (M_c11bba); Amended by AC-STE-924.4 (M_29ab3f); Amended by AC-STE-925.6 (M_29ab3f); Amended by AC-STE-929.3 (M_29ab3f) */
 export function undoGateCheckM_d1e7b1(text: string): string {
-  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(undoSte898(undoSte923(undoSte924(undoSte925(text)))))))));
+  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(undoSte898(undoSte923(undoSte924(undoSte925(undoSte929(text))))))))));
 }
 
 /** Where a pre-M_d1e7b1 1-based line of gate-check/SKILL.md sits now (both insertions). */
