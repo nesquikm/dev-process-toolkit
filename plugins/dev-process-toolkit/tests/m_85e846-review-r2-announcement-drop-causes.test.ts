@@ -253,7 +253,8 @@ async function runGate(command: string, transcriptPath: string): Promise<Run> {
 
 const commitBe = (): string => `git -C ${BE} commit -m x`;
 const genuineRun = (root: string): string => `bun run "${FRONT_DOOR}" gate-check "${root}"`;
-const pipedRun = (root: string): string => `${genuineRun(root)} 2>&1 | tail -1`;
+// Amended by AC-STE-926.1 (M_29ab3f): a piped run is read now, so the not-read run is a call inside `$(…)`.
+const pipedRun = (root: string): string => `echo "$(${genuineRun(root)})"`;
 
 // ------------------------------------------------------------------ fixture
 

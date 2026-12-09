@@ -236,6 +236,13 @@ const PR_CREATE = "gh pr create --title foo --body bar";
 
 /** The accepted form: one plain call with a literal checkout path. */
 const literalCall = (word: string, root: string): string => `bun run "${FRONT_DOOR}" ${word} "${root}"`;
+// Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
+/** A call inside `$(…)`: still never read as a run, so still the near miss these rows explain. */
+const substCall = (word: string, root: string): string => `echo "$(bun run "${FRONT_DOOR}" ${word} "${root}")"`;
+const SUBST = "a command substitution";
+/** The refusal for a line the command's own call could not have printed (no recorded directory binds `$PWD`). */
+const UNBOUND = /beside the call/;
+
 /** The field shape: the checkout path held in `$PWD`. */
 const pwdCall = (word: string): string => `bun run "${FRONT_DOOR}" ${word} "$PWD"`;
 
@@ -329,19 +336,19 @@ describe("AC-STE-893.1 — nonPlainConstruct moves into shell_invocations.ts", (
 // ===========================================================================
 
 describe("AC-STE-893.2 — a `\"$PWD\"` receipt call is named as a `$` variable", () => {
-  test("commit into a managed checkout → exit 2, still the nothing-read sentence, and names a `$` variable", async () => {
-    const base = await baselineRefusal();
+  // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
+  // With no directory recorded for the call, `$PWD` binds no checkout, so the line is refused as printed beside it.
+  test("commit into a managed checkout → exit 2, the call is read, and its line binds no checkout", async () => {
     const r = await gateRowFor(pwdCall("gate-check"));
     expect(
       {
         exit: r.exitCode,
         nothingRead: NOTHING_READ.test(r.stderr),
         sentence: NON_PLAIN.test(r.stderr),
-        namesVariable: r.stderr.includes(VARIABLE),
-        baselineNamesVariable: base.stderr.includes(VARIABLE),
+        unbound: UNBOUND.test(r.stderr),
       },
       show(r),
-    ).toEqual({ exit: 2, nothingRead: true, sentence: true, namesVariable: true, baselineNamesVariable: false });
+    ).toEqual({ exit: 2, nothingRead: false, sentence: false, unbound: true });
   });
 });
 
@@ -356,33 +363,17 @@ describe("AC-STE-893.3 — each non-plain shape names its own construct", () => 
     { label: "`2>&1`", command: () => `${literalCall("gate-check", B)} 2>&1`, names: REDIRECTION },
   ];
   for (const row of rows) {
-    test(`${row.label} → exit 2, nothing-read sentence, names ${row.names}`, async () => {
-      const base = await baselineRefusal();
+    test(`${row.label} → counted: exit 0, nothing named (was ${row.names})`, async () => {
       const r = await gateRowFor(row.command());
-      expect(
-        {
-          exit: r.exitCode,
-          nothingRead: NOTHING_READ.test(r.stderr),
-          sentence: NON_PLAIN.test(r.stderr),
-          names: r.stderr.includes(row.names),
-          baselineNames: base.stderr.includes(row.names),
-        },
-        show(r),
-      ).toEqual({ exit: 2, nothingRead: true, sentence: true, names: true, baselineNames: false });
+      // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
+      expect({ exit: r.exitCode, stderr: r.stderr }, show(r)).toEqual({ exit: 0, stderr: "" });
     });
   }
 
-  test("`cd <abs> && bun run … \"$PWD\"` names a `$` variable, not `&&`", async () => {
+  test("`cd <abs> && bun run … \"$PWD\"` → counted: the `cd` names the checkout `$PWD` is", async () => {
     const r = await gateRowFor(`cd ${B} && ${pwdCall("gate-check")}`);
-    expect(
-      {
-        exit: r.exitCode,
-        sentence: NON_PLAIN.test(r.stderr),
-        namesVariable: r.stderr.includes(VARIABLE),
-        namesAndAnd: r.stderr.includes(AND_AND),
-      },
-      show(r),
-    ).toEqual({ exit: 2, sentence: true, namesVariable: true, namesAndAnd: false });
+    // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
+    expect({ exit: r.exitCode, stderr: r.stderr }, show(r)).toEqual({ exit: 0, stderr: "" });
   });
 });
 
@@ -390,6 +381,7 @@ describe("AC-STE-893.3 — each non-plain shape names its own construct", () => 
 // AC-STE-893.4 — the sentence rides on every unvouched reason.
 // ===========================================================================
 
+// Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets. The not-read call here is a `$(…)` one.
 describe("AC-STE-893.4 — the sentence rides on every unvouched reason", () => {
   test("not-vouched: a plain call for A, a `\"$PWD\"` call for B, commit into B", async () => {
     const r = await runHook(
@@ -399,7 +391,7 @@ describe("AC-STE-893.4 — the sentence rides on every unvouched reason", () => 
       transcript([
         ...skillCall("tu1", SKILL_OF.gate, PAST),
         ...bashCall("b1", literalCall("gate-check", A), `gate=green\n${aLine}`),
-        ...bashCall("b2", pwdCall("gate-check"), `gate=green\n${bLine}`),
+        ...bashCall("b2", substCall("gate-check", B), `gate=green\n${bLine}`),
       ]),
     );
     expect(
@@ -407,7 +399,7 @@ describe("AC-STE-893.4 — the sentence rides on every unvouched reason", () => 
         exit: r.exitCode,
         notVouched: CLAIMED.test(r.stderr),
         sentence: NON_PLAIN.test(r.stderr),
-        namesVariable: r.stderr.includes(VARIABLE),
+        namesVariable: r.stderr.includes(SUBST),
       },
       show(r),
     ).toEqual({ exit: 2, notVouched: true, sentence: true, namesVariable: true });
@@ -421,7 +413,7 @@ describe("AC-STE-893.4 — the sentence rides on every unvouched reason", () => 
       transcript([
         ...bashCall("b1", literalCall("gate-check", B), `gate=green\n${bLine}`),
         ...skillCall("tu1", SKILL_OF.gate, PAST),
-        ...bashCall("b2", pwdCall("gate-check"), `gate=green\n${bLine}`),
+        ...bashCall("b2", substCall("gate-check", B), `gate=green\n${bLine}`),
       ]),
     );
     expect(
@@ -429,7 +421,7 @@ describe("AC-STE-893.4 — the sentence rides on every unvouched reason", () => 
         exit: r.exitCode,
         predates: PREDATES.test(r.stderr),
         sentence: NON_PLAIN.test(r.stderr),
-        namesVariable: r.stderr.includes(VARIABLE),
+        namesVariable: r.stderr.includes(SUBST),
       },
       show(r),
     ).toEqual({ exit: 2, predates: true, sentence: true, namesVariable: true });
@@ -444,7 +436,7 @@ describe("AC-STE-893.4 — the sentence rides on every unvouched reason", () => 
         ...bareSkillUse("tu1", SKILL_OF.gate, PAST),
         ...bareSkillUse("tu2", SKILL_OF.gate, null),
         ...bashCall("b1", literalCall("gate-check", B), `gate=green\n${bLine}`),
-        ...bashCall("b2", pwdCall("gate-check"), `gate=green\n${bLine}`),
+        ...bashCall("b2", substCall("gate-check", B), `gate=green\n${bLine}`),
       ]),
     );
     expect(
@@ -452,7 +444,7 @@ describe("AC-STE-893.4 — the sentence rides on every unvouched reason", () => 
         exit: r.exitCode,
         between: BETWEEN.test(r.stderr),
         sentence: NON_PLAIN.test(r.stderr),
-        namesVariable: r.stderr.includes(VARIABLE),
+        namesVariable: r.stderr.includes(SUBST),
       },
       show(r),
     ).toEqual({ exit: 2, between: true, sentence: true, namesVariable: true });
@@ -466,7 +458,7 @@ describe("AC-STE-893.4 — the sentence rides on every unvouched reason", () => 
       transcript([
         ...skillCall("tu1", SKILL_OF.gate, null),
         ...bashCall("b1", literalCall("gate-check", B), `gate=green\n${bLine}`),
-        ...bashCall("b2", pwdCall("gate-check"), `gate=green\n${bLine}`),
+        ...bashCall("b2", substCall("gate-check", B), `gate=green\n${bLine}`),
       ]),
     );
     expect(
@@ -474,7 +466,7 @@ describe("AC-STE-893.4 — the sentence rides on every unvouched reason", () => 
         exit: r.exitCode,
         noWindow: NO_WINDOW.test(r.stderr),
         sentence: NON_PLAIN.test(r.stderr),
-        namesVariable: r.stderr.includes(VARIABLE),
+        namesVariable: r.stderr.includes(SUBST),
       },
       show(r),
     ).toEqual({ exit: 2, noWindow: true, sentence: true, namesVariable: true });
@@ -486,12 +478,11 @@ describe("AC-STE-893.4 — the sentence rides on every unvouched reason", () => 
 // ===========================================================================
 
 describe("AC-STE-893.5 — leaks, permit, absence and remedy", () => {
+  // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
+  // The rows still refused: a `$PWD` call no recorded directory binds, and a call inside `$(…)`.
   const NON_PLAIN_ROWS: Array<{ label: string; command: () => string }> = [
     { label: "`\"$PWD\"`", command: () => pwdCall("gate-check") },
-    { label: "`; echo done`", command: () => `${literalCall("gate-check", B)}; echo done` },
-    { label: "`| tail -1`", command: () => `${literalCall("gate-check", B)} | tail -1` },
-    { label: "`2>&1`", command: () => `${literalCall("gate-check", B)} 2>&1` },
-    { label: "`cd <abs> &&` + `\"$PWD\"`", command: () => `cd ${B} && ${pwdCall("gate-check")}` },
+    { label: "`$(…)`", command: () => substCall("gate-check", B) },
   ];
 
   test("no refusal quotes gate_receipt.ts or the front-door path", async () => {
@@ -552,7 +543,7 @@ describe("AC-STE-893.6 — /tdd and PR gates emit the same sentence; announcesGa
         namesVariable: r.stderr.includes(VARIABLE),
       },
       show(r),
-    ).toEqual({ exit: 2, nothingRead: true, sentence: true, namesVariable: true });
+    ).toEqual({ exit: 2, nothingRead: false, sentence: false, namesVariable: false }); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
   });
 
   test("pre-pr-spec-review: a `\"$PWD\"` spec-review receipt call → exit 2 naming a `$` variable", async () => {
@@ -570,7 +561,7 @@ describe("AC-STE-893.6 — /tdd and PR gates emit the same sentence; announcesGa
         namesVariable: r.stderr.includes(VARIABLE),
       },
       show(r),
-    ).toEqual({ exit: 2, nothingRead: true, sentence: true, namesVariable: true });
+    ).toEqual({ exit: 2, nothingRead: false, sentence: false, namesVariable: false }); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
   });
 
   test("PERMIT controls: the literal tdd and spec-review calls still exit 0", async () => {
@@ -599,7 +590,7 @@ describe("AC-STE-893.6 — /tdd and PR gates emit the same sentence; announcesGa
       announcesGateReceipt(`cd /tmp && ${pwdCall("gate-check")}`),
       announcesGateReceipt(literalCall("gate-check", root)),
       announcesGateReceipt(`cd ${PLUGIN_ROOT} && bun run "${FRONT_DOOR}" gate-check "${root}"`),
-    ]).toEqual([false, false, false, false, false, true, true]);
+    ]).toEqual([true, true, true, true, true, true, true]); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
   });
 });
 
@@ -623,10 +614,10 @@ describe("AC-STE-893.7 — docs/hooks-reference.md documents the sentence", () =
 // Phase 3 review fix: the near miss is scoped to the refusing gate, as announcesOutcomes is.
 describe("STE-893 — a near miss names only the refusing gate's own front-door call", () => {
   test("a non-plain tdd call is a near miss for the tdd gate, never for gate-check", () => {
-    const tddCall = `bun run "${FRONT_DOOR}" tdd "$PWD"`;
-    expect(gateReceiptNearMiss(tddCall, gateSubject("tdd"))).toBe("variable");
+    const tddCall = substCall("tdd", "$PWD"); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
+    expect(gateReceiptNearMiss(tddCall, gateSubject("tdd"))).toBe("commandSubstitution");
     expect(gateReceiptNearMiss(tddCall, gateSubject("gate-check"))).toBeNull();
-    expect(gateReceiptNearMiss(tddCall)).toBe("variable");
+    expect(gateReceiptNearMiss(tddCall)).toBe("commandSubstitution");
   });
 });
 
@@ -639,7 +630,7 @@ describe("STE-893 — a plugin-root spelling of the door is still read as a near
       expect(
         { exit: r.exitCode, nothingRead: NOTHING_READ.test(r.stderr), sentence: NON_PLAIN.test(r.stderr), namesVariable: r.stderr.includes(VARIABLE) },
         show(r),
-      ).toEqual({ exit: 2, nothingRead: true, sentence: true, namesVariable: true });
+      ).toEqual({ exit: 2, nothingRead: false, sentence: false, namesVariable: false }); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
     });
   }
 });
@@ -654,8 +645,8 @@ describe("STE-893 — plugin-root spellings: literal root announces, bare spelli
   });
   test("the bare unquoted plugin-root door with \"$PWD\" is a near miss naming a variable", () => {
     const cmd = `bun run \${CLAUDE_PLUGIN_ROOT}${doorTail} gate-check "$PWD"`;
-    expect(announcesGateReceipt(cmd)).toBe(false);
-    expect(gateReceiptNearMiss(cmd)).toBe("variable");
+    expect(announcesGateReceipt(cmd)).toBe(true); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
+    expect(gateReceiptNearMiss(cmd)).toBeNull();
   });
   test("gate_receipt.ts reads the shared OWN_PLUGIN_ROOT and declares no local copy", () => {
     const src = readFileSync(join(PLUGIN_ROOT, "adapters", "_shared", "src", "gate_receipt.ts"), "utf-8");

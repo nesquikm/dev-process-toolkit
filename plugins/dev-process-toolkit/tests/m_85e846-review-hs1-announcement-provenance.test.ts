@@ -250,6 +250,8 @@ interface Shape {
   sibling: () => string;
   /** Whether the line in that command's result is an announcement at all. */
   announces: boolean;
+  /** Amended by AC-STE-926.1 (M_29ab3f): the tracker-write gate's own verdict, where the receipt gate reads further. */
+  siblingAnnounces?: boolean;
 }
 
 function shapes(): Shape[] {
@@ -287,13 +289,16 @@ function shapes(): Shape[] {
       announces: false,
     },
     {
-      name: "FORBID — chained after `cd … &&`, where a second command can print anything",
+      // Amended by AC-STE-926.1 (M_29ab3f): the call is read at any position, and the receipt it announced must
+      // name the checkout the call targets (BE here), so what else the command prints cannot vouch another one.
+      name: "ADMIT — chained after `cd … &&`: the receipt names the checkout the call targets",
       // Amended by AC-STE-791.1 (M_d1e7b1): the bare `cd <dir> && bun run <front door> …` is now admitted
       // (pinned in tests/m_d1e7b1-ste-791-cd-receipt-and-spec-deletions.test.ts); a command that can print
       // anything between the cd and the receipt call is still refused, which is what this row guards.
       gate: () => `cd /tmp && echo dpt-receipt: && bun run ${FRONT_DOOR} gate-check ${BE}`, // Amended by AC-STE-791.1 (M_d1e7b1)
       sibling: () => `cd /tmp && bun run ${SIBLING_MODULE} decide ${BE}`,
-      announces: false,
+      announces: true,
+      siblingAnnounces: false,
     },
     {
       name: "FORBID — a same-named `gate_receipt.ts` at a path this plugin does not own",
@@ -332,7 +337,7 @@ describe("HS-1 review §A — the receipt front door is READ, not pattern-matche
   // changes, this suite says so instead of silently grading something else.
   test("ANCHOR — every row's expectation is the sibling tracker-write gate's own verdict", () => {
     const measured = shapes().map((s) => [s.name, invokedDecidingModule(s.sibling()) !== null]);
-    const declared = shapes().map((s) => [s.name, s.announces]);
+    const declared = shapes().map((s) => [s.name, s.siblingAnnounces ?? s.announces]); // Amended by AC-STE-926.1 (M_29ab3f)
     expect(measured).toEqual(declared);
   });
 });

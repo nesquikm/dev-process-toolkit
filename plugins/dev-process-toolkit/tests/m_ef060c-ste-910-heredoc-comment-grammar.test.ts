@@ -490,7 +490,7 @@ export const CHANGED_VERDICTS: readonly ChangedVerdict[] = [
   { command: `# don't\n${COMMIT_CALL}`, reader: "commit", main: false, now: true, bashRuns: true },
   { command: `cat <<\\X\nhi\nX\n${COMMIT_CALL}`, reader: "commit", main: false, now: true, bashRuns: true },
   // The two AC-STE-902.6 rows the near miss now explains as runs (AC-STE-910.11).
-  { command: `bash <<'X'\nbun run ${DOOR} gate-check /s/b\nX`, reader: "nearMiss", main: null, now: "redirection", bashRuns: true },
+  // Amended by AC-STE-926.1 (M_29ab3f): the `bash <<'X'` receipt-call row left this table: that call is read as a run now, so it is no near miss.
   { command: `cat <<EOF\n$(bun run ${DOOR} gate-check /s/b)\nEOF`, reader: "nearMiss", main: null, now: "redirection", bashRuns: true },
   // An option-walk change found at review: an unquoted redirection before -c is skipped, and bash runs the commit.
   { command: "bash 2>&1 -c 'git -C /s/b commit -m x'", reader: "commit", main: false, now: true, bashRuns: true },

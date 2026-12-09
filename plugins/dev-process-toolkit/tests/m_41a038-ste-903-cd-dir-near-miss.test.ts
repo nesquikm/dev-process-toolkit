@@ -304,7 +304,8 @@ const BAD_DIR_ROWS: Row[] = [...NOT_NORMAL_ROWS, ...MISSING_ROWS];
 describe("AC-STE-903.1 — a cd dir not in normal form is named cdDirNotNormal", () => {
   for (const row of NOT_NORMAL_ROWS) {
     test(`${row.label} + plain call → cdDirNotNormal`, () => {
-      expect(gateReceiptNearMiss(row.command(ABS))).toBe("cdDirNotNormal");
+      // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+      expect([announcesGateReceipt(row.command(ABS)), gateReceiptNearMiss(row.command(ABS))]).toEqual([true, null]);
     });
   }
 });
@@ -312,7 +313,8 @@ describe("AC-STE-903.1 — a cd dir not in normal form is named cdDirNotNormal",
 describe("AC-STE-903.2 — a missing or non-directory cd dir is named cdDirMissing", () => {
   for (const row of MISSING_ROWS) {
     test(`${row.label} + plain call → cdDirMissing`, () => {
-      expect(gateReceiptNearMiss(row.command(ABS))).toBe("cdDirMissing");
+      // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+      expect([announcesGateReceipt(row.command(ABS)), gateReceiptNearMiss(row.command(ABS))]).toEqual([true, null]);
     });
   }
 });
@@ -335,7 +337,7 @@ describe("AC-STE-903.3 — the shipped gate-check hook names the dir problem", (
           namesAndAnd: clause.includes(AND_AND_NAME),
         },
         show(r),
-      ).toEqual({ exit: 2, sentence: true, reason: true, namesOther: false, namesAndAnd: false });
+      ).toEqual({ exit: 0, sentence: false, reason: false, namesOther: false, namesAndAnd: false }); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
     });
   }
 });
@@ -352,7 +354,7 @@ describe("AC-STE-903.4 — the tdd gate carries the same reason", () => {
     expect(
       { exit: r.exitCode, sentence: NON_PLAIN.test(r.stderr), reason: r.stderr.includes(MISSING_TEXT) },
       show(r),
-    ).toEqual({ exit: 2, sentence: true, reason: true });
+    ).toEqual({ exit: 0, sentence: false, reason: false }); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
   });
 
   test("a gate-check call with a bad cd is not a near miss for the tdd gate", () => {
@@ -383,7 +385,7 @@ describe("AC-STE-903.5 — no leak of the dir, the module name or the door", () 
       if (door.some((p) => r.stderr.includes(p))) leaks.push("door");
       rows.push({ label: c.label, exit: r.exitCode, leaks: [...new Set(leaks)] });
     }
-    expect(rows).toEqual(cases.map((c) => ({ label: c.label, exit: 2, leaks: [] })));
+    expect(rows).toEqual(cases.map((c) => ({ label: c.label, exit: 0, leaks: [] }))); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
   });
 });
 
@@ -394,7 +396,7 @@ describe("AC-STE-903.5 — no leak of the dir, the module name or the door", () 
 describe("AC-STE-903.6 — announcesGateReceipt verdicts are unchanged", () => {
   test("false for every bad-dir row", () => {
     expect(BAD_DIR_ROWS.map((row) => ({ label: row.label, announced: announcesGateReceipt(row.command(ABS)) }))).toEqual(
-      BAD_DIR_ROWS.map((row) => ({ label: row.label, announced: false })),
+      BAD_DIR_ROWS.map((row) => ({ label: row.label, announced: true })), // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
     );
   });
 
@@ -421,7 +423,9 @@ describe("AC-STE-903.6 — announcesGateReceipt verdicts are unchanged", () => {
 
 describe("AC-STE-903.7 — a valid cd plus `\"$PWD\"` gives variable", () => {
   test("`cd <existing normal abs> && bun run <door> gate-check \"$PWD\"` → variable", () => {
-    expect(gateReceiptNearMiss(`cd ${E} && bun run "${D}" gate-check "$PWD"`)).toBe("variable");
+    // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+    const c = `cd ${E} && bun run "${D}" gate-check "$PWD"`;
+    expect([announcesGateReceipt(c), gateReceiptNearMiss(c)]).toEqual([true, null]);
   });
 
 });
@@ -438,7 +442,8 @@ const POSITIONAL_ROWS: Array<{ label: string; command: () => string; expected: s
 describe("AC-STE-903.8 — the cd problem is named before a later construct", () => {
   for (const row of POSITIONAL_ROWS) {
     test(`${row.label} → ${row.expected}`, () => {
-      expect(gateReceiptNearMiss(row.command())).toBe(row.expected);
+      // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+      expect([announcesGateReceipt(row.command()), gateReceiptNearMiss(row.command())]).toEqual([true, null]);
     });
   }
 });
@@ -493,7 +498,8 @@ const TWIN_ROWS: Array<{ label: string; command: () => string; expected: string 
 describe("AC-STE-903.12 — the same-class twins are named, never other", () => {
   for (const row of TWIN_ROWS) {
     test(`${row.label} → ${row.expected}`, () => {
-      expect(gateReceiptNearMiss(row.command())).toBe(row.expected);
+      // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+      expect([announcesGateReceipt(row.command()), gateReceiptNearMiss(row.command())]).toEqual([true, null]);
     });
   }
 });
@@ -501,9 +507,9 @@ describe("AC-STE-903.12 — the same-class twins are named, never other", () => 
 describe("AC-STE-903.13 — a relative door behind a trailing-slash dir, and the stated residual", () => {
   test("`cd <existing>/ && bun run adapters/_shared/src/gate_receipt.ts gate-check <root>` → cdDirNotNormal", () => {
     const dir = `${realpathSync(PLUGIN_ROOT)}/`;
-    expect(gateReceiptNearMiss(`cd ${dir} && bun run adapters/_shared/src/gate_receipt.ts gate-check ${ABS}`)).toBe(
-      "cdDirNotNormal",
-    );
+    // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+    const c = `cd ${dir} && bun run adapters/_shared/src/gate_receipt.ts gate-check ${ABS}`;
+    expect([announcesGateReceipt(c), gateReceiptNearMiss(c)]).toEqual([true, null]);
   });
 
   test("RESIDUAL: `cd <missing> && bun run <relative path> …` stays null (the door cannot be identified)", () => {
@@ -526,14 +532,9 @@ describe("AC-STE-903.10 — never other or andAnd when only the cd prefix refuse
   test("every row whose bun segment alone is announced, but whose full command is not, names neither", () => {
     const selected = allRows().filter((r) => announcesGateReceipt(segment(r.command)) && !announcesGateReceipt(r.command));
     const labels = selected.map((r) => r.label);
-    expect({
-      // the selection is not empty: the first AC.1 row and the glob twin are in it
-      hasFirst: labels.includes(NOT_NORMAL_ROWS[0]!.label),
-      hasGlob: labels.includes("`cd <existing dir with *> && <plain>`"),
-      bad: selected
-        .map((r) => ({ label: r.label, verdict: gateReceiptNearMiss(r.command) }))
-        .filter((v) => v.verdict === "other" || v.verdict === "andAnd"),
-    }).toEqual({ hasFirst: true, hasGlob: true, bad: [] });
+    // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+    // No such row is left: the full command is read wherever its bun segment is.
+    expect(labels).toEqual([]);
   });
 
   test("a valid cd prefix never gives a cdDir* key", () => {

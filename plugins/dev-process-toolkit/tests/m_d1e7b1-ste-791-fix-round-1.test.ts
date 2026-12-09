@@ -105,7 +105,7 @@ describe("AC-STE-791.1 — the cd form counts for the spec-review and tdd receip
     );
 
     test(
-      `AC-STE-791.1 — ${hook} hook: the same cd form with \`; echo ok\` appended is not counted`,
+      `AC-STE-791.1 — ${hook} hook: the same cd form with \`; echo ok\` appended now counts`,
       async () => {
         const root = makeTree(`791r1-${hook}-neg`, "on");
         stageCodeAndTest(root);
@@ -115,13 +115,14 @@ describe("AC-STE-791.1 — the cd form counts for the spec-review and tdd receip
           ...bashCall("b0", `${cd(root)}; echo ok`, `${run.run.stdout}ok\n`),
         ]);
         const r = await runHook(hook, root, tr);
-        expect(r.exitCode).toBe(2);
+        // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
+        expect(r.exitCode).toBe(0);
       },
       T,
     );
 
     test(
-      `AC-STE-791.1 — ${hook} hook: the same cd form with \`&& true\` appended is not counted`,
+      `AC-STE-791.1 — ${hook} hook: the same cd form with \`&& true\` appended now counts`,
       async () => {
         const root = makeTree(`791r1-${hook}-neg2`, "on");
         stageCodeAndTest(root);
@@ -131,7 +132,8 @@ describe("AC-STE-791.1 — the cd form counts for the spec-review and tdd receip
           ...bashCall("b0", `${cd(root)} && true`, run.run.stdout),
         ]);
         const r = await runHook(hook, root, tr);
-        expect(r.exitCode).toBe(2);
+        // Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
+        expect(r.exitCode).toBe(0);
       },
       T,
     );
@@ -146,12 +148,16 @@ async function expectRejected(shape: string, base: string = BASE): Promise<void>
   expect({ base: m.announcesGateReceipt(base), shape: m.announcesGateReceipt(shape) }).toEqual({ base: true, shape: false });
 }
 
-describe("AC-STE-791.2 — a cd with a second operand is refused", () => {
+// Amended by AC-STE-926.1 (M_29ab3f): a receipt call at any position counts when its receipt names the checkout it targets.
+// A `cd` with a second operand fails in bash, so the call after `&&` never runs and prints nothing: reading it is harmless.
+describe("AC-STE-791.2 — a cd with a second operand is read past", () => {
   test("AC-STE-791.2 — `cd <dir> extra && bun <front door> gate-check <root>`", async () => {
-    await expectRejected(`cd ${DIR} extra && bun run ${ABS} gate-check ${DIR}`);
+    const m = await receiptModule();
+    expect(m.announcesGateReceipt(`cd ${DIR} extra && bun run ${ABS} gate-check ${DIR}`)).toBe(true);
   });
   test("AC-STE-791.2 — `cd <dir> <dir> && bun …` (a second operand that is itself a directory)", async () => {
-    await expectRejected(`cd ${DIR} ${DIR} && bun run ${ABS} gate-check ${DIR}`);
+    const m = await receiptModule();
+    expect(m.announcesGateReceipt(`cd ${DIR} ${DIR} && bun run ${ABS} gate-check ${DIR}`)).toBe(true);
   });
 });
 

@@ -27,7 +27,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { receiptsDir } from "./dpt_paths";
 import { nfr10Message } from "./dpt_version";
-import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, OWN_PLUGIN_ROOT /* the plugin this front door ships in — the reuse key's `plugin` names its version, not CLAUDE_PLUGIN_ROOT's */, pluginRootVarAt, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
+import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, OWN_PLUGIN_ROOT /* the plugin this front door ships in — the reuse key's `plugin` names its version, not CLAUDE_PLUGIN_ROOT's */, pluginRootVarAt, readInvocations, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
 import { isToolkitManaged } from "./toolkit_managed";
 import { dptGitignorePath, writeDptGitignore } from "./setup/dpt_gitignore";
 import { announceReceipt, oneLine, readSessionReceipts, receiptDigest, writeReceipt } from "./tracker_receipts";
@@ -272,9 +272,113 @@ function nonPlainNote(subject: string, constructs: readonly string[] | undefined
 /** The gate skill a receipt-announcing command names, or null when it announces nothing. */
 function gateReceiptSubcommand(command: string): GateSkillName | null {
   const run = bunInvocation(command) ?? cdBunInvocation(command);
-  if (run === null || run.module !== OWN_FRONT_DOOR) return null;
-  const subcommand = run.args[0];
-  return subcommand !== undefined && isGateSkillName(subcommand) ? subcommand : null;
+  if (run !== null && run.module === OWN_FRONT_DOOR) {
+    const subcommand = run.args[0];
+    return subcommand !== undefined && isGateSkillName(subcommand) ? subcommand : null;
+  }
+  return receiptCallAnywhere(command);
+}
+
+/**
+ * STE-926 (dpt#165) — the receipt call read wherever it sits in a command: after
+ * `&&`, `;` or `||`, in a pipeline, behind a `cd` of any kind. The evidence is
+ * the EFFECT, not the form: the announced receipt must still sit in the graded
+ * checkout's own session store, hash to the announced digest and name that
+ * checkout (`announcedRoots` and the store read below), so the target word may
+ * be anything (`.`, `"$PWD"`): the receipt says which checkout it covers.
+ *
+ * What stays unread: a `bun` or module word built by an expansion other than
+ * the plugin-root variable (`$X`, a backtick), a call inside a command
+ * substitution (substitutions are not read here, so its output is captured
+ * rather than printed), a segment past the nesting bound, and a command the
+ * reader throws on (fail closed), and any command carrying whitespace other
+ * than space, tab and newline, or a control or format character (STE-791: the
+ * shell and the reader would split it differently). A call whose module is
+ * relative is resolved against the literal directory it runs in, or not at all.
+ */
+function receiptCallAnywhere(command: string): GateSkillName | null {
+  return frontDoorCalls(command)[0]?.skill ?? null;
+}
+
+/** One front-door call the any-position reader found: its gate word, target word and running directory. */
+interface FrontDoorCall {
+  skill: GateSkillName;
+  target: string | undefined;
+  dir: string | null;
+}
+
+/**
+ * STE-926 — the checkouts the front-door calls of a NON-plain command target,
+ * or null for a plain or `cd` form (STE-791), whose result only the call
+ * itself prints into. A target word is resolved against the directory the call
+ * runs in (`cwd`, the transcript's record of it, then any literal `cd`): a
+ * literal path, `.` and other relative paths, `$PWD` and `${PWD}`.
+ * Any other expansion targets nothing that can be named, so it binds nothing.
+ */
+export function receiptTargetRoots(command: string, cwd?: string): Set<string> | null {
+  const plain = bunInvocation(command) ?? cdBunInvocation(command);
+  if (plain !== null && plain.module === OWN_FRONT_DOOR) return null;
+  const roots = new Set<string>();
+  for (const call of frontDoorCalls(command, cwd)) {
+    const word = call.target;
+    if (word === undefined) continue;
+    let dir: string | null;
+    if (word === "$PWD" || word === "${PWD}") dir = call.dir;
+    else if (/[$`]/.test(word)) dir = null;
+    else if (word.startsWith("/")) dir = word;
+    else dir = call.dir === null ? null : resolve(realOrSelf(call.dir), word);
+    if (dir === null) continue;
+    const root = checkoutRootOf(dir);
+    if (root !== null) roots.add(root);
+  }
+  return roots;
+}
+
+/**
+ * Where a call ran when the transcript did not record it: the hook's own cwd need not be the
+ * session shell's, so calls are read under a directory that cannot exist, and a relative door or
+ * target resolves only against a literal `cd` in the command itself.
+ */
+const UNKNOWN_SESSION_CWD = "/dev/null/dpt-unknown-session-cwd";
+
+function frontDoorCalls(command: string, sessionCwd: string = UNKNOWN_SESSION_CWD): FrontDoorCall[] {
+  // STE-791's rule, newline aside: a character the shell does not split on but the reader may
+  // (U+00A0, `\v`, `\r`, a format character) lets the shell run a word the reader never graded.
+  if (/(?![ \t\n])[\p{White_Space}\p{Cc}\p{Cf}]/u.test(command)) return [];
+  let invocations: ReturnType<typeof readInvocations>["invocations"];
+  try {
+    invocations = readInvocations(command, sessionCwd, undefined, {
+      wrappers: true,
+      reservedWords: true,
+      nestedShells: true,
+      substitutions: false,
+    }).invocations;
+  } catch {
+    return [];
+  }
+  const calls: FrontDoorCall[] = [];
+  for (const inv of invocations) {
+    if (inv.nestingExceeded) continue;
+    const { argv } = inv;
+    if (argv[0] !== "bun" && !(argv0Is(argv[0], "bun") && !/[$`]/.test(argv[0] ?? ""))) continue;
+    const at = argv[1] === "run" ? 2 : 1;
+    const word = argv[at];
+    const sub = argv[at + 1];
+    if (word === undefined || sub === undefined) continue;
+    let module = expandPluginRoot(word);
+    if (/[$`]/.test(module)) continue;
+    if (!module.startsWith("/")) {
+      if (inv.dir === null) continue;
+      module = resolve(realOrSelf(inv.dir), module);
+    }
+    if (realpathOr(module) !== OWN_FRONT_DOOR) continue;
+    // A command that also runs the outcome verb stays the outcome reader's: read as a receipt run,
+    // its outcome segment would go unread, and a recorded fail with it (STE-825).
+    if (sub === "outcome") return [];
+    if (!isGateSkillName(sub)) continue;
+    calls.push({ skill: sub, target: argv[at + 2], dir: inv.dir });
+  }
+  return calls;
 }
 
 /**
@@ -950,6 +1054,7 @@ export type GateEvidenceReason =
   | "announcement-tampered"
   | "announcement-unreadable"
   | "announcement-foreign-store"
+  | "announcement-unbound"
   | "run-announced-many"
   | "run-announced-none"
   | "nothing-announced"
@@ -1112,6 +1217,10 @@ export interface ReceiptAnnouncement {
   line: number;
   /** STE-825 — set on an outcome-verb call that counts for nothing: no result yet, or one that was not read. */
   unread?: "pending" | "unreadable";
+  /** STE-926 — the Bash command whose result carried this line, when the session library recorded it. */
+  command?: string;
+  /** STE-926 — the directory the transcript recorded that command running in. */
+  cwd?: string;
 }
 
 /**
@@ -1165,7 +1274,7 @@ function announcedRoot(path: string, sessionId: string): string | null {
  * bare `continue`s, so the only trace a drop left was the output being shorter
  * than the input, and the caller had nothing to read but `announced.length`.
  */
-type AnnouncementDrop = "tampered" | "unreadable" | "foreign-store";
+type AnnouncementDrop = "tampered" | "unreadable" | "foreign-store" | "unbound";
 
 /** What `announcedRoots` measured: what survived, and why the rest did not. */
 interface AnnouncedReading {
@@ -1208,6 +1317,12 @@ function announcedRoots(
     }
     if (receiptDigest(bytes) !== a.digest) {
       dropped.push({ drop: "tampered", line: a.line, path: a.path });
+      continue;
+    }
+    // STE-926: a line in the result of a non-plain command may have been printed beside the call.
+    const bound = a.command === undefined ? null : receiptTargetRoots(a.command, a.cwd);
+    if (bound !== null && !bound.has(root)) {
+      dropped.push({ drop: "unbound", line: a.line, path: a.path });
       continue;
     }
     kept.push({ root, line: a.line, digest: a.digest, path: resolve(a.path) });
@@ -1569,6 +1684,7 @@ export function gateReceiptEvidence(
   if (drops.has("tampered")) return miss("announcement-tampered", countOf("tampered"));
   if (drops.has("unreadable")) return miss("announcement-unreadable", countOf("unreadable"));
   if (drops.has("foreign-store")) return miss("announcement-foreign-store", countOf("foreign-store"));
+  if (drops.has("unbound")) return miss("announcement-unbound", countOf("unbound"));
   // No announcement reached the filter at all. Upstream, a result read as a
   // front-door run that did not carry exactly one line announced nothing — and
   // that is not the same session as one where no command was read as a run.
@@ -1847,6 +1963,19 @@ const MISS_PROSE: Readonly<
       : `the only receipt a run in this session announced is filed under another ` +
         `session's receipt store, and a receipt kept for another session is not ` +
         `evidence about this one, ${NOTHING_SHOWS}`),
+
+  // STE-926 — the announced receipt names a checkout no front-door call in that
+  // command targets: the line was printed beside the call, not by it.
+  "announcement-unbound": (w) =>
+    UNVOUCHED(w) +
+    ((w.dropCount ?? 1) > 1
+      ? `${w.dropCount} receipts runs in this session announced name a checkout ` +
+        `that no front-door call in their command targets, so those lines were ` +
+        `printed beside the call rather than by it, ${NOTHING_SHOWS}`
+      : `the only receipt a run in this session announced names a checkout that ` +
+        `no front-door call in its command targets, so that line was printed ` +
+        `beside the call rather than by it, ${NOTHING_SHOWS}`) +
+    ` A front-door call in a Bash call of its own, with a literal checkout path, is always read.`,
 
   // A command WAS read as a front-door run; its result carried several
   // announcements, so it announced none of them. Saying "no command was read
