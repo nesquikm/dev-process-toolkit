@@ -64,7 +64,7 @@ export interface RunnabilityReport {
 const RUN_SCRIPT_KEYS = ["dev", "start"] as const;
 
 /** Makefile names, in GNU make's own resolution order (first present wins). */
-const MAKEFILE_NAMES = ["GNUmakefile", "makefile", "Makefile"] as const;
+export const MAKEFILE_NAMES = ["GNUmakefile", "makefile", "Makefile"] as const;
 
 /**
  * A target line declaring EXACTLY `run` — `run:`, `run :`, `run: deps`, and

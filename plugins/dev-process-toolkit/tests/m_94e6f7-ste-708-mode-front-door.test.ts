@@ -682,6 +682,8 @@ const CONDITIONAL_TARGETS: { module: string; verb?: string; condition: string }[
   { module: "review_findings_receipt.ts", verb: "record", condition: "review_findings: on" },
   // Amended by AC-STE-786.2 (M_870603)
   { module: "tracker_listing_query.ts", verb: "jira", condition: "Jira: run" },
+  // Amended by AC-STE-933.9 (M_f406bd)
+  { module: "propose_verification.ts", condition: "no `verify_skill` is declared" },
 ];
 
 function sentences(text: string): string[] {
