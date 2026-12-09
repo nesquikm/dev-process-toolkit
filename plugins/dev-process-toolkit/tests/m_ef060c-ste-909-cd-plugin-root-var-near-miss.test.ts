@@ -155,6 +155,7 @@ const isRelativeDoorRow = (row: Row): boolean => / relative door$/.test(row.labe
 /** Amended by review of #181 (M_29ab3f): a line break or a backtick leaves the call unread again, so it is named again. */
 const REFUSED_AFTER_REVIEW: ReadonlySet<string> = new Set([
   "a trailing line break (not newline)",
+  "`| tail -1` after (not pipe)", // Amended by re-review of #181 (M_29ab3f): a piped cd names one unexpanded directory
   "cd head with a backtick substitution",
   "cd ${V}, line break, then &&",
 ]);
@@ -292,7 +293,7 @@ describe("AC-STE-909.11 — announcesGateReceipt verdicts are unchanged", () => 
     ];
     // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
     // Only what has no literal directory to resolve a relative door against stays unread.
-    const unread = [...VARIABLE_ROWS.flatMap((g) => g.rows).filter(isRelativeDoorRow).map((r) => r.label), ...AC7_NULL_ROWS.map((r) => r.label), "AC.3 unresolved relative door", "AC.6 residual", "a trailing line break (not newline)"]; // Amended by review of #181 (M_29ab3f)
+    const unread = [...VARIABLE_ROWS.flatMap((g) => g.rows).filter(isRelativeDoorRow).map((r) => r.label), ...AC7_NULL_ROWS.map((r) => r.label), "AC.3 unresolved relative door", "AC.6 residual", "a trailing line break (not newline)", "`| tail -1` after (not pipe)"]; // Amended by review of #181 (M_29ab3f), then by re-review of #181
     expect(all.filter((r) => !announcesGateReceipt(r.command)).map((r) => r.label).sort()).toEqual(unread.sort());
   });
 

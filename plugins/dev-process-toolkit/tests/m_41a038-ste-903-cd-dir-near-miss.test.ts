@@ -440,6 +440,7 @@ const REFUSED_AFTER_REVIEW: ReadonlySet<string> = new Set([
   "valid cd + plain call + a trailing line break",
   "valid cd + plain call + `| tee x`, then a line break",
   "valid cd + plain call + a heredoc",
+  "`cd <existing dir with *> && <plain>`", // Amended by re-review of #181 (M_29ab3f): an unquoted glob is unread again
 ]);
 
 const POSITIONAL_ROWS: Array<{ label: string; command: () => string; expected: string }> = [
@@ -551,7 +552,7 @@ describe("AC-STE-903.10 — never other or andAnd when only the cd prefix refuse
       bad: selected
         .map((r) => ({ label: r.label, verdict: gateReceiptNearMiss(r.command) }))
         .filter((v) => v.verdict === "other" || v.verdict === "andAnd"),
-    }).toEqual({ labels: ["valid cd + plain call + a trailing line break"], bad: [] }); // the other refused rows carry their construct in the segment itself
+    }).toEqual({ labels: ["`cd <existing dir with *> && <plain>`", "valid cd + plain call + a trailing line break"], bad: [] }); // Amended by re-review of #181 (M_29ab3f): the glob row is unread again // the other refused rows carry their construct in the segment itself
   });
 
   test("a valid cd prefix never gives a cdDir* key", () => {

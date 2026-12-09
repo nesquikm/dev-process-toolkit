@@ -360,8 +360,9 @@ const UNKNOWN_SESSION_CWD = "/dev/null/dpt-unknown-session-cwd";
  * Each predecessor is a simple command whose first word is literal and is not a shell builtin
  * or keyword that can end the shell, move its output or change what `bun` means (`exit`, `exec`,
  * `source`, `eval`, `trap`, `alias`, `export`, `read`, …): an external command cannot make the
- * shell skip the door and still exit 0. `cd`, `true`, `false`, `echo`, `test`, `[`, `pwd` and `:`
- * are the builtins allowed. No `;`, `||`, `&`, newline, subshell, brace, function, substitution,
+ * shell skip the door and still exit 0. `cd`, `true`, `false`, `echo`, `test`, `pwd` and `:`
+ * are the builtins allowed. A command word is plain characters (no glob, brace, quote or escape),
+ * and `head`/`tail` take a line count only (re-review of #181). No `;`, `||`, `&`, newline, subshell, brace, function, substitution,
  * here-document or comment anywhere: any of them leaves the call unread (fail closed).
  */
 interface ReceiptShapeWord {
@@ -370,7 +371,7 @@ interface ReceiptShapeWord {
   redirect: boolean;
 }
 
-const SAFE_PREDECESSOR_BUILTINS: ReadonlySet<string> = new Set(["cd", "true", "false", "echo", "test", "[", "pwd", ":"]);
+const SAFE_PREDECESSOR_BUILTINS: ReadonlySet<string> = new Set(["cd", "true", "false", "echo", "test", "pwd", ":"]); // `[` is a glob character, never read
 
 /** Every bash and zsh builtin and reserved word (the safe ones aside): none may precede the door. */
 const SHELL_BUILTINS_AND_KEYWORDS: ReadonlySet<string> = new Set([
@@ -451,6 +452,7 @@ function receiptShapeSegments(command: string): Array<{ op: "" | "&&" | "|"; wor
     if (c === "'") {
       const close = command.indexOf("'", i + 1);
       if (close < 0) return null;
+      if (/[\r\n]/.test(command.slice(i, close))) return null; // re-review of #181: no line break made inside a word
       raw += command.slice(i, close + 1);
       value += command.slice(i + 1, close);
       i = close;
@@ -460,7 +462,7 @@ function receiptShapeSegments(command: string): Array<{ op: "" | "&&" | "|"; wor
       let j = i + 1;
       for (; j < command.length && command[j] !== '"'; j++) {
         const d = command[j]!;
-        if (d === "`" || (d === "$" && command[j + 1] === "(")) return null;
+        if (d === "`" || d === "\n" || d === "\r" || (d === "$" && command[j + 1] === "(")) return null;
         if (d === "\\") j++;
       }
       if (j >= command.length) return null;
@@ -469,11 +471,15 @@ function receiptShapeSegments(command: string): Array<{ op: "" | "&&" | "|"; wor
       i = j;
       continue;
     }
+    // Re-review of #181: an unquoted glob or brace expands to words the reader never saw (`{exit,0}`
+    // and `[e]xit` run the `exit` builtin), so none is read.
+    if (c === "*" || c === "?" || c === "[" || c === "{") return null;
     if (c === "$") {
-      if (next === "(") return null;
+      if (next === "(" || next === "'" || next === '"') return null; // a substitution, ANSI-C or locale quoting
       if (next === "{") {
         const close = command.indexOf("}", i);
         if (close < 0) return null;
+        if (!/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(command.slice(i, close + 1))) return null; // `${NAME}` only: no default word, which may run a command
         raw += command.slice(i, close + 1);
         value += command.slice(i, close + 1);
         i = close;
@@ -488,6 +494,16 @@ function receiptShapeSegments(command: string): Array<{ op: "" | "&&" | "|"; wor
   return segments;
 }
 
+/** True when a head/tail argument list is a line count and nothing else: `-n N`, `-nN` or `-N`. */
+function countOnly(args: readonly ReceiptShapeWord[]): boolean {
+  const plain = args.every((w) => !w.redirect && w.raw === w.value);
+  if (!plain) return false;
+  const v = args.map((w) => w.value);
+  if (v.length === 0) return true;
+  if (v.length === 1) return /^-n?\d+$/.test(v[0]!);
+  return v.length === 2 && v[0] === "-n" && /^\d+$/.test(v[1]!);
+}
+
 /** The index of the door segment when the command has a shape in which the door's own output reaches the result; null otherwise. */
 function receiptShapeDoorIndex(command: string): { door: number; count: number } | null {
   const segments = receiptShapeSegments(command);
@@ -497,20 +513,28 @@ function receiptShapeDoorIndex(command: string): { door: number; count: number }
   if (door < 0) return null;
   const literal = (w: ReceiptShapeWord | undefined): w is ReceiptShapeWord =>
     w !== undefined && !w.redirect && !/[$`=*?]/.test(w.raw) && w.raw === w.value;
+  // Re-review of #181: a command word is plain characters only, and starts with a letter, a digit, `_`,
+  // `.` or `/` (zsh's `-` precommand modifier, `:` aside, which is the null builtin).
+  const commandWord = (w: ReceiptShapeWord | undefined): w is ReceiptShapeWord =>
+    literal(w) && (w.value === ":" || /^[A-Za-z0-9_./][A-Za-z0-9_./+-]*$/.test(w.value));
   for (let k = 0; k < door; k++) {
     const head = segments[k]!.words[0];
-    if (!literal(head) || segments[k + 1]!.op !== "&&") return null;
+    if (!commandWord(head) || segments[k + 1]!.op !== "&&") return null;
     if (SHELL_BUILTINS_AND_KEYWORDS.has(head.value) && !SAFE_PREDECESSOR_BUILTINS.has(head.value)) return null;
   }
   const doorWords = segments[door]!.words;
   const program = doorWords[0];
-  if (!literal(program) || !(program.value === "bun" || (program.value.startsWith("/") && program.value.endsWith("/bun")))) return null;
+  // Re-review of #181: the literal word `bun` only, as the plain form reads it — a path to "bun" may be any script.
+  if (!literal(program) || program.value !== "bun") return null;
   if (doorWords.some((w) => w.redirect && w.raw !== "2>&1" && w.raw !== "2>/dev/null")) return null;
   for (let k = door + 1; k < segments.length; k++) {
-    const head = segments[k]!.words[0];
+    const [head, ...args] = segments[k]!.words;
     if (segments[k]!.op !== "|" || !literal(head) || (head.value !== "head" && head.value !== "tail")) return null;
+    if (!countOnly(args)) return null; // re-review of #181: a file operand or any other option prints something else
   }
-  if (door + 1 < segments.length && segments.slice(0, door).some((seg) => seg.words[0]!.value !== "cd")) return null;
+  // A pipe may drop the door's line, so only a `cd` that prints nothing may precede it: one plain
+  // directory word, not `-` (which prints OLDPWD) and not zsh's two-word form (which prints the new one).
+  if (door + 1 < segments.length && segments.slice(0, door).some((seg) => seg.words[0]!.value !== "cd" || seg.words.length !== 2 || seg.words[1]!.redirect || /[$`]/.test(seg.words[1]!.raw) || seg.words[1]!.value === "" || seg.words[1]!.value.startsWith("-"))) return null;
   return { door, count: segments.length };
 }
 
@@ -536,7 +560,7 @@ function frontDoorCalls(command: string, sessionCwd: string = UNKNOWN_SESSION_CW
   const calls: FrontDoorCall[] = [];
   for (const [index, inv] of invocations.entries()) {
     const { argv } = inv;
-    if (argv[0] !== "bun" && !(argv0Is(argv[0], "bun") && !/[$`]/.test(argv[0] ?? ""))) continue;
+    if (argv[0] !== "bun") continue; // re-review of #181: the literal word only, as the plain form reads it
     const at = argv[1] === "run" ? 2 : 1;
     const word = argv[at];
     const sub = argv[at + 1];

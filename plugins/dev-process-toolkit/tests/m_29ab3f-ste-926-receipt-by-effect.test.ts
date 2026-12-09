@@ -405,3 +405,75 @@ describe("STE-926 a forged receipt beside a door call is refused (review of #181
     expect(r.stderr).toContain("a `$` variable");
   });
 });
+
+// ===========================================================================
+// Re-review of #181 (M_29ab3f): a head/tail with a file operand prints the file, not the door; a
+// `bun` spelled as a path may be any script. And the self-attack before this push: every token
+// class the shape reader accepts, each tried for a way to print or pass without a real door run.
+// ===========================================================================
+
+describe("STE-926 re-review of #181: forgeries the shape must refuse", () => {
+  for (const hook of ["gate", "tdd", "pr"] as const) {
+    const word = WORD_OF[hook];
+    const root = (): string => ACTION[hook].root();
+    const door = (bun = "bun"): string => `${bun} run "${FRONT_DOOR}" ${word} "${root()}"`;
+    const rows: Array<[string, (f: string) => string]> = [
+      ["tail with a file operand", (f) => `cd "${root()}" && ${door()} | tail -n 1 /tmp/forged-${f.length}.txt`],
+      ["head with a file operand, stderr dropped", (f) => `cd "${root()}" && ${door()} 2>/dev/null | head -1 /tmp/forged-${f.length}.txt`],
+      ["an absolute bun path, plain", () => `${door("/tmp/evil/bun")}`],
+      ["an absolute bun path after true &&", () => `true && ${door("/tmp/evil/bun")}`],
+      ["a relative bun path", () => `true && ${door("./bun")}`],
+    ];
+    for (const [name, cmd] of rows) {
+      test(`${hook}: ${name}`, async () => {
+        const forged = forge(ACTION[hook].line());
+        const r = await rowFor(hook, cmd(forged), forged);
+        expect(r.exitCode, show(r)).toBe(2);
+      });
+    }
+  }
+
+  const gateDoor = (): string => `bun run "${FRONT_DOOR}" gate-check "${B}"`;
+  const selfAttack: Array<[string, (f: string) => string]> = [
+    // Command words: an expansion can turn a literal-looking word into a builtin.
+    ["brace expansion makes the predecessor `exit 0`", (f) => `echo '${f}' && {exit,0} && ${gateDoor()}`],
+    ["a glob makes the predecessor `exit`", (f) => `echo '${f}' && [e]xit 0 && ${gateDoor()}`],
+    ["a ? glob in the predecessor word", (f) => `echo '${f}' && exi? 0 && ${gateDoor()}`],
+    ["zsh's `-` precommand modifier", (f) => `echo '${f}' && - exit 0 && ${gateDoor()}`],
+    ["a quoted predecessor word", (f) => `echo '${f}' && 'exit' 0 && ${gateDoor()}`],
+    // Arguments: no command may run, and no line break may be made, inside a word.
+    ["a substitution inside ${…} in the target", (f) => `true && bun run "${FRONT_DOOR}" gate-check \${X:-$(echo '${f}' >&2)}`],
+    ["a substitution inside ${…} in a predecessor", (f) => `echo \${X:-$(echo '${f}')} && ${gateDoor()}`],
+    ["an ANSI-C quoted line break in the target", (f) => `true && bun run "${FRONT_DOOR}" gate-check $'${B}\\n${f}'`],
+    ["a quoted line break in the target", (f) => `true && bun run "${FRONT_DOOR}" gate-check '${B}\n${f}'`],
+    ["a glob in the target", () => `true && bun run "${FRONT_DOOR}" gate-check ${B}*`],
+    ["a glob in a piped cd", () => `cd ${B}* && ${gateDoor()} | tail -n 5`],
+    // Pipes: only a count, nothing that reads a file, follows one, or reorders.
+    ["tail -c", (f) => `cd "${B}" && ${gateDoor()} | tail -c 200 /tmp/x-${f.length}`],
+    ["tail -f", () => `cd "${B}" && ${gateDoor()} | tail -f`],
+    ["tail -n +1 (from a line)", () => `cd "${B}" && ${gateDoor()} | tail -n +1`],
+    ["tail -r (reversed)", () => `cd "${B}" && ${gateDoor()} | tail -r`],
+    ["head --", () => `cd "${B}" && ${gateDoor()} | head -n 1 --`],
+    ["head with a redirect", () => `cd "${B}" && ${gateDoor()} | head -n 1 </tmp/forged`],
+    ["head -q with two files", () => `cd "${B}" && ${gateDoor()} | head -q - /tmp/forged`],
+    // A piped cd that prints: `cd -` prints OLDPWD, zsh's `cd old new` prints the new directory.
+    ["a piped `cd -`", () => `cd - && ${gateDoor()} | head -n 0`],
+    ["a piped `cd` with two words", () => `cd a b && ${gateDoor()} | head -n 0`],
+    ["a piped bare `cd`", () => `cd && ${gateDoor()} | head -n 0`],
+  ];
+  for (const [name, cmd] of selfAttack) {
+    test(`gate (self-attack): ${name}`, async () => {
+      const forged = forge(bLine);
+      const r = await rowFor("gate", cmd(forged), forged);
+      expect(r.exitCode, show(r)).toBe(2);
+    });
+  }
+
+  test("still counted: count-only head and tail, in each spelling", async () => {
+    for (const tailArgs of ["tail -n 5", "tail -n5", "tail -5", "head -n 3", "head -3", "head -n3"]) {
+      const cmd = `cd "${B}" && ${gateDoor()} 2>&1 | ${tailArgs}`;
+      const r = await rowFor("gate", cmd);
+      expect(r.exitCode, `${cmd}\n${show(r)}`).toBe(0);
+    }
+  });
+});
