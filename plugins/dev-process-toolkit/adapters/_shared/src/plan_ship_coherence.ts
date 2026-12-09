@@ -26,7 +26,8 @@
 // canonical shape with `Remedy:` and `Context:` sub-lines.
 
 import { readdir, readFile } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 // Union grammar: `M<N>` and `M_<epic-key>` archived plans are both walked.
 import { PLAN_FILENAME_RE, compareMilestoneTokens } from "./milestone_token";
 import { normalizeFrontmatterSource } from "./frontmatter";
@@ -52,6 +53,8 @@ import { UNRELEASED_STAMP, changelogUnversionedAt } from "./active_plan_ship_rea
 // STE-874: the declared release files come from the one release-config reader;
 // this module never parses the declaration itself.
 import { readDeclaredReleaseFiles, readReleaseMode } from "./release_config";
+// STE-925: the gate entry asks where an unstamped plan's archive move lives.
+import { PROTECTED_TRUNKS } from "./branch_proposal";
 
 const PROBE = "plan_ship_coherence";
 
@@ -498,5 +501,83 @@ export async function runPlanShipCoherenceProbe(
     );
   }
 
+  return { violations, notes };
+}
+
+// ---------------------------------------------------------------------------
+// STE-925 — the gate entry: a plan archived on this branch awaits its release.
+//
+// /implement M<N> close archives the plan in the same commit as the work, and
+// only /ship-milestone's release commit stamps shipped_in. So the gate run
+// before the close commit always reported unshipped debt, and every close
+// needed an operator to commit on a red gate.
+//
+// The PROBE does not change: `runPlanShipCoherenceProbe` still reports the
+// debt, so epic close, the resume classifier and /ship-milestone's debt scan
+// read it as before. Only the entry the gate runs for #63 grades where the
+// archive move lives. A plan whose archived file is absent from
+// merge-base(HEAD, trunk) was archived on this branch: it is one notes row.
+// A plan already archived on the trunk is still debt, and every doubt — no
+// git, no local trunk, a path outside the repository, any git error — keeps
+// the violation (fail closed).
+// ---------------------------------------------------------------------------
+
+function gitLine(cwd: string, args: readonly string[]): { ok: boolean; out: string } {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  const proc = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe", env });
+  return { ok: proc.exitCode === 0, out: proc.stdout.toString().trim() };
+}
+
+/** The trunk commit this checkout departed from: the first local PROTECTED_TRUNKS branch's merge-base with HEAD. */
+function trunkBase(cwd: string): string | null {
+  for (const trunk of PROTECTED_TRUNKS) {
+    if (!gitLine(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${trunk}`]).ok) continue;
+    const base = gitLine(cwd, ["merge-base", "HEAD", trunk]);
+    if (base.ok && base.out !== "") return base.out;
+  }
+  return null;
+}
+
+/**
+ * True only on a definite answer that `file` is absent from the trunk commit
+ * this checkout departed from. Any doubt answers false.
+ */
+export function archivedOnBranch(projectRoot: string, file: string): boolean {
+  const top = gitLine(projectRoot, ["rev-parse", "--show-toplevel"]);
+  if (!top.ok || top.out === "") return false;
+  let root: string;
+  let abs: string;
+  try {
+    root = realpathSync(top.out);
+    abs = realpathSync(file);
+  } catch {
+    return false;
+  }
+  const rel = relative(root, abs);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return false;
+  const base = trunkBase(projectRoot);
+  if (base === null) return false;
+  const listed = gitLine(root, ["ls-tree", "--name-only", base, "--", rel.split(sep).join("/")]);
+  return listed.ok && listed.out === "";
+}
+
+/**
+ * The entry `/gate-check` runs for probe #63: the probe, with every
+ * `unshipped_debt` row whose plan was archived on this branch moved into one
+ * notes row. Every other row, and every other kind, is unchanged.
+ */
+export async function runPlanShipCoherenceGate(projectRoot: string): Promise<PlanShipCoherenceReport> {
+  const report = await runPlanShipCoherenceProbe(projectRoot);
+  const awaiting: string[] = [];
+  const violations = report.violations.filter((v) => {
+    if (v.kind !== "unshipped_debt" || !archivedOnBranch(projectRoot, v.file)) return true;
+    awaiting.push(basename(v.file, ".md"));
+    return false;
+  });
+  if (awaiting.length === 0) return report;
+  const notes = [
+    ...report.notes,
+    `awaiting release: ${awaiting.join(", ")} (archived on this branch; /ship-milestone stamps shipped_in)`,
+  ];
   return { violations, notes };
 }

@@ -54,7 +54,7 @@ import { runDisableModelInvocationAllowlistProbe } from "./disable_model_invocat
 import { runKotlinDetektConfiguredProbe } from "./kotlin_detekt_configured.ts";
 import { scanDesignReferences } from "./scan_design_references.ts";
 import { runSpawnPatternAllowlistProbe } from "./spawn_pattern_allowlist.ts";
-import { runPlanShipCoherenceProbe } from "./plan_ship_coherence.ts";
+import { runPlanShipCoherenceGate } from "./plan_ship_coherence.ts";
 import { runDepsResearchResultShapeProbe } from "./deps_research_result_shape.ts";
 import { runDepsResearchDispositionContractProbe } from "./deps_research_disposition_contract.ts";
 import { runSpecWriteNextLineDocProbe } from "./spec_write_next_line_doc.ts";
@@ -163,7 +163,7 @@ export const GATE_PROBES: GateProbeEntry[] = [
   { n: 60, id: "kotlin-detekt-configured", severity: "error", run: runKotlinDetektConfiguredProbe },
   { n: 61, id: "design_references_resolve", severity: "error", run: unresolvedDesignReferences },
   { n: 62, id: "spawn_pattern_allowlist", severity: "error", vacuityNotes: true, run: runSpawnPatternAllowlistProbe },
-  { n: 63, id: "plan_ship_coherence", severity: "error", run: runPlanShipCoherenceProbe },
+  { n: 63, id: "plan_ship_coherence", severity: "error", run: runPlanShipCoherenceGate },
   { n: 64, id: "deps_research_result_shape", severity: "error", run: runDepsResearchResultShapeProbe },
   { n: 65, id: "deps_research_disposition_contract", severity: "error", run: runDepsResearchDispositionContractProbe },
   { n: 66, id: "spec_write_next_line_doc", severity: "error", run: runSpecWriteNextLineDocProbe },
