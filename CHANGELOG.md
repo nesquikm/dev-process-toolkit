@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.18.0] — 2026-12-09 — "Second Wind"
+
+### Fixed
+
+- A new project's first gate check no longer fails on the requirements template (STE-924). The link probe (#23) skips HTML comments, which never render, and the template's example no longer looks like a path to a feature file.
+- Closing a milestone no longer needs a commit on a red gate (STE-925). A plan archived on the current branch, waiting for its release, is now a note from probe #63 instead of an error. A plan that reached the main branch without a release is still an error.
+- A gate receipt now counts when its call is chained after other commands with `&&` or run after a `cd` (STE-926), as long as the shape shows the call ran and printed its own line. Before, the commit and pull-request gates refused those calls and named the wrong cause. A plain call in a Bash call of its own works as before. A hand-written or echoed receipt is still refused, and a receipt that names another checkout is refused with both checkouts named.
+- Test runs in the /tdd forks can no longer leave test processes running (STE-927). The new `bounded-run <seconds> <command…>` wrapper runs a test command under a time limit and ends anything the run left behind, including when the wrapper itself is interrupted. Inside the toolkit's own /tdd forks, a bare test command (`flutter test`, `bun test`, `npm test`, `pytest` and the other common runners) is refused, and the refusal prints the wrapped command to run instead. The main session and your own subagents are not affected.
+- /setup accepts "no user docs and no API docs" on the first answer (STE-928), instead of refusing and asking both questions again.
+- A stage run by an orchestrator now ends by naming the step it continues with, then starts it (STE-929), so a driven worker no longer stops after each stage. This applies only under the driven-run marker; a stage you run yourself still ends with its status block and its offers. The marker is passed only to the stages the orchestrator's chain names and the toolkit calls those stages make. A toolkit skill outside the chain, such as /upgrade or /retro, runs as if you had started it yourself.
+
+Nothing to do on upgrade: no setting or file layout changes. If an agent of yours runs tests inside a /tdd fork, have it use `bounded-run` (the refusal shows the exact command).
+
+Milestone M_29ab3f, a new app's first gates pass and driven runs keep going.
+
+Total test count at release: 31922 tests, 0 failures, 0 errors.
+
 ## [3.17.0] — 2026-12-08 — "Clean Hands"
 
 ### Changed

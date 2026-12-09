@@ -1,10 +1,12 @@
 ---
 milestone: M_29ab3f
-status: active
+status: archived
+archived_at: 2026-12-09T14:21:40Z
 kickoff_branch: null
 frozen_at: null
 migration: none
 codename: Second Wind
+shipped_in: v3.18.0
 ---
 
 # Implementation Plan
@@ -34,19 +36,19 @@ codename: Second Wind
 
 ### Tasks
 
-- [ ] Probe #23 blanks HTML comments; the template example names no path (STE-924)
+- [x] Probe #23 blanks HTML comments; the template example names no path (STE-924)
   verify: `plugins/dev-process-toolkit/tests/m_29ab3f-ste-924-traceability-comments.test.ts` green
-- [ ] Probe #63's gate entry notes a plan archived on this branch (STE-925)
+- [x] Probe #63's gate entry notes a plan archived on this branch (STE-925)
   verify: `plugins/dev-process-toolkit/tests/m_29ab3f-ste-925-archive-window-gate.test.ts` green; STE-574, STE-690 and STE-847 suites unmodified and green
-- [ ] The receipt call is read at any position, and evidence is the receipt file (STE-926)
+- [x] The receipt call is read at any position, and evidence is the receipt file (STE-926)
   verify: `plugins/dev-process-toolkit/tests/m_29ab3f-ste-926-receipt-by-effect.test.ts` green; amended receipt-form pins green
-- [ ] The bounded-run wrapper and the fork guard's test-runner leg (STE-927)
+- [x] The bounded-run wrapper and the fork guard's test-runner leg (STE-927)
   verify: `plugins/dev-process-toolkit/tests/m_29ab3f-ste-927-bounded-run.test.ts` and `plugins/dev-process-toolkit/tests/tdd-fork-test-runs.test.ts` green
-- [ ] /setup step 7d drops the both-false refusal (STE-928)
+- [x] /setup step 7d drops the both-false refusal (STE-928)
   verify: `plugins/dev-process-toolkit/tests/m_29ab3f-ste-928-setup-docs-all-false.test.ts` green
-- [ ] The driven continuation line and the marker-inheritance rule (STE-929)
+- [x] The driven continuation line and the marker-inheritance rule (STE-929)
   verify: `plugins/dev-process-toolkit/tests/m_29ab3f-ste-929-driven-continuation.test.ts` green
-- [ ] One full suite run per PR, then /gate-check
+- [x] One full suite run per PR, then /gate-check
   verify: 0 fail; skip identities equal main's baseline by name
 
 ### PR split

@@ -201,7 +201,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.17.0 — "Clean Hands"** (M_c11bba, forks keep the tree and every fix gets reviewed. A /tdd fork never rewrites the shared tree through git or runs in the background, every fork test run is bounded by a process-group timeout, defect-check plants must change behaviour, /implement reviews its own fixes, and the release writer keeps Unreleased on top and lists its FRs)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.18.0 — "Second Wind"** (M_29ab3f, a new app's first gates pass and driven runs keep going. A new project passes its first gate check, a milestone close commits on a green gate, a gate receipt counts when chained with `&&` or run after a `cd`, /tdd fork test runs go through the `bounded-run` wrapper and leave no processes behind, /setup accepts "no docs" at once, and a driven stage names the step it continues with)
 
 ## Core Philosophy
 
