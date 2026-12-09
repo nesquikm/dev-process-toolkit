@@ -775,7 +775,7 @@ describe("M_85e846 r3 §2 — HIGH-2: an errored or resultless run is not an abs
     // so `announcesGateReceipt` reads it as no run at all — and there the
     // shipped sentence is correct. Without this row, deleting the sentence
     // outright would satisfy §2.
-    const piped = `${genuineRun(BE)} 2>&1 | tail -1`;
+    const piped = `echo "$(${genuineRun(BE)})"`; // Amended by AC-STE-926.1 (M_29ab3f): a piped run is read now; `$(…)` is not
     expect(announcesGateReceipt(piped)).toBe(false);
     const r = await drive(
       [...skillCall("tu1", T0), ...bashCall("b1", piped, LINE.errored)],
@@ -791,7 +791,7 @@ describe("M_85e846 r3 §2 — HIGH-2: an errored or resultless run is not an abs
     // Bijection, in miniature: unread / errored / resultless are three things
     // to fix, and one shared sentence for all three is the defect this whole
     // milestone has now shipped three times.
-    const piped = `${genuineRun(BE)} 2>&1 | tail -1`;
+    const piped = `echo "$(${genuineRun(BE)})"`; // Amended by AC-STE-926.1 (M_29ab3f): a piped run is read now; `$(…)` is not
     const unread = await drive(
       [...skillCall("tu1", T0), ...bashCall("b1", piped, LINE.errored)],
       SID.errored,

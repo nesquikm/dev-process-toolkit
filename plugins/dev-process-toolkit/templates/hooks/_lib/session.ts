@@ -301,6 +301,10 @@ export interface ReceiptAnnouncement {
   line: number;
   /** STE-825 — set on an outcome-verb call that counts for nothing: no result yet, or one that was not read. */
   unread?: "pending" | "unreadable";
+  /** STE-926 — the Bash command whose result carried this line; the receipt leg binds a non-plain one to its target. */
+  command?: string;
+  /** STE-926 — the directory the transcript recorded that command running in, when it recorded one. */
+  cwd?: string;
 }
 
 /**
@@ -848,7 +852,7 @@ function scanSkillCalls(
    * A MAP, not a set, because a run with no result has no result line to name
    * and the CALL's line is the only thing there is to report it by.
    */
-  const minting = new Map<string, { line: number; command: string }>();
+  const minting = new Map<string, { line: number; command: string; cwd?: string }>();
   /** Minting calls something in the transcript answered, however it answered. */
   const resolved = new Set<string>();
   const announcements: ReceiptAnnouncement[] = [];
@@ -864,7 +868,7 @@ function scanSkillCalls(
   // call keeps its first record's line (a later copy only supplies a missing
   // stamp), a mint likewise, and a mint's result is graded once — the first
   // copy decides. The rule lives in `firstCopies`, not here.
-  for (const { block: raw, line: index, at } of firstCopies(lines.map(parseRecord), { topLevel: true })) {
+  for (const { block: raw, record, line: index, at } of firstCopies(lines.map(parseRecord), { topLevel: true })) {
     const block = raw as TranscriptBlock;
     if (
       block.type === "tool_use" &&
@@ -894,7 +898,8 @@ function scanSkillCalls(
         typeof command === "string" &&
         target.announcesReceipts(command)
       ) {
-        minting.set(block.id, { line: index, command });
+        const cwd = (record as { cwd?: unknown } | null)?.cwd; // STE-926: where the call ran, for `.` and `$PWD`
+        minting.set(block.id, { line: index, command, ...(typeof cwd === "string" && cwd.startsWith("/") ? { cwd } : {}) });
       } else if (
         target?.announcesOutcomes !== undefined &&
         target.outcomePrefix !== undefined &&
@@ -958,7 +963,10 @@ function scanSkillCalls(
       // read as a front-door run, so "nothing was read as a run" is false of
       // this session, and only a record says so.
       const found = announcementsIn(resultText(block.content));
-      if (found.length === 1) announcements.push({ ...found[0]!, line: index });
+      if (found.length === 1) {
+        const { command, cwd } = minting.get(block.tool_use_id)!;
+        announcements.push({ ...found[0]!, line: index, command, ...(cwd === undefined ? {} : { cwd }) });
+      }
       else misreads.push({ count: found.length, line: index });
     }
   }

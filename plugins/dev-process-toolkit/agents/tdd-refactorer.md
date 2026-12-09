@@ -39,6 +39,6 @@ notes: hoisted shared validate() helper
 
 **Do not modify tests** — your gate is "tests still pass." If a test seems wrong or brittle, mark `status: failed` and explain in `notes`. The orchestrator surfaces that to the operator.
 
-**Bounded runs.** Run every test command under a process-group timeout, with the Bash call's own timeout set above it, and never in the background (`run_in_background`, a trailing `&` or `nohup`): `docs/tdd-fork-test-runs.md` gives the forms.
+**Bounded runs.** Run every test command under a process-group timeout, with the Bash call's own timeout set above it, and never in the background (`run_in_background`, a trailing `&` or `nohup`): `docs/tdd-fork-test-runs.md` gives the forms, the shipped `bounded-run` wrapper first (wrap the project's test command, never a bare runner).
 
 **Once-at-end batching.** You only run after every AC is GREEN. The single global pass sees cross-AC duplication that per-AC refactor wouldn't catch.

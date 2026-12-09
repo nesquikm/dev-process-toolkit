@@ -168,7 +168,7 @@ describe("dpt#157 — allowed", () => {
     "git worktree add /tmp/x HEAD",
     "echo git stash",
     "git log --grep='git stash'",
-    "bun test tests/a.test.ts",
+    "timeout -k 5 600 bun test tests/a.test.ts", // Amended by AC-STE-927.4 (M_29ab3f): a tdd fork's bare test run is refused now
   ];
   for (const command of readOnly) {
     test(`a DPT fork may run ${JSON.stringify(command)}`, () => {

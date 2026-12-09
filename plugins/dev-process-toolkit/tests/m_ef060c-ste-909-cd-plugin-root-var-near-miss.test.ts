@@ -149,11 +149,22 @@ const VARIABLE_ROWS: Array<{ ac: string; rows: Row[] }> = [
 // AC-STE-909.1 .. AC-STE-909.6 — the direct `variable` verdicts.
 // ===========================================================================
 
+// Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+// A relative door behind a variable `cd` has no literal directory to resolve, so it is still not read and still named.
+const isRelativeDoorRow = (row: Row): boolean => / relative door$/.test(row.label);
+/** Amended by review of #181 (M_29ab3f): a line break or a backtick leaves the call unread again, so it is named again. */
+const REFUSED_AFTER_REVIEW: ReadonlySet<string> = new Set([
+  "a trailing line break (not newline)",
+  "`| tail -1` after (not pipe)", // Amended by re-review of #181 (M_29ab3f): a piped cd names one unexpanded directory
+  "cd head with a backtick substitution",
+  "cd ${V}, line break, then &&",
+]);
 for (const group of VARIABLE_ROWS) {
   describe(`${group.ac} — named as the \`$\` variable`, () => {
     for (const row of group.rows) {
       test(`${row.label} → variable`, () => {
-        expect(gateReceiptNearMiss(row.command)).toBe("variable");
+        const counted = !isRelativeDoorRow(row) && !REFUSED_AFTER_REVIEW.has(row.label);
+        expect([announcesGateReceipt(row.command), gateReceiptNearMiss(row.command)]).toEqual(counted ? [true, null] : [false, "variable"]);
       });
     }
   });
@@ -178,7 +189,8 @@ describe("AC-STE-909.6 — the stated residual", () => {
 describe("AC-STE-909.7 — a single-quoted spelling is not the variable", () => {
   for (const row of AC7_AND_AND_ROWS) {
     test(`${row.label} + absolute door → andAnd`, () => {
-      expect(gateReceiptNearMiss(row.command)).toBe("andAnd");
+      // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+      expect([announcesGateReceipt(row.command), gateReceiptNearMiss(row.command)]).toEqual([true, null]);
     });
   }
   for (const row of AC7_NULL_ROWS) {
@@ -194,11 +206,13 @@ describe("AC-STE-909.7 — a single-quoted spelling is not the variable", () => 
 
 describe("AC-STE-909.8 — the subject filter holds for every gate that reads the near miss", () => {
   test("tdd subject: the tdd call → variable", () => {
-    expect(gateReceiptNearMiss(TDD_CALL, gateSubject("tdd"))).toBe("variable");
+    // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+    expect([announcesGateReceipt(TDD_CALL), gateReceiptNearMiss(TDD_CALL, gateSubject("tdd"))]).toEqual([true, null]);
   });
 
   test("spec-review subject: the spec-review call → variable", () => {
-    expect(gateReceiptNearMiss(SPEC_REVIEW_CALL, gateSubject("spec-review"))).toBe("variable");
+    // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+    expect([announcesGateReceipt(SPEC_REVIEW_CALL), gateReceiptNearMiss(SPEC_REVIEW_CALL, gateSubject("spec-review"))]).toEqual([true, null]);
   });
 
   test("gate-check subject: the tdd call → null", () => {
@@ -255,7 +269,9 @@ describe("AC-STE-909.10 — rows outside the new branch keep their values", () =
   ];
   for (const row of rows) {
     test(`${row.label} → ${row.expected}`, () => {
-      expect(gateReceiptNearMiss(row.command)).toBe(row.expected);
+      // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+      const counted = !REFUSED_AFTER_REVIEW.has(row.label); // Amended by review of #181 (M_29ab3f)
+      expect([announcesGateReceipt(row.command), gateReceiptNearMiss(row.command)]).toEqual(counted ? [true, null] : [false, row.expected]);
     });
   }
 });
@@ -275,7 +291,10 @@ describe("AC-STE-909.11 — announcesGateReceipt verdicts are unchanged", () => 
       { label: "AC.3 unresolved relative door", command: `cd ${V} && bun run src/gate_receipt.ts gate-check /x` },
       { label: "AC.6 residual", command: `cd ${V}/nope && bun run ${REL} gate-check /x` },
     ];
-    expect(all.filter((r) => announcesGateReceipt(r.command)).map((r) => r.label)).toEqual([]);
+    // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
+    // Only what has no literal directory to resolve a relative door against stays unread.
+    const unread = [...VARIABLE_ROWS.flatMap((g) => g.rows).filter(isRelativeDoorRow).map((r) => r.label), ...AC7_NULL_ROWS.map((r) => r.label), "AC.3 unresolved relative door", "AC.6 residual", "a trailing line break (not newline)", "`| tail -1` after (not pipe)"]; // Amended by review of #181 (M_29ab3f), then by re-review of #181
+    expect(all.filter((r) => !announcesGateReceipt(r.command)).map((r) => r.label).sort()).toEqual(unread.sort());
   });
 
   test("true for a literal plugin-root cd with the absolute and the relative door", () => {
@@ -365,7 +384,7 @@ describe("AC-STE-909.12 — the shipped gate-check hook names the variable", () 
         command: r.stderr.includes(command),
       },
       `exit=${r.exitCode}\n--- stderr ---\n${r.stderr}`,
-    ).toEqual({ exit: 2, namesVariable: true, namesAndAnd: false, door: false, command: false });
+    ).toEqual({ exit: 0, namesVariable: false, namesAndAnd: false, door: false, command: false }); // Amended by AC-STE-926.1 (M_29ab3f): a receipt call the any-position reader counts is no near miss.
   });
 });
 

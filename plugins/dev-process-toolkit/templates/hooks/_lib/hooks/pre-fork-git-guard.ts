@@ -7,6 +7,15 @@
 // every DPT fork carries the prefix, and an operator's own agent may share a
 // stem (`code-reviewer`). The main session and the operator's own subagents
 // are never touched. Fail-open on empty or unparseable stdin.
+//
+// STE-927 (dpt#179): a tdd fork's test run must be bounded. A call that runs a
+// known test runner outside `bounded-run`, `timeout -k`, `gtimeout -k` or the
+// STE-917 perl form is refused, with the command wrapped in `bounded-run` as
+// the remedy. A runner under `bounded-run`, `gtimeout` or perl is an argument
+// of that program, so the reader never sees it as an invocation: it passes.
+// `timeout` is a wrapper the reader strips, so its `-k` is checked on the raw
+// command. The runner list is static; an unlisted runner falls to the prose
+// rule in docs/tdd-fork-test-runs.md.
 
 import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -112,6 +121,152 @@ export function refuseCommand(
   return null;
 }
 
+/** The program word's final path segment. */
+function programOf(word: string | undefined): string {
+  return word === undefined ? "" : word.slice(word.lastIndexOf("/") + 1);
+}
+
+const PYTHONS = /^python(?:3(?:\.\d+)?)?$/;
+
+/**
+ * The test runner an argv starts, or null. Package-manager runners (`uv run`,
+ * `poetry run`, `npx`, `pnpm exec`) are read through to the program they run.
+ */
+export function testRunnerOf(argv: readonly string[]): string | null {
+  const prog = programOf(argv[0]);
+  const a1 = argv[1];
+  const a2 = argv[2];
+  if ((prog === "uv" || prog === "poetry" || prog === "pipenv" || prog === "hatch") && a1 === "run") return testRunnerOf(argv.slice(2));
+  if ((prog === "npx" || prog === "bunx") && a1 !== undefined) return testRunnerOf(argv.slice(1));
+  if (prog === "pnpm" && a1 === "exec") return testRunnerOf(argv.slice(2));
+  if (prog === "flutter" && a1 === "test") return "flutter test";
+  if (prog === "fvm" && a1 === "flutter" && a2 === "test") return "fvm flutter test";
+  if (prog === "dart" && a1 === "test") return "dart test";
+  if (prog === "bun" && a1 === "test") return "bun test";
+  if (prog === "bun" && a1 === "run" && a2 === "test") return "bun run test";
+  if (prog === "npm" || prog === "pnpm" || prog === "yarn") {
+    if (a1 === "test" || a1 === "t" || (a1 === "run" && a2 === "test")) return `${prog} test`;
+    if ((prog === "pnpm" || prog === "yarn") && (a1 === "vitest" || a1 === "jest" || a1 === "mocha")) return `${prog} ${a1}`;
+    return null;
+  }
+  if (prog === "jest" || prog === "vitest" || prog === "pytest" || prog === "mocha") return prog;
+  if (PYTHONS.test(prog) && a1 === "-m" && a2 === "pytest") return "python -m pytest";
+  if ((prog === "go" || prog === "cargo" || prog === "mvn") && a1 === "test") return `${prog} test`;
+  if ((prog === "gradle" || prog === "gradlew") && argv.slice(1).includes("test")) return `${prog} test`;
+  if (prog === "make" && argv.slice(1).includes("test")) return "make test";
+  return null;
+}
+
+/**
+ * The command's top-level commands, split at unquoted `&&`, `||`, `;`, `|`, `&`, a newline and
+ * a parenthesis. Quotes and backslashes are honoured, so a `bash -c '…'` body stays one command.
+ */
+export function topLevelCommands(command: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (quote !== null) {
+      cur += c;
+      if (c === "\\" && quote === '"' && i + 1 < command.length) cur += command[++i];
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      quote = c;
+      cur += c;
+      continue;
+    }
+    if (c === "\\" && i + 1 < command.length) {
+      cur += c + command[++i];
+      continue;
+    }
+    // `2>&1`, `>&2` and `&>` are redirections, not a separator.
+    const redirect = c === "&" && (cur.endsWith(">") || command[i + 1] === ">");
+    if (!redirect && (c === "&" || c === "|" || c === ";" || c === "\n" || c === "(" || c === ")")) {
+      if (cur.trim() !== "") out.push(cur.trim());
+      cur = "";
+      if ((c === "&" || c === "|") && command[i + 1] === c) i++;
+      continue;
+    }
+    cur += c;
+  }
+  if (cur.trim() !== "") out.push(cur.trim());
+  return out;
+}
+
+/** `timeout` / `gtimeout` with a `-k` / `--kill-after` before its duration, at the start of one command. */
+const TIMEOUT_K = /^(?:\S*\/)?g?timeout\s+(?:-[^\s]+\s+)*?(?:-k\S*|--kill-after\S*)\s/;
+/** The shipped wrapper, by any path, with a whole-number bound. */
+const BOUNDED_RUN_FORM = /^(?:"[^"]*\/bounded-run"|'[^']*\/bounded-run'|\S*\/bounded-run|bounded-run)\s+\d+\s/;
+
+/** True when one top-level command runs everything in it under a process-group bound. */
+function boundedCommand(segment: string): boolean {
+  const body = segment.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+/, "");
+  if (BOUNDED_RUN_FORM.test(body) || TIMEOUT_K.test(body)) return true;
+  // The STE-917 perl form: a process group, an alarm and a KILL after the grace, read from the
+  // `-e` program itself with its comments taken out, never from the command's other words.
+  if (!/^perl\s/.test(body)) return false;
+  let argv: readonly string[];
+  try {
+    argv = shellInvocations(body, process.cwd())[0]?.argv ?? [];
+  } catch {
+    return false;
+  }
+  const e = argv.findIndex((w, i) => i > 0 && /^-[A-Za-z]*[eE]$/.test(w));
+  const program = e > 0 ? (argv[e + 1] ?? "").replace(/#[^\n]*/g, "") : "";
+  return /\bsetpgrp\b/.test(program) && /\balarm\b/.test(program) && /"KILL"|'KILL'/.test(program);
+}
+
+/** Programs that run their arguments as a command without the reader reading through them. */
+const ARGUMENT_RUNNERS: ReadonlySet<string> = new Set(["perl", "gtimeout", "timeout", "bounded-run"]);
+
+/** The test runner an invocation starts, read through an argument-running program too. */
+function runnerOfInvocation(argv: readonly string[]): string | null {
+  const direct = testRunnerOf(argv);
+  if (direct !== null || !ARGUMENT_RUNNERS.has(programOf(argv[0]))) return direct;
+  for (let i = 1; i < argv.length; i++) {
+    const runner = testRunnerOf(argv.slice(i));
+    if (runner !== null) return runner;
+  }
+  return null;
+}
+
+/**
+ * Why a tdd fork may not run this command as is, or null. Only an unbounded
+ * known test runner is refused; each top-level command needs its own bound.
+ */
+export function unboundedTestRun(
+  command: string,
+  cwd: string,
+  read: (command: string, cwd: string) => ShellInvocation[] = shellInvocations,
+): string | null {
+  for (const segment of topLevelCommands(command)) {
+    let invocations: ShellInvocation[];
+    try {
+      invocations = read(segment, cwd);
+    } catch {
+      continue; // refuseCommand already refuses a command it cannot read
+    }
+    if (boundedCommand(segment)) continue;
+    for (const inv of invocations) {
+      const runner = runnerOfInvocation(inv.argv);
+      if (runner !== null) return runner;
+    }
+  }
+  return null;
+}
+
+/** The remedy's wrapped command: a single command as is, anything compound as one `bash -c` body. */
+export function boundedRemedyCommand(command: string): string {
+  const trimmed = command.trim();
+  if (topLevelCommands(trimmed).length <= 1) return trimmed;
+  return `bash -c '${trimmed.replace(/'/g, "'\\''")}'`;
+}
+
+const BOUNDED_RUN = join(PLUGIN_ROOT, "adapters", "_shared", "bin", "bounded-run");
+
 const GIT_REMEDY =
   "read an old version with `git show <rev>:<path>`, or check it out into a temporary worktree outside the checkout " +
   "(`git worktree add <dir outside the checkout> <rev>`); never stash, reset, checkout, switch, restore or clean in a fork, " +
@@ -140,10 +295,25 @@ if (import.meta.main) {
     process.exit(2);
   }
   const command = typeof input.command === "string" ? input.command : "";
-  const why = refuseCommand(command, typeof payload.cwd === "string" ? payload.cwd : process.cwd());
+  const cwd = typeof payload.cwd === "string" ? payload.cwd : process.cwd();
+  const why = refuseCommand(command, cwd);
   if (why !== null) {
     emitNFR10("Refusing", `${why}; a DPT fork shares the working tree with the session and other forks.`, GIT_REMEDY, skill, HOOK_NAME);
     process.exit(2);
+  }
+  if (stem.startsWith("tdd-")) {
+    const runner = unboundedTestRun(command, cwd);
+    if (runner !== null) {
+      emitNFR10(
+        "Refusing",
+        `\`${runner}\` runs without a process-group bound; a hung test host would outlive the fork as an orphan.`,
+        `run it under the shipped wrapper, with the Bash call's own timeout set above the bound: "${BOUNDED_RUN}" 600 ${boundedRemedyCommand(command)} ` +
+          "(or `timeout -k 5 <s>`, `gtimeout -k 5 <s>`, or the perl form in docs/tdd-fork-test-runs.md).",
+        skill,
+        HOOK_NAME,
+      );
+      process.exit(2);
+    }
   }
   process.exit(0);
 }

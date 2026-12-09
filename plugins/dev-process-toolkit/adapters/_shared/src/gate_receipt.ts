@@ -27,7 +27,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { receiptsDir } from "./dpt_paths";
 import { nfr10Message } from "./dpt_version";
-import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, OWN_PLUGIN_ROOT /* the plugin this front door ships in — the reuse key's `plugin` names its version, not CLAUDE_PLUGIN_ROOT's */, pluginRootVarAt, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
+import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, OWN_PLUGIN_ROOT /* the plugin this front door ships in — the reuse key's `plugin` names its version, not CLAUDE_PLUGIN_ROOT's */, pluginRootVarAt, readInvocations, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
 import { isToolkitManaged } from "./toolkit_managed";
 import { dptGitignorePath, writeDptGitignore } from "./setup/dpt_gitignore";
 import { announceReceipt, oneLine, readSessionReceipts, receiptDigest, writeReceipt } from "./tracker_receipts";
@@ -129,6 +129,8 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
     if (word === undefined || sub === undefined || !isGateSkillName(sub)) continue;
     if (subject !== undefined && gateSubject(sub) !== subject) continue;
     let module = expandPluginRoot(word);
+    // AC-STE-926.4: `bun $X <gate> …` names the door only through a variable: named as one.
+    if (/[$`]/.test(module)) return "variable";
     if (rootCd === undefined) rootCd = cd === null ? pluginRootCdPrefix(command) : null;
     // A relative door behind a `cd` is read against the directory the shell
     // would enter, when it exists, even out of normal form (AC-STE-903.13); a
@@ -272,9 +274,312 @@ function nonPlainNote(subject: string, constructs: readonly string[] | undefined
 /** The gate skill a receipt-announcing command names, or null when it announces nothing. */
 function gateReceiptSubcommand(command: string): GateSkillName | null {
   const run = bunInvocation(command) ?? cdBunInvocation(command);
-  if (run === null || run.module !== OWN_FRONT_DOOR) return null;
-  const subcommand = run.args[0];
-  return subcommand !== undefined && isGateSkillName(subcommand) ? subcommand : null;
+  if (run !== null && run.module === OWN_FRONT_DOOR) {
+    const subcommand = run.args[0];
+    return subcommand !== undefined && isGateSkillName(subcommand) ? subcommand : null;
+  }
+  return receiptCallAnywhere(command);
+}
+
+/**
+ * STE-926 (dpt#165) — the receipt call read wherever it sits in a command: after
+ * `&&`, `;` or `||`, in a pipeline, behind a `cd` of any kind. The evidence is
+ * the EFFECT, not the form: the announced receipt must still sit in the graded
+ * checkout's own session store, hash to the announced digest and name that
+ * checkout (`announcedRoots` and the store read below), so the target word may
+ * be anything (`.`, `"$PWD"`): the receipt says which checkout it covers.
+ *
+ * What stays unread: a `bun` or module word built by an expansion other than
+ * the plugin-root variable (`$X`, a backtick), a call inside a command
+ * substitution (substitutions are not read here, so its output is captured
+ * rather than printed), a segment past the nesting bound, and a command the
+ * reader throws on (fail closed), and any command carrying whitespace other
+ * than space, tab and newline, or a control or format character (STE-791: the
+ * shell and the reader would split it differently). A call whose module is
+ * relative is resolved against the literal directory it runs in, or not at all.
+ */
+function receiptCallAnywhere(command: string): GateSkillName | null {
+  return frontDoorCalls(command)[0]?.skill ?? null;
+}
+
+/** One front-door call the any-position reader found: its gate word, target word and running directory. */
+interface FrontDoorCall {
+  skill: GateSkillName;
+  target: string | undefined;
+  dir: string | null;
+}
+
+/**
+ * STE-926 — the checkouts the front-door calls of a NON-plain command target,
+ * or null for a plain or `cd` form (STE-791), whose result only the call
+ * itself prints into. A target word is resolved against the directory the call
+ * runs in (`cwd`, the transcript's record of it, then any literal `cd`): a
+ * literal path, `.` and other relative paths, `$PWD` and `${PWD}`.
+ * Any other expansion targets nothing that can be named, so it binds nothing.
+ */
+export function receiptTargetRoots(command: string, cwd?: string): Set<string> | null {
+  const plain = bunInvocation(command) ?? cdBunInvocation(command);
+  if (plain !== null && plain.module === OWN_FRONT_DOOR) return null;
+  const roots = new Set<string>();
+  for (const call of frontDoorCalls(command, cwd)) {
+    const word = call.target;
+    if (word === undefined) continue;
+    let dir: string | null;
+    if (word === "$PWD" || word === "${PWD}") dir = call.dir;
+    else if (/[$`]/.test(word)) dir = null;
+    else if (word.startsWith("/")) dir = word;
+    else dir = call.dir === null ? null : resolve(realOrSelf(call.dir), word);
+    if (dir === null) continue;
+    const root = checkoutRootOf(dir);
+    if (root !== null) roots.add(root);
+  }
+  return roots;
+}
+
+/**
+ * Where a call ran when the transcript did not record it: the hook's own cwd need not be the
+ * session shell's, so calls are read under a directory that cannot exist, and a relative door or
+ * target resolves only against a literal `cd` in the command itself.
+ */
+const UNKNOWN_SESSION_CWD = "/dev/null/dpt-unknown-session-cwd";
+
+/**
+ * Review of #181 — the shapes in which a non-plain front-door call is known to have RUN and to
+ * have printed into the result. The receipt store has no authenticity of its own (plain JSON, its
+ * digest its own bytes), so a hand-written file plus an `echo` of its announcement satisfies the
+ * evidence check; what refuses it is the one-line rule, and only when the door's OWN line is in the
+ * same result. So the door call must be:
+ *
+ * - the last top-level command, reached only through `&&` (a non-error result then means every
+ *   predecessor succeeded and the door ran, and the door prints its line on every success);
+ * - spelled with a literal `bun` first word, no assignment prefix and no wrapper;
+ * - unredirected, but for `2>&1` and `2>/dev/null`;
+ * - piped, if at all, only into `head` or `tail`, and then only behind `cd` predecessors (a pipe
+ *   could drop the door's line while a predecessor prints a forged one).
+ *
+ * Each predecessor is a simple command whose first word is literal and is not a shell builtin
+ * or keyword that can end the shell, move its output or change what `bun` means (`exit`, `exec`,
+ * `source`, `eval`, `trap`, `alias`, `export`, `read`, …): an external command cannot make the
+ * shell skip the door and still exit 0. `cd`, `true`, `false`, `echo`, `test`, `pwd` and `:`
+ * are the builtins allowed. A command word is plain characters (no glob, brace, quote or escape),
+ * and `head`/`tail` take a line count only (re-review of #181). No `;`, `||`, `&`, newline, subshell, brace, function, substitution,
+ * here-document or comment anywhere: any of them leaves the call unread (fail closed).
+ */
+interface ReceiptShapeWord {
+  value: string;
+  raw: string;
+  redirect: boolean;
+}
+
+const SAFE_PREDECESSOR_BUILTINS: ReadonlySet<string> = new Set(["cd", "true", "false", "echo", "test", "pwd", ":"]); // `[` is a glob character, never read
+
+/** Every bash and zsh builtin and reserved word (the safe ones aside): none may precede the door. */
+const SHELL_BUILTINS_AND_KEYWORDS: ReadonlySet<string> = new Set([
+  "!", ".", "[[", "]]", "{", "}", "alias", "autoload", "bg", "bind", "bindkey", "break", "builtin", "bye", "caller",
+  "case", "chdir", "command", "compgen", "complete", "compopt", "continue", "coproc", "declare", "dirs", "disable",
+  "disown", "do", "done", "elif", "else", "emulate", "enable", "end", "esac", "eval", "exec", "exit", "export", "fc",
+  "fg", "fi", "float", "for", "foreach", "function", "functions", "getopts", "hash", "help", "history", "if", "in",
+  "integer", "jobs", "kill", "let", "limit", "local", "logout", "mapfile", "noglob", "nocorrect", "popd", "print",
+  "printf", "private", "pushd", "pushln", "r", "read", "readarray", "readonly", "rehash", "repeat", "return", "sched",
+  "select", "set", "setopt", "shift", "shopt", "source", "suspend", "then", "time", "times", "trap", "type", "typeset",
+  "ulimit", "umask", "unalias", "unfunction", "unhash", "unlimit", "unset", "unsetopt", "until", "vared", "wait",
+  "whence", "where", "which", "while", "zcompile", "zle", "zmodload", "zparseopts", "zstyle",
+]);
+
+/** The command's `&&`/`|`-joined simple commands, or null for any other construct (fail closed). */
+function receiptShapeSegments(command: string): Array<{ op: "" | "&&" | "|"; words: ReceiptShapeWord[] }> | null {
+  const segments: Array<{ op: "" | "&&" | "|"; words: ReceiptShapeWord[] }> = [{ op: "", words: [] }];
+  let value = "";
+  let raw = "";
+  let redirect = false;
+  let inWord = false;
+  const endWord = (): boolean => {
+    if (!inWord) return true;
+    const words = segments.at(-1)!.words;
+    if (!redirect && raw === value && (value === "{" || value === "}")) return false;
+    words.push({ value, raw, redirect });
+    value = "";
+    raw = "";
+    redirect = false;
+    inWord = false;
+    return true;
+  };
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    const next = command[i + 1];
+    if (c === " " || c === "\t") {
+      if (!endWord()) return null;
+      continue;
+    }
+    if (c === "\n" || c === ";" || c === "(" || c === ")" || c === "`") return null;
+    if (c === "#" && !inWord) return null;
+    if (c === "&") {
+      if (next === "&") {
+        if (!endWord() || segments.at(-1)!.words.length === 0) return null;
+        segments.push({ op: "&&", words: [] });
+        i++;
+        continue;
+      }
+      if (raw.endsWith(">") || next === ">") {
+        raw += c;
+        redirect = true;
+        inWord = true;
+        continue;
+      }
+      return null; // background
+    }
+    if (c === "|") {
+      if (next === "|" || next === "&") return null;
+      if (!endWord() || segments.at(-1)!.words.length === 0) return null;
+      segments.push({ op: "|", words: [] });
+      continue;
+    }
+    if (c === "<" || c === ">") {
+      if (next === "(" || (c === "<" && next === "<")) return null;
+      raw += c;
+      redirect = true;
+      inWord = true;
+      continue;
+    }
+    inWord = true;
+    if (c === "\\") {
+      if (next === undefined || next === "\n") return null;
+      raw += c + next;
+      value += next;
+      i++;
+      continue;
+    }
+    if (c === "'") {
+      const close = command.indexOf("'", i + 1);
+      if (close < 0) return null;
+      if (/[\r\n]/.test(command.slice(i, close))) return null; // re-review of #181: no line break made inside a word
+      raw += command.slice(i, close + 1);
+      value += command.slice(i + 1, close);
+      i = close;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      for (; j < command.length && command[j] !== '"'; j++) {
+        const d = command[j]!;
+        if (d === "`" || d === "\n" || d === "\r" || (d === "$" && command[j + 1] === "(")) return null;
+        if (d === "\\") j++;
+      }
+      if (j >= command.length) return null;
+      raw += command.slice(i, j + 1);
+      value += command.slice(i + 1, j);
+      i = j;
+      continue;
+    }
+    // Re-review of #181: an unquoted glob or brace expands to words the reader never saw (`{exit,0}`
+    // and `[e]xit` run the `exit` builtin), so none is read.
+    if (c === "*" || c === "?" || c === "[" || c === "{") return null;
+    if (c === "$") {
+      if (next === "(" || next === "'" || next === '"') return null; // a substitution, ANSI-C or locale quoting
+      if (next === "{") {
+        const close = command.indexOf("}", i);
+        if (close < 0) return null;
+        if (!/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(command.slice(i, close + 1))) return null; // `${NAME}` only: no default word, which may run a command
+        raw += command.slice(i, close + 1);
+        value += command.slice(i, close + 1);
+        i = close;
+        continue;
+      }
+    }
+    raw += c;
+    value += c;
+  }
+  if (!endWord()) return null;
+  if (segments.some((seg) => seg.words.length === 0)) return null;
+  return segments;
+}
+
+/** True when a head/tail argument list is a line count and nothing else: `-n N`, `-nN` or `-N`. */
+function countOnly(args: readonly ReceiptShapeWord[]): boolean {
+  const plain = args.every((w) => !w.redirect && w.raw === w.value);
+  if (!plain) return false;
+  const v = args.map((w) => w.value);
+  if (v.length === 0) return true;
+  if (v.length === 1) return /^-n?\d+$/.test(v[0]!);
+  return v.length === 2 && v[0] === "-n" && /^\d+$/.test(v[1]!);
+}
+
+/** The index of the door segment when the command has a shape in which the door's own output reaches the result; null otherwise. */
+function receiptShapeDoorIndex(command: string): { door: number; count: number } | null {
+  const segments = receiptShapeSegments(command);
+  if (segments === null) return null;
+  const firstPipe = segments.findIndex((seg) => seg.op === "|");
+  const door = firstPipe < 0 ? segments.length - 1 : firstPipe - 1;
+  if (door < 0) return null;
+  const literal = (w: ReceiptShapeWord | undefined): w is ReceiptShapeWord =>
+    w !== undefined && !w.redirect && !/[$`=*?]/.test(w.raw) && w.raw === w.value;
+  // Re-review of #181: a command word is plain characters only, and starts with a letter, a digit, `_`,
+  // `.` or `/` (zsh's `-` precommand modifier, `:` aside, which is the null builtin).
+  const commandWord = (w: ReceiptShapeWord | undefined): w is ReceiptShapeWord =>
+    literal(w) && (w.value === ":" || /^[A-Za-z0-9_./][A-Za-z0-9_./+-]*$/.test(w.value));
+  for (let k = 0; k < door; k++) {
+    const head = segments[k]!.words[0];
+    if (!commandWord(head) || segments[k + 1]!.op !== "&&") return null;
+    if (SHELL_BUILTINS_AND_KEYWORDS.has(head.value) && !SAFE_PREDECESSOR_BUILTINS.has(head.value)) return null;
+  }
+  const doorWords = segments[door]!.words;
+  const program = doorWords[0];
+  // Re-review of #181: the literal word `bun` only, as the plain form reads it — a path to "bun" may be any script.
+  if (!literal(program) || program.value !== "bun") return null;
+  if (doorWords.some((w) => w.redirect && w.raw !== "2>&1" && w.raw !== "2>/dev/null")) return null;
+  for (let k = door + 1; k < segments.length; k++) {
+    const [head, ...args] = segments[k]!.words;
+    if (segments[k]!.op !== "|" || !literal(head) || (head.value !== "head" && head.value !== "tail")) return null;
+    if (!countOnly(args)) return null; // re-review of #181: a file operand or any other option prints something else
+  }
+  // A pipe may drop the door's line, so only a `cd` that prints nothing may precede it: one plain
+  // directory word, not `-` (which prints OLDPWD) and not zsh's two-word form (which prints the new one).
+  if (door + 1 < segments.length && segments.slice(0, door).some((seg) => seg.words[0]!.value !== "cd" || seg.words.length !== 2 || seg.words[1]!.redirect || /[$`]/.test(seg.words[1]!.raw) || seg.words[1]!.value === "" || seg.words[1]!.value.startsWith("-"))) return null;
+  return { door, count: segments.length };
+}
+
+function frontDoorCalls(command: string, sessionCwd: string = UNKNOWN_SESSION_CWD): FrontDoorCall[] {
+  // STE-791's rule, newline aside: a character the shell does not split on but the reader may
+  // (U+00A0, `\v`, `\r`, a format character) lets the shell run a word the reader never graded.
+  if (/(?![ \t\n])[\p{White_Space}\p{Cc}\p{Cf}]/u.test(command)) return [];
+  const shape = receiptShapeDoorIndex(command); // review of #181: only a shape whose door ran and printed into the result
+  if (shape === null) return [];
+  let invocations: ReturnType<typeof readInvocations>["invocations"];
+  try {
+    invocations = readInvocations(command, sessionCwd, undefined, {
+      wrappers: true,
+      reservedWords: true,
+      nestedShells: true,
+      substitutions: false,
+    }).invocations;
+  } catch {
+    return [];
+  }
+  // One invocation per shape segment, none wrapped: the door call is the one at the door's index.
+  if (invocations.length !== shape.count || invocations.some((inv) => inv.nestingExceeded || inv.wrappers.length > 0)) return [];
+  const calls: FrontDoorCall[] = [];
+  for (const [index, inv] of invocations.entries()) {
+    const { argv } = inv;
+    if (argv[0] !== "bun") continue; // re-review of #181: the literal word only, as the plain form reads it
+    const at = argv[1] === "run" ? 2 : 1;
+    const word = argv[at];
+    const sub = argv[at + 1];
+    if (word === undefined || sub === undefined) continue;
+    let module = expandPluginRoot(word);
+    if (/[$`]/.test(module)) continue;
+    if (!module.startsWith("/")) {
+      if (inv.dir === null) continue;
+      module = resolve(realOrSelf(inv.dir), module);
+    }
+    if (realpathOr(module) !== OWN_FRONT_DOOR) continue;
+    // A command that also runs the outcome verb stays the outcome reader's: read as a receipt run,
+    // its outcome segment would go unread, and a recorded fail with it (STE-825).
+    if (sub === "outcome") return [];
+    if (!isGateSkillName(sub)) continue;
+    if (index !== shape.door) return []; // a door call anywhere but last: its output is not known to reach the result
+    calls.push({ skill: sub, target: argv[at + 2], dir: inv.dir });
+  }
+  return calls;
 }
 
 /**
@@ -950,6 +1255,7 @@ export type GateEvidenceReason =
   | "announcement-tampered"
   | "announcement-unreadable"
   | "announcement-foreign-store"
+  | "announcement-unbound"
   | "run-announced-many"
   | "run-announced-none"
   | "nothing-announced"
@@ -1112,6 +1418,10 @@ export interface ReceiptAnnouncement {
   line: number;
   /** STE-825 — set on an outcome-verb call that counts for nothing: no result yet, or one that was not read. */
   unread?: "pending" | "unreadable";
+  /** STE-926 — the Bash command whose result carried this line, when the session library recorded it. */
+  command?: string;
+  /** STE-926 — the directory the transcript recorded that command running in. */
+  cwd?: string;
 }
 
 /**
@@ -1165,7 +1475,7 @@ function announcedRoot(path: string, sessionId: string): string | null {
  * bare `continue`s, so the only trace a drop left was the output being shorter
  * than the input, and the caller had nothing to read but `announced.length`.
  */
-type AnnouncementDrop = "tampered" | "unreadable" | "foreign-store";
+type AnnouncementDrop = "tampered" | "unreadable" | "foreign-store" | "unbound";
 
 /** What `announcedRoots` measured: what survived, and why the rest did not. */
 interface AnnouncedReading {
@@ -1208,6 +1518,12 @@ function announcedRoots(
     }
     if (receiptDigest(bytes) !== a.digest) {
       dropped.push({ drop: "tampered", line: a.line, path: a.path });
+      continue;
+    }
+    // STE-926: a line in the result of a non-plain command may have been printed beside the call.
+    const bound = a.command === undefined ? null : receiptTargetRoots(a.command, a.cwd);
+    if (bound !== null && !bound.has(root)) {
+      dropped.push({ drop: "unbound", line: a.line, path: a.path });
       continue;
     }
     kept.push({ root, line: a.line, digest: a.digest, path: resolve(a.path) });
@@ -1569,6 +1885,7 @@ export function gateReceiptEvidence(
   if (drops.has("tampered")) return miss("announcement-tampered", countOf("tampered"));
   if (drops.has("unreadable")) return miss("announcement-unreadable", countOf("unreadable"));
   if (drops.has("foreign-store")) return miss("announcement-foreign-store", countOf("foreign-store"));
+  if (drops.has("unbound")) return miss("announcement-unbound", countOf("unbound"));
   // No announcement reached the filter at all. Upstream, a result read as a
   // front-door run that did not carry exactly one line announced nothing — and
   // that is not the same session as one where no command was read as a run.
@@ -1847,6 +2164,19 @@ const MISS_PROSE: Readonly<
       : `the only receipt a run in this session announced is filed under another ` +
         `session's receipt store, and a receipt kept for another session is not ` +
         `evidence about this one, ${NOTHING_SHOWS}`),
+
+  // STE-926 — the announced receipt names a checkout no front-door call in that
+  // command targets: the line was printed beside the call, not by it.
+  "announcement-unbound": (w) =>
+    UNVOUCHED(w) +
+    ((w.dropCount ?? 1) > 1
+      ? `${w.dropCount} receipts runs in this session announced name a checkout ` +
+        `that no front-door call in their command targets, so those lines were ` +
+        `printed beside the call rather than by it, ${NOTHING_SHOWS}`
+      : `the only receipt a run in this session announced names a checkout that ` +
+        `no front-door call in its command targets, so that line was printed ` +
+        `beside the call rather than by it, ${NOTHING_SHOWS}`) +
+    ` A front-door call in a Bash call of its own, with a literal checkout path, is always read.`,
 
   // A command WAS read as a front-door run; its result carried several
   // announcements, so it announced none of them. Saying "no command was read
