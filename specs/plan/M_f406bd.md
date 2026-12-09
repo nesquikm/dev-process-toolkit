@@ -26,7 +26,7 @@ codename: Loose Ends
 | FR | Title | Tracker |
 |----|-------|---------|
 | STE-930 | A local lock file records no email address | linear:`STE-930` |
-| STE-931 | The skip-baseline refusals name the WIP-commit route, never a stash | linear:`STE-931` |
+| STE-931 | A dirty checkout gets its skip baseline from a clean sibling worktree | linear:`STE-931` |
 | STE-932 | The pytest gate runs through the project's .venv when it has no lockfile | linear:`STE-932` |
 | STE-933 | /setup adopts an existing drive skill instead of scaffolding a second one | linear:`STE-933` |
 
@@ -34,8 +34,8 @@ codename: Loose Ends
 
 - [ ] `claimLock` drops the claimer line, the option and its reader (STE-930)
   verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-930-lock-no-email.test.ts` green
-- [ ] The capture refusal and the foreign-checkout line name the WIP-commit route (STE-931)
-  verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-931-baseline-wip-route.test.ts` green
+- [ ] The capture takes `--for`, the refusals print the sibling route, and a foreign record is replaced (STE-931)
+  verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-931-sibling-capture.test.ts` green
 - [ ] `pytestCommandFor` finds `.venv` and `venv` interpreters (STE-932)
   verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-932-pytest-venv.test.ts` green; `tests/ste-895-pytest-lock-gate.test.ts` unmodified and green
 - [ ] `proposeVerification` lists drive skills and the `dev-up` target, and /setup step 8c offers adoption (STE-933)
