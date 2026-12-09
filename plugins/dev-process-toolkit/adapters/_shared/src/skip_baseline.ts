@@ -595,12 +595,9 @@ export function assertCapturable(projectRoot: string, sha: string): void {
       `skip_baseline: refusing to capture a baseline for ${sha} — HEAD is ${head} but the ` +
         `working tree is not clean: ${offenders.length} path(s) differ from the commit, ` +
         `first ${named.length}: ${named.join(", ")}.`,
-      `set every change aside on a temporary WIP commit, never on the stash — the stash ` +
-        `stack is shared by every worktree of this repository. On your branch, ` +
-        `\`git add -A && git commit -m wip\` (untracked files included — \`git -C ${projectRoot} ` +
-        `status --porcelain\` must be empty), then \`git checkout ${sha}\`, re-run the capture: ` +
-        `\`${captureBaselineCommand(projectRoot)}\`, check your branch out again and undo the ` +
-        `WIP commit with \`git reset --soft HEAD~1 && git restore --staged .\``,
+      `commit or stash every change (untracked files included — \`git -C ${projectRoot} ` +
+        `status --porcelain\` must be empty) and re-run the capture: ` +
+        `\`${captureBaselineCommand(projectRoot)}\``,
     );
   }
 }
@@ -1122,9 +1119,7 @@ function incomparableLine(verdict: SkipVerdict): string {
       );
     case "foreign-checkout":
       return (
-        `${INCOMPARABLE_OPENING}it was captured on a different checkout — a baseline ` +
-        `from another worktree of this repository, or a store copied from one, never ` +
-        `counts here, because each checkout is measured on its own — so the ` +
+        `${INCOMPARABLE_OPENING}it was captured on a different checkout, so the ` +
         `${verdict.current} skip(s) seen here cannot be measured against it; ${REMEASURE_HERE}`
       );
     case "unknown-store-version":

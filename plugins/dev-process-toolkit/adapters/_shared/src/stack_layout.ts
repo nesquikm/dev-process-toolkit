@@ -20,7 +20,7 @@
 // place a path is matched, so emptying an entry's `layout` is a falsifiable
 // mutation that flips exactly that stack's recognition off (AC-STE-547.6).
 
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { STACKS, type Stack } from "./test_count_parser";
@@ -77,6 +77,16 @@ const PYTEST_GATE: GateInvocation = {
   command: ["python3", "-m", "pytest"],
 };
 
+function isExecutableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The pytest command for `projectRoot` (STE-895): `uv run pytest` when a
  * `uv.lock` sits at the root itself, else `poetry run pytest` when a
@@ -89,7 +99,7 @@ export function pytestCommandFor(projectRoot: string): readonly string[] {
   if (existsSync(join(projectRoot, "poetry.lock"))) return ["poetry", "run", "pytest"];
   for (const dir of [".venv", "venv"]) {
     const py = join(projectRoot, dir, "bin", "python");
-    if (existsSync(py)) return [py, "-m", "pytest"];
+    if (isExecutableFile(py)) return [py, "-m", "pytest"];
   }
   return PYTEST_GATE.command;
 }
