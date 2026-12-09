@@ -64,6 +64,20 @@ describe("STE-924 probe #23 skips HTML comments", () => {
     expect(violations[0]!.line).toBe(1);
   });
 
+  test("a `<!--` and `-->` shown as inline code open no comment, so a link between them is read", async () => {
+    const body = ["# R", "use `<!--` to open a comment,", "see [x](frs/NOPE-1.md)", "and `-->` closes it.", ""].join("\n");
+    const root = tree({ "specs/requirements.md": body });
+    const { violations } = await runTraceabilityLinkValidityProbe(root);
+    expect(violations.map((v) => v.line)).toEqual([3]);
+  });
+
+  test("a `<!--` inside a fenced code block opens no comment either", async () => {
+    const body = ["# R", "```html", "<!--", "```", "see [x](frs/NOPE-2.md)", "-->", ""].join("\n");
+    const root = tree({ "specs/requirements.md": body });
+    const { violations } = await runTraceabilityLinkValidityProbe(root);
+    expect(violations.map((v) => v.line)).toEqual([5]);
+  });
+
   test("the template names no frs path, and gate-check row #23 states the comment rule", () => {
     expect(readFileSync(TEMPLATE, "utf-8")).not.toMatch(/frs\/[A-Za-z0-9_-]+\.md/);
     const row = readFileSync(GATE_CHECK, "utf-8").split("\n").find((l) => l.includes("traceability_link_validity"));
