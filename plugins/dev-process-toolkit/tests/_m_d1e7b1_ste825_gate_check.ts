@@ -213,7 +213,7 @@ export const STE_925_EDITS: ReadonlyArray<{ line: number; prefix: string; before
     line: 151,
     prefix: "63. ",
     before: "naming every pending sibling. (STE-369)",
-    after: "naming every pending sibling. An archived plan with neither key whose file is absent from the merge-base of HEAD and the local trunk was archived on this branch: it is one **GATE PASSED WITH NOTES** row `awaiting release: <M> (archived on this branch; /ship-milestone stamps shipped_in)` instead, and any git doubt keeps the failure. (STE-369)",
+    after: "naming every pending sibling. An archived plan with neither key whose file is absent from HEAD's merge-base with the local trunk and with every remote-tracking trunk was archived on this branch: it is one **GATE PASSED WITH NOTES** row `awaiting release: <M> (archived on this branch; /ship-milestone stamps shipped_in)` instead, and any git doubt keeps the failure. (STE-369)",
   },
 ];
 

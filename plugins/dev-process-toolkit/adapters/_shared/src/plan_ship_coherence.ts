@@ -55,6 +55,7 @@ import { UNRELEASED_STAMP, changelogUnversionedAt } from "./active_plan_ship_rea
 import { readDeclaredReleaseFiles, readReleaseMode } from "./release_config";
 // STE-925: the gate entry asks where an unstamped plan's archive move lives.
 import { PROTECTED_TRUNKS } from "./branch_proposal";
+import { resolveTrunkSha } from "./skip_baseline";
 
 const PROBE = "plan_ship_coherence";
 
@@ -516,10 +517,12 @@ export async function runPlanShipCoherenceProbe(
 // debt, so epic close, the resume classifier and /ship-milestone's debt scan
 // read it as before. Only the entry the gate runs for #63 grades where the
 // archive move lives. A plan whose archived file is absent from
-// merge-base(HEAD, trunk) was archived on this branch: it is one notes row.
-// A plan already archived on the trunk is still debt, and every doubt — no
-// git, no local trunk, a path outside the repository, any git error — keeps
-// the violation (fail closed).
+// merge-base(HEAD, trunk), for the local trunk and every remote-tracking
+// trunk, was archived on this branch: it is one notes row. A plan already
+// archived on any trunk is still debt, and every doubt — no git, no local
+// trunk, a path outside the repository, any git error — keeps the violation
+// (fail closed). Not covered: an untracked or ignored archived plan reads as
+// archived on this branch (see STE-925's known limits).
 // ---------------------------------------------------------------------------
 
 function gitLine(cwd: string, args: readonly string[]): { ok: boolean; out: string } {
@@ -528,19 +531,29 @@ function gitLine(cwd: string, args: readonly string[]): { ok: boolean; out: stri
   return { ok: proc.exitCode === 0, out: proc.stdout.toString().trim() };
 }
 
-/** The trunk commit this checkout departed from: the first local PROTECTED_TRUNKS branch's merge-base with HEAD. */
-function trunkBase(cwd: string): string | null {
-  for (const trunk of PROTECTED_TRUNKS) {
-    if (!gitLine(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${trunk}`]).ok) continue;
-    const base = gitLine(cwd, ["merge-base", "HEAD", trunk]);
-    if (base.ok && base.out !== "") return base.out;
+/**
+ * Every trunk commit this checkout may have departed from: the local trunk's merge-base with HEAD
+ * (`resolveTrunkSha`), then each remote-tracking trunk's (`refs/remotes/<remote>/<trunk>`), so a
+ * branch cut from `origin/main` while local `main` lags is graded against what it was cut from.
+ * `null` when there is no local trunk or any lookup fails (fail closed).
+ */
+function trunkBases(cwd: string): string[] | null {
+  const local = resolveTrunkSha(cwd);
+  if (local === null) return null;
+  const refs = gitLine(cwd, ["for-each-ref", "--format=%(refname)", ...PROTECTED_TRUNKS.map((t) => `refs/remotes/*/${t}`)]);
+  if (!refs.ok) return null;
+  const bases = [local];
+  for (const ref of refs.out.split("\n").filter((r) => r !== "")) {
+    const base = gitLine(cwd, ["merge-base", "HEAD", ref]);
+    if (!base.ok || base.out === "") return null;
+    bases.push(base.out);
   }
-  return null;
+  return bases;
 }
 
 /**
- * True only on a definite answer that `file` is absent from the trunk commit
- * this checkout departed from. Any doubt answers false.
+ * True only on a definite answer that `file` is absent from every trunk commit
+ * this checkout may have departed from. Any doubt answers false.
  */
 export function archivedOnBranch(projectRoot: string, file: string): boolean {
   const top = gitLine(projectRoot, ["rev-parse", "--show-toplevel"]);
@@ -555,10 +568,13 @@ export function archivedOnBranch(projectRoot: string, file: string): boolean {
   }
   const rel = relative(root, abs);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return false;
-  const base = trunkBase(projectRoot);
-  if (base === null) return false;
-  const listed = gitLine(root, ["ls-tree", "--name-only", base, "--", rel.split(sep).join("/")]);
-  return listed.ok && listed.out === "";
+  const bases = trunkBases(projectRoot);
+  if (bases === null) return false;
+  const path = rel.split(sep).join("/");
+  return bases.every((base) => {
+    const listed = gitLine(root, ["ls-tree", "--name-only", base, "--", path]);
+    return listed.ok && listed.out === "";
+  });
 }
 
 /**

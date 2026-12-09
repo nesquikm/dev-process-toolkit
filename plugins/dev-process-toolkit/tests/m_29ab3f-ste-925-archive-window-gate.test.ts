@@ -121,6 +121,44 @@ describe("STE-925 probe #63 notes a plan archived on this branch", () => {
     expect((await gate63(root)).violations.map((v) => v.kind)).toEqual(["unshipped_debt"]);
   });
 
+  test("a stale local trunk: a branch cut from origin/main, where the plan was archived, is still unshipped debt", async () => {
+    const upstream = repo();
+    const clone = mkdtempSync(join(tmpdir(), "ste-925-clone-"));
+    dirs.push(clone);
+    git(tmpdir(), "clone", "-q", upstream, clone);
+    archive(upstream); // archived and merged upstream after the clone: local main is now behind
+    git(clone, "fetch", "-q", "origin");
+    git(clone, "checkout", "-q", "-b", "next", "origin/main");
+    const r = await gate63(clone);
+    expect(r.violations.map((v) => v.kind)).toEqual(["unshipped_debt"]);
+    expect(r.notes.some((n) => n.includes("awaiting release"))).toBe(false);
+  });
+
+  test("with a remote trunk present, a plan archived on this branch still passes with a note", async () => {
+    const upstream = repo();
+    const clone = mkdtempSync(join(tmpdir(), "ste-925-clone-"));
+    dirs.push(clone);
+    git(tmpdir(), "clone", "-q", upstream, clone);
+    git(clone, "checkout", "-q", "-b", "feat", "origin/main");
+    archive(clone);
+    const r = await gate63(clone);
+    expect(r.violations).toEqual([]);
+    expect(r.notes.some((n) => n.includes("awaiting release") && n.includes("M1"))).toBe(true);
+  });
+
+  test("fail closed: a remote trunk that shares no history with HEAD keeps the debt", async () => {
+    const root = repo();
+    git(root, "checkout", "-q", "-b", "feat");
+    archive(root);
+    const orphan = spawnSync("git", ["commit-tree", "-m", "orphan", "4b825dc642cb6eb9a060e54bf8d69288fbee4904"], {
+      cwd: root,
+      env: { ...env(), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+      encoding: "utf8",
+    }).stdout.trim();
+    git(root, "update-ref", "refs/remotes/origin/main", orphan);
+    expect((await gate63(root)).violations.map((v) => v.kind)).toEqual(["unshipped_debt"]);
+  });
+
   test("in the window, a malformed stamp is still a corrupt stamp", async () => {
     const root = repo();
     git(root, "checkout", "-q", "-b", "feat");
