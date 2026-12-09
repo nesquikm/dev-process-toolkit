@@ -32,7 +32,7 @@
 // newly introduced; folding it into the first would silently downgrade a
 // readable-report stack to a count-only comparison and say nothing.
 
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 
 import { detectGate } from "./capture_skip_baseline";
 import { tableGateRefusal } from "./stack_layout";
@@ -204,7 +204,17 @@ if (import.meta.main) {
     // The example is the detected gate as one `{ stack, command }` entry, in JSON flow
     // form, which is valid YAML: a value the settings loader accepts as written.
     if (!deriveRunCounts(captured).ok) {
-      const example = JSON.stringify([{ stack: gate.stack, command: gate.command }]);
+      const example = JSON.stringify([
+        {
+          stack: gate.stack,
+          // Only the printed example is relative: an interpreter inside the project reads as a path from the root.
+          command: gate.command.map((arg, i) => {
+            if (i !== 0) return arg;
+            const rel = relative(resolve(projectRoot), arg);
+            return rel !== "" && !rel.startsWith("..") && resolve(arg) === arg ? rel : arg;
+          }),
+        },
+      ]);
       console.log(
         "gate_capture: to fix, declare the gate in specs/settings.yaml " +
           `verification.test_commands, one { stack, command } entry per runner, whose command is an argv that prints the runner's summary line; the example that follows is the entry's shape, not a drop-in — e.g. test_commands: ${example}`,

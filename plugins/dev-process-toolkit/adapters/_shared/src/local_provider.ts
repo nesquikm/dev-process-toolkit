@@ -25,7 +25,6 @@ export interface LocalProviderOptions {
   specsDir?: string;
   locksDir?: string;
   now?: () => string;
-  gitUserEmail?: string;
   /**
    * Skip `git fetch --all` before remote-branch lock scan. Mirrors the
    * DPT_SKIP_FETCH=1 env var (AC-46.7, NFR-16). When true, only local
@@ -223,7 +222,6 @@ export class LocalProvider implements Provider, IdentityMinter {
   private readonly specsDir: string;
   private readonly locksDir: string;
   private readonly now: () => string;
-  private readonly gitUserEmail: string;
   private readonly skipFetch: boolean;
 
   constructor(options: LocalProviderOptions) {
@@ -234,7 +232,6 @@ export class LocalProvider implements Provider, IdentityMinter {
     // every lock path below is built from `this.locksDir`, never a literal.
     this.locksDir = options.locksDir ?? dptLocksDir(options.repoRoot);
     this.now = options.now ?? (() => new Date().toISOString());
-    this.gitUserEmail = options.gitUserEmail ?? "";
     this.skipFetch = options.skipFetch ?? process.env["DPT_SKIP_FETCH"] === "1";
   }
 
@@ -352,8 +349,7 @@ export class LocalProvider implements Provider, IdentityMinter {
     // is written, staged or committed, so there is nothing to roll back.
     assertLockSubjectWithinCap(subject);
     mkdirSync(this.locksDir, { recursive: true });
-    const claimer = this.gitUserEmail || (await this.readGitUserEmail());
-    const content = `ulid: ${id}\nbranch: ${branch}\nclaimed_at: ${this.now()}\nclaimer: ${claimer}\n`;
+    const content = `ulid: ${id}\nbranch: ${branch}\nclaimed_at: ${this.now()}\n`;
     writeFileSync(lockPath, content);
     // AC-STE-461.4 — the write, the stage and the commit are ONE unit. Any
     // rejection of the commit (a downstream `pre-commit` hook, a stricter
@@ -570,15 +566,6 @@ export class LocalProvider implements Provider, IdentityMinter {
       throw new TypeError(`LocalProvider.filenameFor: spec.frontmatter.id must be a string, got ${typeof id}`);
     }
     return `${id.slice(23, 29)}.md`;
-  }
-
-  private async readGitUserEmail(): Promise<string> {
-    try {
-      const out = await $`git config user.email`.cwd(this.repoRoot).quiet().text();
-      return out.trim();
-    } catch {
-      return "";
-    }
   }
 
   /**

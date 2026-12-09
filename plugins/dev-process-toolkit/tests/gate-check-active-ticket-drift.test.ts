@@ -171,7 +171,7 @@ describe("AC-STE-87.2 — STE-28 already-ours shape tolerated", () => {
 
 describe("AC-STE-87.4(e) — mode: none skip", () => {
   test("LocalProvider.getTicketStatus returns local-no-tracker sentinel; probe skips", async () => {
-    const lp = new LocalProvider({ repoRoot: pluginRoot, gitUserEmail: "t@e" });
+    const lp = new LocalProvider({ repoRoot: pluginRoot });
     const result = await lp.getTicketStatus("STE-87");
     // Sentinel value tells the probe runner to short-circuit without
     // comparing against in_progress/currentUser.
@@ -195,7 +195,7 @@ describe("AC-STE-139.5 — active-ticket-drift runs clean on this repo's baselin
     // treats as a vacuous pass. We exercise the sentinel here so the baseline
     // contract stays locked (full tracker-mode probe is exercised at gate time
     // when MCP is wired).
-    const lp = new LocalProvider({ repoRoot: pluginRoot, gitUserEmail: "test@example.com" });
+    const lp = new LocalProvider({ repoRoot: pluginRoot });
     const result = await lp.getTicketStatus("STE-139");
     expect(result.status).toBe("local-no-tracker");
   });

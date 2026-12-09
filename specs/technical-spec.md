@@ -302,7 +302,6 @@ Archived FRs live at `specs/frs/archive/<stem>.md` with the same mode-conditiona
 ulid: fr_01HZ7XJFKPXYZ123ABCDEF
 branch: feat/m<n>-<slug>
 claimed_at: 2026-04-21T10:30:00Z
-claimer: user@example.com                # git user.email (advisory)
 ```
 
 Committed to the branch. Cross-branch visibility via `git fetch --all` + `git ls-tree -r <remote-branch> -- .dpt/locks/<ulid>` walked over every remote tip (AC-46.2). `ls-tree` rather than `--contains` because git has no command that asks which branches contain a given *path* — `--contains` takes a commit, not a path.
