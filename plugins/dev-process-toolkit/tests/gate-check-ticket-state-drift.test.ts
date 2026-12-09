@@ -54,13 +54,13 @@ describe("AC-STE-54.3 — /gate-check ticket-state drift check prose", () => {
 
 describe("AC-STE-54.4 — LocalProvider.getTicketStatus sentinel", () => {
   test("LocalProvider.getTicketStatus returns { status: 'local-no-tracker' }", async () => {
-    const lp = new LocalProvider({ repoRoot: pluginRoot, gitUserEmail: "test@example.com" });
+    const lp = new LocalProvider({ repoRoot: pluginRoot });
     const result = await lp.getTicketStatus("LIN-1234");
     expect(result).toEqual({ status: "local-no-tracker" });
   });
 
   test("LocalProvider.getTicketStatus does not touch the filesystem or git", async () => {
-    const lp = new LocalProvider({ repoRoot: "/nonexistent/path/that/does/not/exist", gitUserEmail: "t@e" });
+    const lp = new LocalProvider({ repoRoot: "/nonexistent/path/that/does/not/exist" });
     // Sentinel return must not depend on repoRoot existing — it is a pure
     // capability advertisement.
     const result = await lp.getTicketStatus("STE-99");
@@ -127,7 +127,7 @@ describe("AC-STE-139.5 — ticket-state-drift runs clean on this repo's baseline
     // The probe walks archived FRs and calls Provider.getTicketStatus. In mode: none
     // LocalProvider returns the `local-no-tracker` sentinel which the probe treats
     // as a vacuous pass. Self-check exercises the sentinel for the baseline lock.
-    const lp = new LocalProvider({ repoRoot: pluginRoot, gitUserEmail: "test@example.com" });
+    const lp = new LocalProvider({ repoRoot: pluginRoot });
     const result = await lp.getTicketStatus("STE-53");
     expect(result.status).toBe("local-no-tracker");
   });
