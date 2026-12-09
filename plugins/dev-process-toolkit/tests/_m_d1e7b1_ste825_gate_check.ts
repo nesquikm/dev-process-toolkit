@@ -172,9 +172,34 @@ export function undoSte923(text: string): string {
   return lines.join("\n");
 }
 
-/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35); Amended by AC-STE-923.4 (M_c11bba) */
+/**
+ * STE-924 (M_29ab3f) — probe #23's entry gains one clause: references inside HTML comments are
+ * not read. One in-place insertion on the entry line, as exact bytes; nothing else in the file
+ * moves. Amended by AC-STE-924.4 (M_29ab3f)
+ */
+export const STE_924_EDITS: ReadonlyArray<{ line: number; prefix: string; before: string; after: string }> = [
+  {
+    line: 79,
+    prefix: "23. ",
+    before: "OR `specs/frs/archive/<id>.md`. Broken link",
+    after: "OR `specs/frs/archive/<id>.md`; references inside HTML comments are not read. Broken link",
+  },
+];
+
+/** The file with the STE-924 insertion taken out, or the input unchanged if it is not byte-for-byte in place. Amended by AC-STE-924.4 (M_29ab3f) */
+export function undoSte924(text: string): string {
+  const lines = text.split("\n");
+  for (const e of STE_924_EDITS) {
+    const line = lines[e.line - 1];
+    if (line === undefined || !line.startsWith(e.prefix) || line.split(e.after).length !== 2) return text;
+  }
+  for (const e of STE_924_EDITS) lines[e.line - 1] = lines[e.line - 1]!.replace(e.after, e.before);
+  return lines.join("\n");
+}
+
+/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35); Amended by AC-STE-923.4 (M_c11bba); Amended by AC-STE-924.4 (M_29ab3f) */
 export function undoGateCheckM_d1e7b1(text: string): string {
-  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(undoSte898(undoSte923(text)))))));
+  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(undoSte898(undoSte923(undoSte924(text))))))));
 }
 
 /** Where a pre-M_d1e7b1 1-based line of gate-check/SKILL.md sits now (both insertions). */

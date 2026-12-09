@@ -63,7 +63,7 @@
 
   What does NOT belong here: any requirement scoped to one feature, even
   if cross-cutting in spirit (e.g., "search must support typo-tolerance"
-  belongs in `specs/frs/search.md`).
+  belongs in the search feature's own FR file).
 -->
 
 ## 3. Non-Functional Requirements

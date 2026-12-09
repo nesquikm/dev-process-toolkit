@@ -5,6 +5,12 @@
 // file under `specs/frs/<id>.md` OR `specs/frs/archive/<id>.md`.
 // Catches broken-link drift that /spec-archive's rewrite step is meant
 // to prevent.
+//
+// STE-924: HTML comments are blanked before matching. A comment does not
+// render, so it holds no link — and the requirements template's own guidance
+// comment names an example FR path that failed every fresh project's first
+// gate. Blanking keeps newlines, so a reported line number stays the real one.
+// Amended by AC-STE-924.1 (M_29ab3f)
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -37,6 +43,11 @@ function listActivePlans(root: string): string[] {
   }
 }
 
+/** Replace every `<!-- … -->` span's non-newline characters with spaces. Amended by AC-STE-924.1 (M_29ab3f) */
+export function blankHtmlComments(content: string): string {
+  return content.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, " "));
+}
+
 function buildMessage(reason: string, file: string, frId: string): string {
   return [
     `traceability_link_validity: ${reason}`,
@@ -57,7 +68,7 @@ function scanFile(absPath: string, projectRoot: string): TraceabilityLinkViolati
     return [];
   }
   const violations: TraceabilityLinkViolation[] = [];
-  const lines = content.split("\n");
+  const lines = blankHtmlComments(content).split("\n"); // Amended by AC-STE-924.1 (M_29ab3f)
   const rel = relative(projectRoot, absPath);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
