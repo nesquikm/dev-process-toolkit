@@ -13,7 +13,7 @@ codename: Loose Ends
 
 **Goal:** A local lock commits no email address, the skip-baseline refusals never send anyone to the shared stash, and a pytest project with a plain virtual environment gets counted gate runs.
 
-**Prerequisites:** v3.17.0 on main (b63a28d7).
+**Prerequisites:** v3.18.0 on main (75956258).
 
 **Release target:** a patch after M_29ab3f's v3.18.0. All FRs so far are Fixed. Verify against `CHANGELOG.md` before the release.
 
@@ -42,7 +42,8 @@ codename: Loose Ends
 
 ### PR split
 
-1. The spec commit, STE-930, STE-931 and STE-932.
+1. The spec commits, STE-930 and STE-932 (dpt#185).
+2. STE-931, after its route is redesigned: the review of dpt#185 found that the printed WIP-commit route cannot be followed under the toolkit's own commit hooks.
 
 ### Dependency graph
 
