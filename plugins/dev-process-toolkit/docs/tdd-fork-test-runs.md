@@ -13,7 +13,7 @@ This covers every test run a fork makes:
 
 Each one runs under one outer bound of `<s>` seconds. Use the shipped wrapper first; the three forms after it are accepted too:
 
-- `"${CLAUDE_PLUGIN_ROOT}/adapters/_shared/bin/bounded-run" <s> <test command>` — the STE-917 perl form below as a shipped executable. It also ends every process still in the run's group after a runner that exits on its own, and prints `bounded-run: reaped <n> leftover process(es)` on stderr when it did. Wrap the project's own test command (its Key Commands entry), not a runner called by hand.
+- `"${CLAUDE_PLUGIN_ROOT}/adapters/_shared/bin/bounded-run" <s> <test command>` — the STE-917 perl form below as a shipped executable. It also ends every process still in the run's group after a runner that exits on its own, and prints `bounded-run: reaped <n> leftover process(es)` on stderr when it did. Wrap the project's own test command (its Key Commands entry), not a runner called by hand. TERM, INT or HUP sent to the wrapper itself ends the whole group the same way, so an interrupted call leaves no orphan.
 - `perl -e '$t=shift; $p=fork; if(!$p){setpgrp; exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "TERM",-$p; for(1..50){select undef,undef,undef,.1; waitpid $p,1; kill(0,-$p) or exit 124} kill "KILL",-$p; exit 137}; alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' <s>`
 - `timeout -k 5 <s>`
 - `gtimeout -k 5 <s>`

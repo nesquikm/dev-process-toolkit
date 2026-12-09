@@ -226,3 +226,86 @@ describe("STE-927 the docs point at the wrapper", () => {
     expect(existsSync(scratch())).toBe(true);
   });
 });
+
+// ===========================================================================
+// Review of #181: the wrapper ends its group when it is itself signalled, the
+// remedy wraps a compound command whole, and the bound is read per command.
+// ===========================================================================
+
+describe("STE-927 bounded-run ends its group when it is signalled itself (review of #181)", () => {
+  for (const [sig, num] of [["TERM", 15], ["INT", 2], ["HUP", 1]] as const) {
+    test(`${sig} to the wrapper: exit ${128 + num}, and no process of the test run survives`, async () => {
+      const marker = `ste927-sig${sig}-${process.pid}-${Date.now()}`;
+      try {
+        const proc = Bun.spawn([WRAPPER, "60", "sh", "-c", `(exec -a ${marker}-a sleep 301) & (exec -a ${marker}-b sleep 302) & wait`], {
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const t0 = Date.now();
+        while (!alive(`${marker}-b`) && Date.now() - t0 < 5000) await Bun.sleep(50);
+        expect(alive(`${marker}-a`)).toBe(true);
+        proc.kill(sig === "TERM" ? "SIGTERM" : sig === "INT" ? "SIGINT" : "SIGHUP");
+        expect(await proc.exited).toBe(128 + num);
+        await Bun.sleep(200);
+        expect({ a: alive(`${marker}-a`), b: alive(`${marker}-b`) }).toEqual({ a: false, b: false });
+      } finally {
+        sweep(marker);
+      }
+    }, 30_000);
+  }
+});
+
+describe("STE-927 the guard's remedy and per-command bound (review of #181)", () => {
+  test("a compound command's remedy wraps the whole command in bash -c", () => {
+    const r = guard("cd app && flutter test", FORK);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain(`600 bash -c 'cd app && flutter test'`);
+  });
+
+  test("a single quote inside a compound command is escaped in the remedy", () => {
+    const r = guard("cd app && flutter test --name 'a b' | tail -5", FORK);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain(`600 bash -c 'cd app && flutter test --name '\\''a b'\\'' | tail -5'`);
+  });
+
+  test("a simple command's remedy stays the command itself", () => {
+    const r = guard("flutter test test/a_test.dart", FORK);
+    expect(r.stderr).toContain("600 flutter test test/a_test.dart");
+    expect(r.stderr).not.toContain("bash -c");
+  });
+
+  test("the remedy it prints is itself allowed", () => {
+    expect(guard(`"${WRAPPER}" 600 bash -c 'cd app && flutter test'`, FORK).code).toBe(0);
+  });
+
+  const refused = [
+    "timeout -k 5 1 true && timeout 600 bun test",
+    "perl -e 'exec @ARGV' bun test",
+    "gtimeout 60 bun test",
+    "bun run test",
+    "pnpm vitest run",
+    "yarn vitest",
+    "pnpm jest",
+    "bash -c 'flutter test'",
+  ];
+  for (const command of refused) {
+    test(`refused: ${command}`, () => {
+      expect(guard(command, FORK).code).toBe(2);
+    });
+  }
+
+  const allowed = [
+    "timeout -k 5 600 bun test && echo done",
+    "make lint && timeout -k 5 600 flutter test",
+    "gtimeout -k 5 600 bun test",
+    `${WRAPPER} 600 bash -c 'cd app && flutter test'`,
+    "bun run lint",
+    "pnpm run build",
+  ];
+  for (const command of allowed) {
+    test(`allowed: ${command.slice(0, 60)}`, () => {
+      expect(guard(command, FORK).code).toBe(0);
+    });
+  }
+});
+

@@ -143,8 +143,10 @@ export function testRunnerOf(argv: readonly string[]): string | null {
   if (prog === "fvm" && a1 === "flutter" && a2 === "test") return "fvm flutter test";
   if (prog === "dart" && a1 === "test") return "dart test";
   if (prog === "bun" && a1 === "test") return "bun test";
+  if (prog === "bun" && a1 === "run" && a2 === "test") return "bun run test";
   if (prog === "npm" || prog === "pnpm" || prog === "yarn") {
     if (a1 === "test" || a1 === "t" || (a1 === "run" && a2 === "test")) return `${prog} test`;
+    if ((prog === "pnpm" || prog === "yarn") && (a1 === "vitest" || a1 === "jest" || a1 === "mocha")) return `${prog} ${a1}`;
     return null;
   }
   if (prog === "jest" || prog === "vitest" || prog === "pytest" || prog === "mocha") return prog;
@@ -155,31 +157,102 @@ export function testRunnerOf(argv: readonly string[]): string | null {
   return null;
 }
 
-/** `timeout` with a `-k` / `--kill-after` before its duration, somewhere in the raw command. */
-const TIMEOUT_K = /(?:^|[\s;&|(])timeout\s+(?:-[^\s]+\s+)*?(?:-k\S*|--kill-after\S*)\s/;
+/**
+ * The command's top-level commands, split at unquoted `&&`, `||`, `;`, `|`, `&`, a newline and
+ * a parenthesis. Quotes and backslashes are honoured, so a `bash -c '…'` body stays one command.
+ */
+export function topLevelCommands(command: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (quote !== null) {
+      cur += c;
+      if (c === "\\" && quote === '"' && i + 1 < command.length) cur += command[++i];
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      quote = c;
+      cur += c;
+      continue;
+    }
+    if (c === "\\" && i + 1 < command.length) {
+      cur += c + command[++i];
+      continue;
+    }
+    // `2>&1`, `>&2` and `&>` are redirections, not a separator.
+    const redirect = c === "&" && (cur.endsWith(">") || command[i + 1] === ">");
+    if (!redirect && (c === "&" || c === "|" || c === ";" || c === "\n" || c === "(" || c === ")")) {
+      if (cur.trim() !== "") out.push(cur.trim());
+      cur = "";
+      if ((c === "&" || c === "|") && command[i + 1] === c) i++;
+      continue;
+    }
+    cur += c;
+  }
+  if (cur.trim() !== "") out.push(cur.trim());
+  return out;
+}
+
+/** `timeout` / `gtimeout` with a `-k` / `--kill-after` before its duration, at the start of one command. */
+const TIMEOUT_K = /^(?:\S*\/)?g?timeout\s+(?:-[^\s]+\s+)*?(?:-k\S*|--kill-after\S*)\s/;
+/** The shipped wrapper, by any path, with a whole-number bound. */
+const BOUNDED_RUN_FORM = /^(?:"[^"]*\/bounded-run"|'[^']*\/bounded-run'|\S*\/bounded-run|bounded-run)\s+\d+\s/;
+
+/** True when one top-level command runs everything in it under a process-group bound. */
+function boundedCommand(segment: string): boolean {
+  const body = segment.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+/, "");
+  if (BOUNDED_RUN_FORM.test(body) || TIMEOUT_K.test(body)) return true;
+  // The STE-917 perl form: a process group, an alarm and a KILL after the grace.
+  return /^perl\s/.test(body) && /setpgrp/.test(body) && /alarm/.test(body) && /"KILL"/.test(body);
+}
+
+/** Programs that run their arguments as a command without the reader reading through them. */
+const ARGUMENT_RUNNERS: ReadonlySet<string> = new Set(["perl", "gtimeout", "timeout", "bounded-run"]);
+
+/** The test runner an invocation starts, read through an argument-running program too. */
+function runnerOfInvocation(argv: readonly string[]): string | null {
+  const direct = testRunnerOf(argv);
+  if (direct !== null || !ARGUMENT_RUNNERS.has(programOf(argv[0]))) return direct;
+  for (let i = 1; i < argv.length; i++) {
+    const runner = testRunnerOf(argv.slice(i));
+    if (runner !== null) return runner;
+  }
+  return null;
+}
 
 /**
  * Why a tdd fork may not run this command as is, or null. Only an unbounded
- * known test runner is refused.
+ * known test runner is refused; each top-level command needs its own bound.
  */
 export function unboundedTestRun(
   command: string,
   cwd: string,
   read: (command: string, cwd: string) => ShellInvocation[] = shellInvocations,
 ): string | null {
-  let invocations: ShellInvocation[];
-  try {
-    invocations = read(command, cwd);
-  } catch {
-    return null; // refuseCommand already refuses a command it cannot read
-  }
-  for (const inv of invocations) {
-    const runner = testRunnerOf(inv.argv);
-    if (runner === null) continue;
-    if (inv.wrappers.includes("timeout") && TIMEOUT_K.test(command)) continue;
-    return runner;
+  for (const segment of topLevelCommands(command)) {
+    let invocations: ShellInvocation[];
+    try {
+      invocations = read(segment, cwd);
+    } catch {
+      continue; // refuseCommand already refuses a command it cannot read
+    }
+    if (boundedCommand(segment)) continue;
+    for (const inv of invocations) {
+      const runner = runnerOfInvocation(inv.argv);
+      if (runner !== null) return runner;
+    }
   }
   return null;
+}
+
+/** The remedy's wrapped command: a single command as is, anything compound as one `bash -c` body. */
+export function boundedRemedyCommand(command: string): string {
+  const trimmed = command.trim();
+  if (topLevelCommands(trimmed).length <= 1) return trimmed;
+  return `bash -c '${trimmed.replace(/'/g, "'\\''")}'`;
 }
 
 const BOUNDED_RUN = join(PLUGIN_ROOT, "adapters", "_shared", "bin", "bounded-run");
@@ -224,7 +297,7 @@ if (import.meta.main) {
       emitNFR10(
         "Refusing",
         `\`${runner}\` runs without a process-group bound; a hung test host would outlive the fork as an orphan.`,
-        `run it under the shipped wrapper, with the Bash call's own timeout set above the bound: "${BOUNDED_RUN}" 600 ${command} ` +
+        `run it under the shipped wrapper, with the Bash call's own timeout set above the bound: "${BOUNDED_RUN}" 600 ${boundedRemedyCommand(command)} ` +
           "(or `timeout -k 5 <s>`, `gtimeout -k 5 <s>`, or the perl form in docs/tdd-fork-test-runs.md).",
         skill,
         HOOK_NAME,
