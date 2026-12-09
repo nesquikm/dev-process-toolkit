@@ -205,8 +205,18 @@ const BOUNDED_RUN_FORM = /^(?:"[^"]*\/bounded-run"|'[^']*\/bounded-run'|\S*\/bou
 function boundedCommand(segment: string): boolean {
   const body = segment.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+/, "");
   if (BOUNDED_RUN_FORM.test(body) || TIMEOUT_K.test(body)) return true;
-  // The STE-917 perl form: a process group, an alarm and a KILL after the grace.
-  return /^perl\s/.test(body) && /setpgrp/.test(body) && /alarm/.test(body) && /"KILL"/.test(body);
+  // The STE-917 perl form: a process group, an alarm and a KILL after the grace, read from the
+  // `-e` program itself with its comments taken out, never from the command's other words.
+  if (!/^perl\s/.test(body)) return false;
+  let argv: readonly string[];
+  try {
+    argv = shellInvocations(body, process.cwd())[0]?.argv ?? [];
+  } catch {
+    return false;
+  }
+  const e = argv.findIndex((w, i) => i > 0 && /^-[A-Za-z]*[eE]$/.test(w));
+  const program = e > 0 ? (argv[e + 1] ?? "").replace(/#[^\n]*/g, "") : "";
+  return /\bsetpgrp\b/.test(program) && /\balarm\b/.test(program) && /"KILL"|'KILL'/.test(program);
 }
 
 /** Programs that run their arguments as a command without the reader reading through them. */

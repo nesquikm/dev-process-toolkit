@@ -18,11 +18,15 @@ if [ "$#" -lt 2 ] || ! [[ "$1" =~ ^[0-9]+$ ]] || [ "$1" -lt 1 ]; then
   exit 2
 fi
 exec perl -e '
-  use strict; use warnings;
+  use strict; use warnings; use POSIX ();
   my $t = shift @ARGV;
+  # TERM, INT and HUP stay blocked from before the fork until the handlers below are in place, so a
+  # signal in between is held, not lost with the runner orphaned; the child unblocks before exec.
+  my $mask = POSIX::SigSet->new(POSIX::SIGTERM(), POSIX::SIGINT(), POSIX::SIGHUP());
+  POSIX::sigprocmask(POSIX::SIG_BLOCK(), $mask);
   my $p = fork;
   die "bounded-run: fork failed: $!\n" unless defined $p;
-  if (!$p) { setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127 }
+  if (!$p) { setpgrp(0, 0); POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), $mask); exec { $ARGV[0] } @ARGV or exit 127 }
   sub group_alive { kill(0, -$p) }
   sub end_group {
     kill "TERM", -$p;
@@ -35,6 +39,7 @@ exec perl -e '
   # the wrapper passes TERM, INT and HUP on to the whole group and exits as the signal would.
   my %num = (TERM => 15, INT => 2, HUP => 1);
   for my $s (keys %num) { $SIG{$s} = sub { end_group(); exit 128 + $num{$s} } }
+  POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), $mask);
   alarm $t;
   waitpid $p, 0;
   my $st = $?;

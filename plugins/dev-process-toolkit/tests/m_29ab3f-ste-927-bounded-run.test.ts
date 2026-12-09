@@ -309,3 +309,26 @@ describe("STE-927 the guard's remedy and per-command bound (review of #181)", ()
   }
 });
 
+
+describe("STE-927 re-review of #181", () => {
+  test("the perl form is read from the perl program, not from a comment in it", () => {
+    const viaComment = `perl -e 'exec @ARGV # setpgrp alarm "KILL"' bun test`;
+    expect(guard(viaComment, FORK).code).toBe(2);
+    expect(guard(`perl -e 'exec @ARGV' bun test # setpgrp alarm "KILL"`, FORK).code).toBe(2);
+    expect(guard(`perl -e 'exec @ARGV' -- 'setpgrp alarm "KILL"' bun test`, FORK).code).toBe(2);
+  });
+
+  test("bounded-run blocks TERM, INT and HUP from before the fork until its handlers are in place", () => {
+    const script = readFileSync(join(import.meta.dir, "..", "adapters", "_shared", "bin", "bounded-run"), "utf-8");
+    const block = script.indexOf("SIG_BLOCK");
+    const fork = script.indexOf("my $p = fork");
+    const handlers = script.indexOf("for my $s (keys %num)");
+    const unblockParent = script.lastIndexOf("SIG_UNBLOCK");
+    expect(block).toBeGreaterThan(-1);
+    expect(block).toBeLessThan(fork);
+    expect(handlers).toBeLessThan(unblockParent);
+    // The child unblocks before exec, so the runner starts with the caller's signal mask.
+    const childLine = script.split("\n").find((l) => l.includes("if (!$p)")) ?? "";
+    expect(childLine).toMatch(/SIG_UNBLOCK[^]*exec/);
+  });
+});
