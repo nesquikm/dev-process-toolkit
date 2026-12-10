@@ -72,7 +72,7 @@ function gitSubcommand(argv: readonly string[]): { sub: string | undefined; rest
 /**
  * Review r5 of dpt#207 (STE-940): a fork may change a worktree only inside its own scratch place.
  * `git worktree add|remove|move` pass only when every path they name resolves under
- * `<git-dir>/dpt-scratch` of the repository the call runs in; `prune` touches every worktree's
+ * `<git-dir>/dpt-scratch` of the checkout the fork runs in (review r5b: not another worktree's or repository's); `prune` touches every worktree's
  * registration and is refused outright (the `defect_check.ts scratch` verbs prune for the fork).
  * A path the reader cannot pin down — a `$` word, a `~`, an unread directory, `--git-dir` or
  * `--work-tree` — is refused, never guessed.
@@ -122,7 +122,7 @@ function scratchBaseOf(dir: string): string | null {
   return base;
 }
 
-function worktreeRefusal(inv: ShellInvocation, rest: string[]): string | null {
+function worktreeRefusal(inv: ShellInvocation, rest: string[], forkCwd: string): string | null {
   const verb = rest[0];
   if (verb === undefined || !WORKTREE_MUTATING.has(verb)) return null;
   const refuse = (why: string) =>
@@ -132,8 +132,11 @@ function worktreeRefusal(inv: ShellInvocation, rest: string[]): string | null {
   if (unreadable || inv.dir === null) return refuse("runs where the guard cannot read the repository");
   let cwd = inv.dir;
   for (const d of dirs) cwd = resolve(cwd, d);
-  const base = scratchBaseOf(cwd);
+  // Review r5b: the only dpt-scratch a fork may touch is the one of the checkout it runs in. A `cd`
+  // or `-C` into another checkout, another worktree's git dir or another repository is refused.
+  const base = scratchBaseOf(forkCwd);
   if (base === null) return refuse("runs in a repository whose git dir could not be read, or whose dpt-scratch is a symlink");
+  if (scratchBaseOf(cwd) !== base) return refuse(`runs in \`${cwd}\`, not in the checkout the fork runs in`);
   const paths: string[] = [];
   for (let i = 1; i < rest.length; i++) {
     const w = rest[i]!;
@@ -156,13 +159,13 @@ function worktreeRefusal(inv: ShellInvocation, rest: string[]): string | null {
 }
 
 /** Why one invocation is refused, or null. */
-function refusal(inv: ShellInvocation): string | null {
+function refusal(inv: ShellInvocation, forkCwd: string): string | null {
   if (inv.nestingExceeded) return `a nested shell deeper than ${MAX_NESTING} levels could not be read`;
   const argv0 = inv.argv[0];
   if (!argv0Is(argv0, "git")) return null;
   const { sub, rest } = gitSubcommand(inv.argv);
   if (sub === undefined) return null;
-  if (sub === "worktree") return worktreeRefusal(inv, rest);
+  if (sub === "worktree") return worktreeRefusal(inv, rest, forkCwd);
   if (!MUTATING.has(sub)) return null;
   if (sub === "stash" && (rest[0] === "list" || rest[0] === "show")) return null;
   return `\`git ${sub}\` rewrites the shared working tree`;
@@ -185,7 +188,7 @@ export function refuseCommand(
     return "the command could not be read";
   }
   for (const inv of invocations) {
-    const why = refusal(inv);
+    const why = refusal(inv, cwd);
     if (why !== null) return why;
   }
   return null;

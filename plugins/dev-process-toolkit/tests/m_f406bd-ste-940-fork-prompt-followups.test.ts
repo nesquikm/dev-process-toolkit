@@ -378,6 +378,57 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
     }
   });
 
+  // Review r5b of dpt#207: the dpt-scratch a fork may touch is the one of the checkout it runs in,
+  // never another worktree's or another repository's, whether reached by `cd`, `-C` or a path.
+  const mkLinked = () => {
+    const main = mkRepo();
+    const wt = mkdtempSync(join(tmpdir(), "ste940-r5b-wt-"));
+    repos.push(wt);
+    rmSync(wt, { recursive: true, force: true });
+    sh(main.repo, `git worktree add -q "${wt}" -b r5b-wt HEAD`);
+    const wgd = sh(wt, "git rev-parse --absolute-git-dir").stdout.toString().trim();
+    return { main, wt, ws: join(wgd, "dpt-scratch"), ms: join(main.gd, "dpt-scratch") };
+  };
+
+  test("the guard refuses a worktree mutation aimed at another checkout's dpt-scratch (review r5b)", () => {
+    try {
+      const { main, wt, ms } = mkLinked();
+      const other = mkRepo();
+      const os = join(other.gd, "dpt-scratch");
+      for (const command of [
+        `git -C ${main.repo} worktree remove -f -f ${ms}/tdd-implementer-AC-1.1`,
+        `cd ${main.repo} && git worktree remove -f -f ${ms}/tdd-implementer-AC-1.1`,
+        `git worktree remove -f -f ${ms}/tdd-implementer-AC-1.1`,
+        `git -C ${other.repo} worktree add ${os}/a HEAD`,
+        `cd ${other.repo} && git worktree add ${os}/a HEAD`,
+        `git worktree add ${os}/a HEAD`,
+        `git -C ${main.gd} worktree remove -f -f ${ms}/a`,
+      ]) {
+        const r = guard(wt, command);
+        expect(r.code, `${command}\n${r.err}`).toBe(2);
+        expect(r.err).toContain("dpt-scratch");
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("the guard lets a fork change its own checkout's dpt-scratch from a linked worktree (review r5b)", () => {
+    try {
+      const { wt, ws } = mkLinked();
+      for (const command of [
+        `git worktree add ${ws}/tdd-implementer-AC-1.1 HEAD`,
+        `git -C ${wt} worktree remove -f -f ${ws}/tdd-implementer-AC-1.1`,
+        `cd ${wt} && git worktree add -f -f ${ws}/tdd-implementer-AC-1.1 HEAD`,
+      ]) {
+        const r = guard(wt, command);
+        expect(r.code, `${command}\n${r.err}`).toBe(0);
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
   test("the guard's remedy names the helper verbs and the one place", () => {
     const g = read("templates/hooks/_lib/hooks/pre-fork-git-guard.ts");
     const remedy = g.slice(g.indexOf("const GIT_REMEDY"), g.indexOf(";\n", g.indexOf("const GIT_REMEDY")));
