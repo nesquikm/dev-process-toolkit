@@ -336,16 +336,17 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
       for (const command of [
         "git worktree remove -f -f /tmp/another-worker",
         "git worktree remove -f -f ../another-worker",
-        "git worktree add /tmp/x HEAD",
+        // Amended by review r7 of dpt#207: every fork `add` now needs `--detach`; it is added here so each line still tests its own rule.
+        "git worktree add --detach /tmp/x HEAD",
         "git worktree add -b br /tmp/x HEAD",
         `git worktree move ${s}/a /tmp/y`,
-        `git worktree add ${s}/../../evil HEAD`,
-        `git worktree add ${s} HEAD`,
+        `git worktree add --detach ${s}/../../evil HEAD`,
+        `git worktree add --detach ${s} HEAD`,
         "git worktree remove $HOME/x",
         "git worktree remove ~/x",
         "git worktree prune",
         "git -C /tmp worktree remove -f -f x",
-        `git --git-dir=${gd} worktree add ${s}/a HEAD`,
+        `git --git-dir=${gd} worktree add --detach ${s}/a HEAD`,
       ]) {
         const r = guard(repo, command);
         expect(r.code, `${command}\n${r.err}`).toBe(2);
@@ -361,14 +362,15 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
       const { repo, gd } = mkRepo();
       const s = join(gd, "dpt-scratch");
       for (const command of [
-        `git worktree add ${s}/tdd-implementer-AC-1.1 HEAD`,
-        `git worktree add -f -f ${s}/tdd-implementer-AC-1.1 HEAD`,
+        // Amended by review r7 of dpt#207: every fork `add` now needs `--detach`; it is added here so each line still tests its own rule.
+        `git worktree add --detach ${s}/tdd-implementer-AC-1.1 HEAD`,
+        `git worktree add --detach -f -f ${s}/tdd-implementer-AC-1.1 HEAD`,
         // Amended by review r6 of dpt#207: `-b scratch-br` makes a branch and is now refused (see the
         // r6 refuse list); the permitted add is detached.
         `git worktree add --detach ${s}/tdd-implementer-AC-1.1 HEAD`,
         `git worktree remove -f -f ${s}/tdd-implementer-AC-1.1`,
         `git worktree move ${s}/a ${s}/b`,
-        `git -C ${repo} worktree add ${s}/tdd-implementer-AC-1.1 HEAD`,
+        `git -C ${repo} worktree add --detach ${s}/tdd-implementer-AC-1.1 HEAD`,
         "git worktree list",
         `bun run "${HELPER}" scratch add tdd-implementer-AC-1.1`,
       ]) {
@@ -401,9 +403,10 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
         `git -C ${main.repo} worktree remove -f -f ${ms}/tdd-implementer-AC-1.1`,
         `cd ${main.repo} && git worktree remove -f -f ${ms}/tdd-implementer-AC-1.1`,
         `git worktree remove -f -f ${ms}/tdd-implementer-AC-1.1`,
-        `git -C ${other.repo} worktree add ${os}/a HEAD`,
-        `cd ${other.repo} && git worktree add ${os}/a HEAD`,
-        `git worktree add ${os}/a HEAD`,
+        // Amended by review r7 of dpt#207: every fork `add` now needs `--detach`; it is added here so each line still tests its own rule.
+        `git -C ${other.repo} worktree add --detach ${os}/a HEAD`,
+        `cd ${other.repo} && git worktree add --detach ${os}/a HEAD`,
+        `git worktree add --detach ${os}/a HEAD`,
         `git -C ${main.gd} worktree remove -f -f ${ms}/a`,
       ]) {
         const r = guard(wt, command);
@@ -419,9 +422,10 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
     try {
       const { wt, ws } = mkLinked();
       for (const command of [
-        `git worktree add ${ws}/tdd-implementer-AC-1.1 HEAD`,
+        // Amended by review r7 of dpt#207: every fork `add` now needs `--detach`; it is added here so each line still tests its own rule.
+        `git worktree add --detach ${ws}/tdd-implementer-AC-1.1 HEAD`,
         `git -C ${wt} worktree remove -f -f ${ws}/tdd-implementer-AC-1.1`,
-        `cd ${wt} && git worktree add -f -f ${ws}/tdd-implementer-AC-1.1 HEAD`,
+        `cd ${wt} && git worktree add --detach -f -f ${ws}/tdd-implementer-AC-1.1 HEAD`,
       ]) {
         const r = guard(wt, command);
         expect(r.code, `${command}\n${r.err}`).toBe(0);
@@ -443,14 +447,15 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
         `git -C ${ws} worktree remove -f -f victim-wt`,
         `cd ${ws} && git worktree move victim-wt ${ws}/stolen`,
         `cd ${ws} && git worktree remove -f -f ./a`,
-        `cd ${ws} && git worktree add ~/x HEAD`,
+        // Amended by review r7 of dpt#207: every fork `add` now needs `--detach`; it is added here so each line still tests its own rule.
+        `cd ${ws} && git worktree add --detach ~/x HEAD`,
         `cd ${ws} && git worktree remove -f -f ~/victim`,
-        `git worktree add -f -f ${ws}/x -Bmain`,
-        `git worktree add -b br ${ws}/x HEAD`,
-        `git worktree add -B br ${ws}/x HEAD`,
-        `git worktree add --orphan br ${ws}/x`,
-        `git worktree add -fB br ${ws}/x HEAD`,
-        `git worktree add --track -b br ${ws}/x origin/main`,
+        `git worktree add --detach -f -f ${ws}/x -Bmain`,
+        `git worktree add --detach -b br ${ws}/x HEAD`,
+        `git worktree add --detach -B br ${ws}/x HEAD`,
+        `git worktree add --detach --orphan br ${ws}/x`,
+        `git worktree add --detach -fB br ${ws}/x HEAD`,
+        `git worktree add --detach --track -b br ${ws}/x origin/main`,
         `git worktree add ${ws}/x`,
       ]) {
         const r = guard(wt, command);
@@ -463,6 +468,36 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
         `git worktree remove -f -f ${ws}/a`,
         `git worktree move ${ws}/a ${ws}/b`,
       ]) {
+        const r = guard(wt, command);
+        expect(r.code, `${command}\n${r.err}`).toBe(0);
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  // Review r7 of dpt#207: every fork `add` passes `--detach` (git's DWIM made a tracking branch from
+  // a remote name, and a branch name checked `main` out twice), and the branch-option layer catches
+  // long-option abbreviations, which git accepts when they are unambiguous.
+  test("the guard refuses a fork's `add` without `--detach`, and an abbreviated branch option even with it (review r7)", () => {
+    try {
+      const { wt, ws } = mkLinked();
+      sh(wt, `mkdir -p "${ws}"`);
+      for (const command of [
+        `git worktree add ${ws}/x feat-remote`,
+        `git worktree add -f -f ${ws}/x main`,
+        `git worktree add ${ws}/x HEAD`,
+        `git worktree add --detach --orp ${ws}/x`,
+        `git worktree add --detach --orp=y ${ws}/x HEAD`,
+        `git worktree add -d --gues ${ws}/x HEAD`,
+        `git worktree add --detach --tra ${ws}/x HEAD`,
+        `cd ${ws} && git worktree add --orp -d x`,
+      ]) {
+        const r = guard(wt, command);
+        expect(r.code, `${command}\n${r.err}`).toBe(2);
+        expect(r.err).toContain("dpt-scratch");
+      }
+      for (const command of [`git worktree add --det ${ws}/a HEAD`, `git worktree add -fd ${ws}/a main`, `git worktree add --detach --no-track ${ws}/a HEAD`]) {
         const r = guard(wt, command);
         expect(r.code, `${command}\n${r.err}`).toBe(0);
       }

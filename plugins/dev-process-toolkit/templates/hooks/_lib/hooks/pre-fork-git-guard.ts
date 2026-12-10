@@ -79,7 +79,13 @@ function gitSubcommand(argv: readonly string[]): { sub: string | undefined; rest
  */
 const WORKTREE_MUTATING = new Set(["add", "remove", "move", "prune"]);
 const WORKTREE_VALUE_OPTIONS = new Set(["-b", "-B", "--reason"]);
-const BRANCH_OPTIONS = /^--(orphan|track|guess-remote)(=|$)/;
+// Review r7: git accepts any unambiguous abbreviation of a long option (`--orp`, `--gues`, `--tra`),
+// so a word is refused when its name, before any `=`, is a prefix of one of these.
+const BRANCH_OPTIONS = ["--orphan", "--track", "--guess-remote"];
+const abbreviates = (word: string, full: string): boolean => {
+  const name = word.split("=", 1)[0]!;
+  return name.length > 2 && full.startsWith(name);
+};
 
 function globalOptions(argv: readonly string[]): { dirs: string[]; unreadable: boolean } {
   const dirs: string[] = [];
@@ -150,17 +156,19 @@ function worktreeRefusal(inv: ShellInvocation, rest: string[], forkCwd: string):
     if (!endOfOptions && w.startsWith("-")) {
       // Review r6: `add` must not make or move a branch. `-b`, `-B`, `--orphan`, `--track` and
       // `--guess-remote` do, in any spelling (`-Bmain`, `-fB`, `--orphan=x`).
-      if (verb === "add" && (BRANCH_OPTIONS.test(w) || (!w.startsWith("--") && /[bB]/.test(w)))) {
+      if (verb === "add" && (BRANCH_OPTIONS.some((o) => abbreviates(w, o)) || (!w.startsWith("--") && /[bB]/.test(w)))) {
         return refuse(`passes \`${w}\`, which makes or moves a branch; a fork adds with \`--detach\``);
       }
-      if (w === "--detach" || (!w.startsWith("--") && w.includes("d"))) detached = true;
+      if (abbreviates(w, "--detach") || (!w.startsWith("--") && w.includes("d"))) detached = true;
       if (WORKTREE_VALUE_OPTIONS.has(w)) i++;
       continue;
     }
     paths.push(w);
   }
   // Without a commit-ish or `--detach`, git names a new branch after the path's last component.
-  if (verb === "add" && paths.length < 2 && !detached) return refuse("would create a branch named after the path; a fork adds with `--detach`");
+  // Review r7: every fork `add` is detached. Without `--detach`, git makes a branch named after the
+  // path, makes a tracking branch from a remote name (DWIM), or checks a branch out a second time.
+  if (verb === "add" && !detached) return refuse("is not detached, so git may make, track or check out a branch; a fork adds with `--detach`");
   // `add <path> [<commit-ish>]`: only the first word is a path; `remove` and `move` name paths only.
   const named = verb === "add" ? paths.slice(0, 1) : paths;
   if (named.length === 0) return refuse("names no path");
