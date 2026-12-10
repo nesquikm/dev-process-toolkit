@@ -27,6 +27,16 @@
 //
 // Amended by AC-STE-923 (M_c11bba): the pin moves again, to the digest after the mode-E line
 // names each role's maxTurns. Every control is unchanged.
+//
+// Amended by AC-STE-940.7 (M_f406bd): the pin moves once more, to the digest after STE-940's edits to
+// skills/tdd/SKILL.md. Negative control: the prior pin must now reject the file (test "the prior pin of
+// AC-STE-939.9 no longer matches"); every other control is unchanged.
+//
+// Amended by AC-STE-939.9 (M_f406bd): the pin moves once more, to the digest after STE-939's edits to
+// skills/tdd/SKILL.md (the stranded-plant sweep runs through `defect_check.ts sweep`, the refactorer gets a
+// read-only cross-FR list, the spec-reviewer gets the `removed:` lines, the report lists `cross-FR duplication:`
+// follow-ups). Negative control: the prior pin must now reject the file (test "the prior pin of AC-STE-923 no
+// longer matches"), and every other control is unchanged and still rejects any unadmitted change.
 
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -85,7 +95,14 @@ const TDD_REBASE = {
   // Amended by AC-STE-923 (M_c11bba): the mode-E line names each role's own maxTurns (12 for the
   // test-writer and implementer, 8 for the refactorer and spec-reviewer), so the pin is re-based once more.
   // Prior pin (AC-STE-880): 1591e93dcf2c46b5597304255d90f2c10adc22987fef4472ebc1c2aad5dd3942.
-  sha256: "289622469002c21f83d09ff80f86a48d0ae806bd6e29e79aa18880187e2ff381",
+  // Amended by AC-STE-939.9 (M_f406bd): re-based to the digest after STE-939's edits to skills/tdd/SKILL.md
+  // (the helper sweep, the refactor inputs, the audit's removed: lines, and the review fixes: clean on
+  // exit 4, a restored file in a mixed sweep, the FR path and AC list for the refactorer).
+  // Prior pin (AC-STE-923): 289622469002c21f83d09ff80f86a48d0ae806bd6e29e79aa18880187e2ff381.
+  // Amended by AC-STE-940.7 (M_f406bd): re-based to the digest after STE-940's edits to skills/tdd/SKILL.md
+  // (the backup and plant layout, the bounded re-runs, the shared scratch place).
+  // Prior pin (AC-STE-939.9): e244669973b3a8fb962bcc13780bb7fedbf8aee647b714eef902d2edd70e103a.
+  sha256: "f623e43c22c5c53f8539d8f9957be6fd2ef3fe722591f8ba68c524acb930ddcf",
 } as const;
 
 /** The guard after the re-base: drift is any byte that moves the digest. */
@@ -238,6 +255,19 @@ describe("AC-STE-738.3 amends AC-STE-715.18 — skills/tdd/SKILL.md is re-based 
       copy[target] = `${copy[target]} Then Read every file under specs/ first.`;
       expect({ target, drift: driftFromRebase(copy.join("\n")).length }).toEqual({ target, drift: 1 });
     }
+  });
+
+  // Amended by AC-STE-939.9 (M_f406bd). Kills: a re-base that leaves the old pin in place.
+  test("the prior pin of AC-STE-923 no longer matches (AC-STE-939.9 negative control)", () => {
+    expect(TDD_REBASE.sha256).not.toBe("289622469002c21f83d09ff80f86a48d0ae806bd6e29e79aa18880187e2ff381");
+    expect(sha(now("tdd").split(TDD_STE774_SENTENCE).join(""))).not.toBe("289622469002c21f83d09ff80f86a48d0ae806bd6e29e79aa18880187e2ff381");
+  });
+
+  // Amended by AC-STE-940.7 (M_f406bd). Kills: a re-base that leaves the AC-STE-939.9 pin in place.
+  test("the prior pin of AC-STE-939.9 no longer matches (AC-STE-940.7 negative control)", () => {
+    const prior = "e244669973b3a8fb962bcc13780bb7fedbf8aee647b714eef902d2edd70e103a";
+    expect(TDD_REBASE.sha256).not.toBe(prior);
+    expect(sha(now("tdd").split(TDD_STE774_SENTENCE).join(""))).not.toBe(prior);
   });
 
   // Amended by AC-STE-774.4 (M_4daa6e). Kills: the STE-774 sentence admitted loosely, or more than once.

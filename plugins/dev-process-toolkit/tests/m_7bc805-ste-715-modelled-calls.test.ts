@@ -123,6 +123,11 @@ const NOW_CALLS: Record<string, readonly string[]> = {
   "gate-check": V300_CALLS["gate-check"]!.flatMap((k) =>
     k === "tracker_local_reconciliation_drift.ts" ? ["tracker_listing_query.ts jira", k] : [k],
   ),
+  // Amended by AC-STE-939.9 (M_f406bd): /tdd runs its stranded-plant check through the
+  // defect_check.ts helper — the start-of-run sweep, the after-every-implementer sweep, and the
+  // `clean` an operator may choose on exit 4 — so today's /tdd list is v3.0.0's plus exactly those
+  // three. The twin of the same amendment in tests/m_7bc805-defaults-unchanged.test.ts (AC-STE-717.13).
+  tdd: [...V300_CALLS.tdd!, "defect_check.ts sweep", "defect_check.ts sweep", "defect_check.ts clean"],
 };
 
 const skillText = (skill: string): string => readFileSync(join(PLUGIN_ROOT, "skills", skill, "SKILL.md"), "utf-8");
@@ -139,6 +144,15 @@ function receiptStdout(state: "absent" | "on", skill: string): string {
 }
 
 describe("AC-STE-715.15 modelled tool calls", () => {
+  // Amended by AC-STE-939.9 (M_f406bd). Negative control: one more helper call in /tdd's text is a
+  // call the pin does not admit, so the admitted list cannot quietly grow.
+  test("NEGATIVE CONTROL: an extra defect_check.ts call in /tdd's text breaks the admitted list", () => {
+    const text = skillText("tdd");
+    const extra = `${text}\nThen run \`bun run "\${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/defect_check.ts" sweep\` once more.\n`;
+    expect(modelRun(extra, "").map((c) => c.key)).not.toEqual([...NOW_CALLS.tdd!]);
+    expect(modelRun(text, "").map((c) => c.key)).toEqual([...NOW_CALLS.tdd!]);
+  });
+
   test("CONTROL: the modeller reproduces each v3.0.0 list from the v3.0.0 bytes", () => {
     for (const skill of GATE_SKILLS) {
       const text = atV300(`plugins/dev-process-toolkit/skills/${skill}/SKILL.md`);

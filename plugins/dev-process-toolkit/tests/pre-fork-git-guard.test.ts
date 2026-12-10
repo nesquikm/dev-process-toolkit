@@ -156,6 +156,9 @@ describe("dpt#157 — refused from a DPT fork", () => {
   });
 });
 
+// Amended by AC-STE-936.7 (M_f406bd): the `--no-autostash` rows below were allow pins (a fork's
+// `git pull --no-autostash` passed); they are inverted to refusals. Negative control: the refusal keys
+// on the subcommand, so the option's text in a read-only call still passes.
 describe("AC-STE-936.1 — pull, rebase and merge are refused outright, --no-autostash or not", () => {
   const cases: Array<[string, string]> = [
     ["git pull", "pull"],
@@ -172,6 +175,12 @@ describe("AC-STE-936.1 — pull, rebase and merge are refused outright, --no-aut
       expect(r.stderr).toContain(`\`git ${sub}\` rewrites the shared working tree`);
     });
   }
+
+  // Amended by AC-STE-936.7 (M_f406bd), AC-STE-940.9: negative control for the inverted rows above.
+  test("NEGATIVE CONTROL — --no-autostash as text in a read-only call still passes", () => {
+    expect(run(payload("git log --grep=--no-autostash", DPT_FORK)).exitCode).toBe(0);
+    expect(run(payload("git log -1 -- --no-autostash", DPT_FORK)).exitCode).toBe(0);
+  });
 
   test("CONTROL — git merge-base is not git merge", () => {
     expect(run(payload("git merge-base main topic", DPT_FORK)).exitCode).toBe(0);

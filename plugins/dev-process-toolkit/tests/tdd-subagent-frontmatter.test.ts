@@ -1,3 +1,5 @@
+// STE-225 and STE-296: TDD subagent frontmatter. Covers AC-STE-225.2, AC-STE-225.10 and AC-STE-296.1.
+
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";

@@ -251,7 +251,7 @@ export function boundedRemedyCommand(command: string): string {
 const BOUNDED_RUN = join(PLUGIN_ROOT, "adapters", "_shared", "bin", "bounded-run");
 
 const GIT_REMEDY =
-  "read an old version with `git show <rev>:<path>`, or check it out into a temporary worktree outside the checkout " +
+  "read an old version with `git show <rev>:<path>`, or check it out into a temporary worktree at `<git-dir>/dpt-scratch/<role>-<AC-id>` (<git-dir> from `git rev-parse --absolute-git-dir`) " +
   "(`git worktree add <dir outside the checkout> <rev>`); never stash, reset, checkout, switch, restore, clean, pull, rebase or merge in a fork.";
 
 if (import.meta.main) {
@@ -270,7 +270,7 @@ if (import.meta.main) {
     emitNFR10(
       "Refusing",
       "a DPT fork may not start a background Bash call: it outlives the fork and runs against the shared working tree.",
-      "run the command in the foreground; to test an old version, use `git show <rev>:<path>` or a temporary worktree outside the checkout.",
+      "run the command in the foreground; to test an old version, use `git show <rev>:<path>` or a temporary worktree at `<git-dir>/dpt-scratch/<role>-<AC-id>`.",
       skill,
       HOOK_NAME,
     );

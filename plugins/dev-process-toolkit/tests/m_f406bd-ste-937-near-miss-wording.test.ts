@@ -13,7 +13,7 @@
 // The refusal rows below also pin the exit code (2) of the commands they change.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -148,6 +148,37 @@ describe("AC-STE-937.4 a `$` variable checkout target gets its own cause", () =>
     expect(r.stderr).toContain("a `$` variable");
     expect(r.stderr).toMatch(/\b2 receipts\b/);
     expect(r.stderr).not.toContain("printed beside the call");
+  });
+});
+
+// AC-STE-940.10 (dpt#194 item 3): a command substitution is as unreadable as a `$` variable, and the
+// refusal, the predicate and its comment all speak of every front-door call, not "the only" one.
+describe("AC-STE-940.10 a command substitution is an unread target, and every call is checked", () => {
+  // Re-derived (dpt#194 item 3 was read from the code): a command whose front-door target is a
+  // backtick or `$(…)` substitution is never read as a run — it is refused earlier as non-plain — so it
+  // never reaches the announcement-drop causes, and was never told "printed beside the call".
+  for (const target of ['"\`pwd\`"', "\`pwd\`", '"$(pwd)"']) {
+    test(`a ${target} target is refused as non-plain, never as 'printed beside the call'`, async () => {
+      const r = await refuse([`true && bun run "${FRONT_DOOR}" ${GATE} ${target}`]);
+      expect(r.exitCode, r.stderr).toBe(2);
+      expect(r.stderr).toContain("non-plain");
+      expect(r.stderr).not.toContain("printed beside the call");
+    });
+  }
+
+  test("the refusal says every front-door call, not the only one", async () => {
+    const r = await refuse([`true && bun run "${FRONT_DOOR}" ${GATE} "$ROOT"`]);
+    expect(r.stderr).toContain("every front-door call");
+    expect(r.stderr).not.toContain("the only front-door call");
+  });
+
+  test("the predicate's comment says every call, as its code checks", () => {
+    const src = readFileSync(join(PLUGIN_ROOT, "adapters", "_shared", "src", "gate_receipt.ts"), "utf-8");
+    const i = src.indexOf("function targetsOnlyVariable");
+    expect(i).toBeGreaterThan(-1);
+    const doc = src.slice(src.lastIndexOf("/**", i), i);
+    expect(doc).toMatch(/every front-door call|calls all/);
+    expect(doc).toMatch(/substitution/);
   });
 });
 

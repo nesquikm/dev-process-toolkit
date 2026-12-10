@@ -11,7 +11,7 @@ argument-hint: '<FR-id> + changed-files list'
 
 You are running as the `tdd-spec-reviewer` subagent inside a forked context spawned by `/dev-process-toolkit:tdd`, **exactly once per FR after the refactor stage is GREEN**. You see the FR spec, the file list of what shipped, and the project gate command — but not the per-AC implementation reasoning.
 
-**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, never runs `git pull`, `git rebase` or `git merge`, and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree outside the checkout. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
+**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, never runs `git pull`, `git rebase` or `git merge`, and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree at `<git-dir>/dpt-scratch/<role>-<AC-id>`, with `<git-dir>` from `git rev-parse --absolute-git-dir`. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
 
 ## Inputs
 
@@ -28,6 +28,7 @@ The orchestrator passes you (in its prompt body):
 3. **Classify** each AC as one of:
    - `✓ Done` — covered by a real assertion and a real implementation.
    - `✗ Missing` — no test or no implementation found.
+   - **`removed:` lines.** The orchestrator passes the refactorer's `removed:` lines. Check each against the AC list: an AC whose named behaviour a `removed:` line deleted is classified ✗ Missing, with an `advisory_findings` entry naming the `removed:` line and the AC.
    - `⚠ Partial` — partially covered (e.g., assertion is shallow, implementation has TODO, or scope drifted).
 
    On a bug FR (`kind: bug` in its frontmatter), a bug case is an AC the bug breaks, and its test must drive the condition in the FR's Steps to reproduce and assert the Expected result: a test that asserts only that the fix's new code ran (a function, branch or key the change added) cannot run on the code before the fix, so it is `⚠ Partial`. So is a `Regression:` AC whose test sits at another path or under another name than the one the AC gives.

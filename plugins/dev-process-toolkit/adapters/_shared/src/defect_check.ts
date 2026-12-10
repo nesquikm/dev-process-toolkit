@@ -1,0 +1,116 @@
+// Defect-check helper (STE-939): `path <AC-id> <file>` prints the backup and plant paths.
+import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, basename } from "node:path";
+
+function git(args: string[]): string {
+  const r = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe" });
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`);
+  return new TextDecoder().decode(r.stdout).trim();
+}
+
+function real(p: string): string {
+  const abs = resolve(p);
+  if (existsSync(abs)) return realpathSync(abs);
+  return join(real(dirname(abs)), basename(abs));
+}
+
+function checkoutRoot(): string {
+  return realpathSync(git(["rev-parse", "--show-toplevel"]));
+}
+
+function defectBase(): string {
+  return join(realpathSync(git(["rev-parse", "--absolute-git-dir"])), "dpt-defect-check");
+}
+
+function checkAcId(acId: string): void {
+  if (acId === "" || acId.includes("/") || acId.includes("..")) throw new Error(`invalid AC id: ${JSON.stringify(acId)}`);
+}
+
+export function cleanAc(acId: string): void {
+  checkAcId(acId);
+  rmSync(join(defectBase(), acId), { recursive: true, force: true });
+}
+
+export function defectCheckPaths(acId: string, file: string): { backup: string; plant1: string; plant2: string } {
+  checkAcId(acId);
+  const root = checkoutRoot();
+  const rel = relative(root, real(file));
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) throw new Error(`file outside the checkout: ${file}`);
+  const base = join(defectBase(), acId, rel);
+  return { backup: `${base}.bak`, plant1: `${base}.plant1`, plant2: `${base}.plant2` };
+}
+
+function backupsIn(dir: string, sub = ""): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(join(dir, sub), { withFileTypes: true })) {
+    const rel = join(sub, e.name);
+    if (e.isDirectory()) {
+      if (sub === "" && e.name === "pycache") continue;
+      out.push(...backupsIn(dir, rel));
+    } else if (!/\.plant[12]$/.test(e.name)) out.push(rel);
+  }
+  return out;
+}
+
+function sameBytes(a: string, b: string): boolean {
+  return existsSync(a) && existsSync(b) && readFileSync(a).equals(readFileSync(b));
+}
+
+// Exit code: 0 clean/nothing, 3 restored and none kept, 4 at least one kept.
+export function sweep(acId?: string): number {
+  const root = checkoutRoot();
+  const base = defectBase();
+  if (!existsSync(base)) return 0;
+  let restored = 0;
+  let kept = 0;
+  for (const ac of readdirSync(base).sort()) {
+    if (acId !== undefined && ac !== acId) continue;
+    const dir = join(base, ac);
+    if (!statSync(dir).isDirectory()) continue;
+    let dirKept = false;
+    // A directory holding any `.bak` file uses the current layout: only its `.bak` files are backups,
+    // and anything else in it (a fork's own check script) is debris. Only a directory with no `.bak`
+    // at all is read in the layout from before STE-939, where the backup sits at the file's own path.
+    const found = backupsIn(dir);
+    const current = found.filter((f) => f.endsWith(".bak"));
+    for (const bakRel of current.length > 0 ? current : found) {
+      const rel = bakRel.endsWith(".bak") ? bakRel.slice(0, -4) : bakRel;
+      const bak = join(dir, bakRel);
+      const file = join(root, rel);
+      if (sameBytes(bak, file)) {
+        console.log(`clean ${ac} ${rel}`);
+      } else if ([".plant1", ".plant2"].some((x) => sameBytes(join(dir, rel + x), file))) {
+        copyFileSync(bak, file);
+        restored++;
+        console.log(`restored ${ac} ${rel}`);
+      } else {
+        kept++;
+        dirKept = true;
+        console.log(`kept ${ac} ${rel}`);
+        const d = Bun.spawnSync(["diff", "-u", bak, existsSync(file) ? file : "/dev/null"], { stdout: "pipe", stderr: "pipe" });
+        console.log(new TextDecoder().decode(d.stdout));
+      }
+    }
+    if (!dirKept) rmSync(dir, { recursive: true, force: true });
+  }
+  return kept > 0 ? 4 : restored > 0 ? 3 : 0;
+}
+
+if (import.meta.main) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  try {
+    if (cmd === "path" && rest.length === 2) {
+      const p = defectCheckPaths(rest[0] as string, rest[1] as string);
+      console.log(`backup=${p.backup}\nplant1=${p.plant1}\nplant2=${p.plant2}`);
+    } else if (cmd === "sweep" && rest.length <= 1) {
+      process.exit(sweep(rest[0]));
+    } else if (cmd === "clean" && rest.length === 1) {
+      cleanAc(rest[0] as string);
+    } else {
+      throw new Error("usage: defect_check.ts path <AC-id> <file> | sweep [<AC-id>] | clean <AC-id>");
+    }
+  } catch (e) {
+    console.error(`refused: ${(e as Error).message}`);
+    process.exit(2);
+  }
+}

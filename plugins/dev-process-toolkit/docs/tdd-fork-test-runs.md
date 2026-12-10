@@ -4,12 +4,13 @@ Every test run a /tdd fork makes is bounded, and every test cleans up after itse
 
 ## Bound every run
 
-This covers every test run a fork makes:
+This covers every test run a fork or the orchestrator makes:
 
 - the test-writer's RED run;
 - the implementer's first run and its GREEN run;
 - the refactorer's baseline run and its run after the refactor;
-- the gate run the spec-reviewer reads.
+- the gate run the spec-reviewer reads;
+- the orchestrator's own re-runs: after the test-writer, after each implementer, after a restore, after the refactor.
 
 Each one runs under one outer bound of `<s>` seconds. Use the shipped wrapper first; the three forms after it are accepted too:
 

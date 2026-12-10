@@ -23,6 +23,12 @@ const FORK_FILES = [
 
 const FORBIDDEN = ["stash", "reset", "checkout", "switch", "restore", "clean"];
 
+/** AC-STE-940.8: true when the paragraph names `git <sub>` itself, not a longer subcommand. */
+function namesGitSub(para: string, sub: string): boolean {
+  // Amended by AC-STE-940.8: `\b` ends a word at `-`, so `merge-base` matched `merge`; a word end is no letter, digit, `_` or `-`.
+  return new RegExp(`\\bgit ${sub}(?![\\w-])`).test(para);
+}
+
 /** The one paragraph (blank-line delimited) that states the git rule. */
 function ruleParagraph(body: string): string | null {
   const paras = body.split(/\n\s*\n/);
@@ -41,8 +47,8 @@ describe("AC-STE-916.3 — every tdd fork file states the git rule", () => {
       expect(para!).toMatch(/worktree/);
       expect(para!).toMatch(/background/);
       // AC-STE-936.5: pull, rebase and merge are named outright, with no escape option.
-      for (const sub of ["pull", "rebase", "merge"]) expect(para!).toMatch(new RegExp(`\\bgit ${sub}\\b`));
-      expect(para!).not.toMatch(/--no-autostash/);
+      for (const sub of ["pull", "rebase", "merge"]) expect(namesGitSub(para!, sub)).toBe(true);
+      expect(mentionsNoAutostash(para!)).toBe(false);
     });
   }
 
@@ -53,15 +59,40 @@ describe("AC-STE-916.3 — every tdd fork file states the git rule", () => {
   });
 });
 
+describe("AC-STE-940.8 — the per-file match anchors the word end", () => {
+  // Negative control: `git merge-base` and `git pull-x` are other words; a paragraph naming only
+  // them does not name merge or pull, so a swap in one file cannot pass the per-file check.
+  test("NEGATIVE CONTROL — git merge-base and git pull-x do not count as git merge and git pull", () => {
+    const planted = "Never run `git rebase`; `git merge-base` and `git pull-x` are fine.";
+    expect(namesGitSub(planted, "merge")).toBe(false);
+    expect(namesGitSub(planted, "pull")).toBe(false);
+    expect(namesGitSub(planted, "rebase")).toBe(true);
+  });
+});
+
+// Amended by AC-STE-936.7 (M_f406bd), AC-STE-940.9: the `--no-autostash` pins below were inverted from
+// "the paragraph names --no-autostash" to "no fork file mentions it". Negative control: a real fork
+// paragraph with the old escape put back is caught by the same predicate the pins use.
+const mentionsNoAutostash = (text: string): boolean => /--no-autostash/.test(text);
+describe("AC-STE-940.9 — the inverted --no-autostash pins catch the escape put back", () => {
+  test("NEGATIVE CONTROL — the escape re-added to a real paragraph is caught", () => {
+    const para = ruleParagraph(read(FORK_FILES[0]!))!;
+    expect(mentionsNoAutostash(para)).toBe(false);
+    const planted = para.replace("never runs `git pull`, `git rebase` or `git merge`", "runs `git pull`, `git rebase` or `git merge` only with `--no-autostash`");
+    expect(planted).not.toBe(para);
+    expect(mentionsNoAutostash(planted)).toBe(true);
+  });
+});
+
 describe("AC-STE-936.5 — the paragraph is identical in all eight files", () => {
   test("one distinct rule paragraph across the eight, none mentioning --no-autostash", () => {
     const paras = FORK_FILES.map((rel) => ruleParagraph(read(rel)));
     expect(paras.every((p) => p !== null)).toBe(true);
     expect(new Set(paras).size).toBe(1);
-    expect(paras[0]!).not.toMatch(/--no-autostash/);
+    expect(mentionsNoAutostash(paras[0]!)).toBe(false);
   });
   test("no fork file mentions --no-autostash anywhere", () => {
-    for (const rel of FORK_FILES) expect(read(rel)).not.toMatch(/--no-autostash/);
+    for (const rel of FORK_FILES) expect(mentionsNoAutostash(read(rel))).toBe(false);
   });
 });
 
