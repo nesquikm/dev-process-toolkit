@@ -27,8 +27,8 @@
 //
 // Nothing here hand-types a version or a codename: both are derived from
 // CHANGELOG.md, which is the source of truth for what shipped, and the
-// milestone is derived from the plan file whose `shipped_in:` names that
-// release.
+// milestone is checked against the plan files whose `shipped_in:` names that
+// release (a release can ship several; the banner names one of them).
 
 import { describe, expect, test } from "bun:test";
 // STE-556. The banner's milestone is asserted through the SHARED grammar, never a
@@ -41,6 +41,7 @@ import { join } from "node:path";
 import {
   checkReleaseSurfaceAgreement,
   findMilestoneForRelease,
+  findMilestonesForRelease,
   parseChangelogEntries,
   parseChangelogTop,
   parseReadmeLatest,
@@ -80,6 +81,20 @@ const plans = loadPlanTexts();
 // failure into a whole-file load crash with no assertion to name it.
 const topVersion = (): string => parseChangelogTop(changelog)!.version;
 
+// A release can ship more than one milestone, and the banner names one of them
+// (v3.19.0 shipped two). Asserting the banner equals the FIRST of them — what A3
+// used to do — reds a correct banner the day it names the other one.
+function bannerMilestoneShipped(
+  readmeText: string,
+  planTexts: PlanText[],
+  version: string,
+): { shipped: string[]; named: string | null } {
+  return {
+    shipped: findMilestonesForRelease(planTexts, version),
+    named: parseReadmeLatest(readmeText)?.milestone ?? null,
+  };
+}
+
 // The shipped defect, recovered verbatim from the pre-amend release commit (bb8973f, superseded by the amended release commit; the sha is unreachable — this fixture IS the record).
 const defectFixture = readFileSync(
   join(import.meta.dir, "fixtures", "readme-latest", "shipped-defect-v2.75.0.md"),
@@ -112,15 +127,54 @@ describe("A — README 'Latest:' line agrees with the topmost CHANGELOG entry", 
     expect(parseReadmeLatest(readme)!.codename).toBe(parseChangelogTop(changelog)!.codename);
   });
 
-  test("A3 — the MILESTONE matches the plan that shipped in that release", () => {
-    const top = parseChangelogTop(changelog)!;
-    const expected = findMilestoneForRelease(plans, top.version);
-    expect(expected).not.toBeNull();
-    expect(parseReadmeLatest(readme)!.milestone).toBe(expected);
+  test("A3 — the MILESTONE is one of the plans that shipped in that release", () => {
+    const verdict = bannerMilestoneShipped(readme, plans, topVersion());
+    expect(verdict.shipped.length).toBeGreaterThan(0);
+    expect(verdict.shipped).toContain(verdict.named);
   });
 
   test("A4 — the aggregate check reports no violations for the live repo", () => {
     expect(checkReleaseSurfaceAgreement(readme, changelog, plans, topVersion())).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Group A5 — one release, two milestones. Fixtures, not the live repo: the live
+// repo carries two only while its newest release did, and this must hold for
+// every release after it too.
+// ---------------------------------------------------------------------------
+
+describe("A5 — a release that shipped two milestones", () => {
+  const twoChangelog = '## [9.1.0] — 2026-12-10 — "Twin"\n\n### Added\n\n- x\n';
+  const twoPlans: PlanText[] = [
+    { path: "specs/plan/archive/M_aaaaaa.md", text: "---\nmilestone: M_aaaaaa\nshipped_in: v9.1.0\n---\n" },
+    { path: "specs/plan/archive/M_ffffff.md", text: "---\nmilestone: M_ffffff\nshipped_in: v9.1.0\n---\n" },
+    { path: "specs/plan/archive/M_bbbbbb.md", text: "---\nmilestone: M_bbbbbb\nshipped_in: v9.0.0\n---\n" },
+  ];
+  const banner = (milestone: string): string =>
+    `Latest: **v9.1.0 — "Twin"** (${milestone}, prose.)\n`;
+
+  test("both milestones resolve the release, and the first is not the only answer", () => {
+    expect(findMilestonesForRelease(twoPlans, "9.1.0")).toEqual(["M_ffffff", "M_aaaaaa"]);
+    expect(findMilestoneForRelease(twoPlans, "9.1.0")).toBe("M_ffffff");
+  });
+
+  for (const named of ["M_ffffff", "M_aaaaaa"]) {
+    test(`a banner naming ${named} passes A3's check and the aggregate check`, () => {
+      const verdict = bannerMilestoneShipped(banner(named), twoPlans, "9.1.0");
+      expect(verdict.shipped).toContain(verdict.named);
+      expect(checkReleaseSurfaceAgreement(banner(named), twoChangelog, twoPlans, "9.1.0")).toEqual([]);
+    });
+  }
+
+  test("a banner naming neither fails A3's check and the aggregate check", () => {
+    // M_bbbbbb is a real, shipped milestone — of the previous release.
+    const verdict = bannerMilestoneShipped(banner("M_bbbbbb"), twoPlans, "9.1.0");
+    expect(verdict.shipped).not.toContain(verdict.named);
+    const violations = checkReleaseSurfaceAgreement(banner("M_bbbbbb"), twoChangelog, twoPlans, "9.1.0");
+    expect(violations.map((v) => v.field)).toEqual(["milestone"]);
+    expect(violations[0]!.found).toBe("M_bbbbbb");
+    expect(violations[0]!.detail).toContain("M_ffffff, M_aaaaaa");
   });
 });
 
@@ -135,9 +189,7 @@ describe("B — the check reddens on the line that actually shipped", () => {
     expect(parsed).not.toBeNull();
     // Its codename and milestone are BOTH stale relative to what shipped.
     expect(parsed!.codename).not.toBe(parseChangelogTop(changelog)!.codename);
-    expect(parsed!.milestone).not.toBe(
-      findMilestoneForRelease(plans, topVersion()),
-    );
+    expect(findMilestonesForRelease(plans, topVersion())).not.toContain(parsed!.milestone);
   });
 
   test("B1 — a CODENAME violation is reported", () => {
