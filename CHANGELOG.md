@@ -6,6 +6,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.18.0] — 2026-12-09 — "Second Wind"
+
+### Fixed
+
+- A new project's first gate check no longer fails on the requirements template (STE-924). The link probe (#23) skips HTML comments, which never render, and the template's example no longer looks like a path to a feature file.
+- Closing a milestone no longer needs a commit on a red gate (STE-925). A plan archived on the current branch, waiting for its release, is now a note from probe #63 instead of an error. A plan that reached the main branch without a release is still an error.
+- A gate receipt now counts when its call is chained after other commands with `&&` or run after a `cd` (STE-926), as long as the shape shows the call ran and printed its own line. Before, the commit and pull-request gates refused those calls and named the wrong cause. A plain call in a Bash call of its own works as before. A hand-written or echoed receipt is still refused, and a receipt that names another checkout is refused with both checkouts named.
+- Test runs in the /tdd forks can no longer leave test processes running (STE-927). The new `bounded-run <seconds> <command…>` wrapper runs a test command under a time limit and ends anything the run left behind, including when the wrapper itself is interrupted. Inside the toolkit's own /tdd forks, a bare test command (`flutter test`, `bun test`, `npm test`, `pytest` and the other common runners) is refused, and the refusal prints the wrapped command to run instead. The main session and your own subagents are not affected.
+- /setup accepts "no user docs and no API docs" on the first answer (STE-928), instead of refusing and asking both questions again.
+- A stage run by an orchestrator now ends by naming the step it continues with, then starts it (STE-929), so a driven worker no longer stops after each stage. This applies only under the driven-run marker; a stage you run yourself still ends with its status block and its offers. The marker is passed only to the stages the orchestrator's chain names and the toolkit calls those stages make. A toolkit skill outside the chain, such as /upgrade or /retro, runs as if you had started it yourself.
+
+Nothing to do on upgrade: no setting or file layout changes. If an agent of yours runs tests inside a /tdd fork, have it use `bounded-run` (the refusal shows the exact command).
+
+Milestone M_29ab3f, a new app's first gates pass and driven runs keep going.
+
+Total test count at release: 31922 tests, 0 failures, 0 errors.
+
+## [3.17.0] — 2026-12-08 — "Clean Hands"
+
+### Changed
+
+- Defect-check plants must change the behaviour (STE-919). The fork instructions name the plants that prove nothing: one that only renames a key, and one that goes red on a timeout rather than at the assertion. A plant hidden by a guard earlier in the code gets its own outcome, masked by guard, instead of reading as a test that does not guard its AC. The test writer checks a comparison by identity before relying on it.
+- /implement reviews its own fixes (STE-920). Before a round's fixes, it snapshots the tree with a temporary index, so the fix diff includes files the fix added. Round two reviews the round-one fix diff and lists each concurrency or ordering path it touches, with the test that covers it or `CONCERN: uncovered`. Fixes made after round two get one narrow review of their own diff that can only pass or escalate; there is still no third fix round.
+
+### Fixed
+
+- Fork skills name their agent with the plugin prefix (STE-923), so each fork runs as the read-only or limited agent it names rather than a general-purpose one with every tool. Probes #39, #50, #51 and #54 and a sweep refuse the bare name.
+- A /tdd fork never rewrites the shared working tree through git and never starts a background run (STE-916). The new `pre-fork-git-guard` hook refuses stash, reset, checkout, switch, restore and clean from the toolkit's own forks, and pull, rebase and merge without `--no-autostash`. The main session and the operator's own subagents are unaffected.
+- Every /tdd fork test run is bounded by a process-group timeout and runs in the foreground (STE-917), and a test releases any reply it holds open before the next one starts, so hung test hosts are no longer left behind.
+- The defect check keeps stale Python bytecode out by pointing Python's cache outside the source tree (STE-918), instead of deleting cached files, which the harness's safety check refused.
+- The commit subject is checked against the installed commit-msg hook before the approval question (STE-921), so the subject the operator approves is the one that lands.
+- The release writer puts a new release below a topmost `## [Unreleased]` section (STE-922), and the release commit body lists the titles of the FRs it ships.
+
+Milestone M_c11bba, forks keep the tree and every fix gets reviewed.
+
+Total test count at release: 31684 tests, 0 failures, 0 errors.
+
 ## [3.16.0] — 2026-12-02 — "Read Like Bash"
 
 ### Added

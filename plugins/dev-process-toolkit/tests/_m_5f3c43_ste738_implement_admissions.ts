@@ -234,3 +234,45 @@ export function undoSte900(lines: readonly string[]): { lines: string[] } | { er
   out[STE_900_TRUNK_OK_INDEX] = line.replace(STE_900_TRUNK_OK_NEW, STE_900_TRUNK_OK_OLD);
   return { lines: out };
 }
+
+// STE-920 (M_c11bba) — the fix-diff review. /implement sits at its NFR-1 line cap, so
+// STE-920 adds no line: it inserts one clause into each of three existing lines (154, the
+// Stage B round rule; 211, step h.; 341, the rounds rule). Each insertion is admitted only
+// as that exact text, exactly once, on that line; undoing it gives back the frozen bytes, so
+// any other edit to those lines, or to any other line, fails. Undone first, on the current file.
+export const STE_920_INSERTIONS: readonly { index: number; text: string }[] = [
+  { index: 153, text: " Before applying any round's fixes, record `<fix-base>`, the tree id this prints, with `i=\"$(git rev-parse --absolute-git-dir)/dpt-fix-index\"; rm -f \"$i\"; { ! git rev-parse -q --verify HEAD >/dev/null || GIT_INDEX_FILE=\"$i\" git read-tree HEAD; } && GIT_INDEX_FILE=\"$i\" git add -A && GIT_INDEX_FILE=\"$i\" git write-tree; rm -f \"$i\"` in one Bash call (a separate index in the git dir, so neither the index nor the tree changes); after the fixes build `<fix-now>` the same way, and the fix diff is `git diff <fix-base> <fix-now>`, so files the fix adds count. The round 2 re-invocation of the failing pass also carries the round-1 fix diff and requires a section \"Concurrency and ordering paths this fix touches\": each path with the test that covers it, or `CONCERN: uncovered`. Prompts: `docs/implement-reference.md` § Fix-diff review." },
+  { index: 210, text: "**Fix-diff pass (after round-2 fixes).** Round-2 issues are fixed either by the run, before it escalates (the matrix's different-types row), or later at the operator's choice. Either way, record `<fix-base>` before the fixes, then run one `code-reviewer` invocation over the round-2 fix diff only, requiring the same \"Concurrency and ordering paths this fix touches\" section: `OVERALL: OK` ⇒ Phase 4 once the operator agrees; `OVERALL: CONCERNS` ⇒ escalate to the operator; there is no third fix round. " },
+  { index: 340, text: ": two fix rounds, then the fix-diff pass after round 2 passes or escalates, never fixes" },
+];
+
+/** The lines with the STE-920 insertions removed, or the reason they are not carried exactly. */
+export function undoSte920(lines: readonly string[]): { lines: string[] } | { error: string } {
+  const out = [...lines];
+  for (const { index, text } of STE_920_INSERTIONS) {
+    const line = out[index] ?? "";
+    if (line.split(text).length !== 2) {
+      return { error: `line ${index + 1} does not carry its STE-920 insertion exactly once` };
+    }
+    out[index] = line.replace(text, "");
+  }
+  return { lines: out };
+}
+
+// STE-921 (M_c11bba) — the commit subject is checked against the hook before approval.
+// /implement sits at its NFR-1 line cap, so STE-921 adds no line: it appends one passage to
+// line 252, the Commit message format paragraph. Admitted only as that exact text, exactly
+// once, at the end of that line; undoing it gives back the frozen bytes. Undone first.
+export const STE_921_INDEX = 251;
+export const STE_921_APPEND = " The draft is checked before the step 14 approval: write the message to a temporary file and run `\"$(git rev-parse --git-path hooks)/commit-msg\" <file>`, the check the commit will meet. When it refuses, shorten the draft and re-check it before asking, so the subject the operator approves is the one that lands; with no hook installed, the 72-character cap still applies to the draft.";
+
+/** The lines with the STE-921 append removed, or the reason it is not carried exactly. */
+export function undoSte921(lines: readonly string[]): { lines: string[] } | { error: string } {
+  const out = [...lines];
+  const line = out[STE_921_INDEX] ?? "";
+  if (!line.endsWith(STE_921_APPEND) || line.split(STE_921_APPEND).length !== 2) {
+    return { error: "line 252 does not end with its STE-921 append exactly once" };
+  }
+  out[STE_921_INDEX] = line.slice(0, -STE_921_APPEND.length);
+  return { lines: out };
+}

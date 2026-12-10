@@ -327,7 +327,7 @@ describe("AC-STE-369.5 — gate-check SKILL.md declares the plan_ship_coherence 
   test("probe row documents the parked NOTES row + the test-coverage file", () => {
     const idx = gateCheckSkill.indexOf("`plan_ship_coherence`");
     expect(idx).toBeGreaterThan(-1);
-    const block = gateCheckSkill.slice(idx, idx + 2500);
+    const block = gateCheckSkill.slice(idx, idx + 2700); // Amended by AC-STE-925.6 (M_29ab3f): the entry names its gate wrapper first
     expect(block).toContain("parked milestones");
     expect(block).toContain("tests/gate-check-plan-ship-coherence.test.ts");
   });

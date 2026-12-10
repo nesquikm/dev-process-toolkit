@@ -11,7 +11,7 @@
 //   (b) plugins/dev-process-toolkit/skills/deps-research/SKILL.md exists
 //       with frontmatter:
 //         context: fork
-//         agent: deps-researcher
+//         agent: dev-process-toolkit:deps-researcher
 //         user-invocable: false
 //         argument-hint: <topic>
 //         allowed-tools (if present) excludes Agent
@@ -41,7 +41,7 @@ const VALID_CHILD = [
   "name: deps-research",
   "description: child",
   "context: fork",
-  "agent: deps-researcher",
+  "agent: dev-process-toolkit:deps-researcher",
   "user-invocable: false",
   "argument-hint: <topic>",
   "---",
@@ -209,7 +209,7 @@ describe("AC-STE-301.15 — deps_researcher_subagent_invariants probe", () => {
       "---",
       "name: deps-research",
       "description: child",
-      "agent: deps-researcher",
+      "agent: dev-process-toolkit:deps-researcher",
       "user-invocable: false",
       "argument-hint: <topic>",
       "---",
@@ -231,7 +231,7 @@ describe("AC-STE-301.15 — deps_researcher_subagent_invariants probe", () => {
       "name: deps-research",
       "description: child",
       "context: fork",
-      "agent: deps-researcher",
+      "agent: dev-process-toolkit:deps-researcher",
       "argument-hint: <topic>",
       "---",
       "",
@@ -252,7 +252,7 @@ describe("AC-STE-301.15 — deps_researcher_subagent_invariants probe", () => {
       "name: deps-research",
       "description: child",
       "context: fork",
-      "agent: not-deps-researcher",
+      "agent: dev-process-toolkit:not-deps-researcher",
       "user-invocable: false",
       "argument-hint: <topic>",
       "---",
@@ -274,7 +274,7 @@ describe("AC-STE-301.15 — deps_researcher_subagent_invariants probe", () => {
       "name: deps-research",
       "description: child",
       "context: fork",
-      "agent: deps-researcher",
+      "agent: dev-process-toolkit:deps-researcher",
       "user-invocable: false",
       "argument-hint: <topic>",
       "allowed-tools: Read, Grep, Glob, Agent",

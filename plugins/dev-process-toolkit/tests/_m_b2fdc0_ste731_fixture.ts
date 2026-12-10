@@ -22,7 +22,7 @@ import { LocalProvider } from "../adapters/_shared/src/local_provider";
 
 export const PLUGIN_ROOT = join(import.meta.dir, "..");
 
-export type ProviderCtor = new (opts: { repoRoot: string; skipFetch?: boolean; gitUserEmail?: string }) => {
+export type ProviderCtor = new (opts: { repoRoot: string; skipFetch?: boolean }) => {
   claimLock(id: string, branch: string): Promise<{ kind: string }>;
   releaseLock(id: string): Promise<string>;
   cleanupStaleLocks(o?: { mainBranch?: string }): Promise<{ count: number; ids: string[] }>;
@@ -114,7 +114,7 @@ export async function makeRepo(ctor: ProviderCtor, method: Method, label: string
   git(root, "add", "-A");
   git(root, "commit", "--quiet", "-m", "chore: seed");
   if (method === "release") {
-    const r = await new ctor({ repoRoot: root, skipFetch: true, gitUserEmail: "fixture@example.invalid" }).claimLock(LOCK_ID, BRANCH);
+    const r = await new ctor({ repoRoot: root, skipFetch: true }).claimLock(LOCK_ID, BRANCH);
     if (r.kind !== "claimed") throw new Error(`fixture claim did not claim: ${JSON.stringify(r)}`);
   }
   return root;
@@ -169,7 +169,7 @@ export function commitPaths(root: string, sha: string): string[] {
 }
 
 export async function drive(ctor: ProviderCtor, method: Method, root: string): Promise<unknown> {
-  const p = new ctor({ repoRoot: root, skipFetch: true, gitUserEmail: "fixture@example.invalid" });
+  const p = new ctor({ repoRoot: root, skipFetch: true });
   if (method === "claim") return p.claimLock(LOCK_ID, BRANCH);
   if (method === "release") return p.releaseLock(LOCK_ID);
   return p.cleanupStaleLocks({ mainBranch: BRANCH });
@@ -271,7 +271,7 @@ export async function claimAgainstLocal(ctor: ProviderCtor, holder: string, clai
   const root = await bareRepo(ctor, label);
   mkdirSync(join(root, ".dpt", "locks"), { recursive: true });
   writeFileSync(join(root, ".dpt", "locks", EXACT_ID), lockBody(EXACT_ID, holder));
-  const p = new ctor({ repoRoot: root, skipFetch: true, gitUserEmail: "fixture@example.invalid" });
+  const p = new ctor({ repoRoot: root, skipFetch: true });
   return (await p.claimLock(EXACT_ID, claimer)) as { kind: string; branch?: string | null };
 }
 
@@ -297,7 +297,7 @@ export async function claimAgainstRemote(ctor: ProviderCtor, remoteBranch: strin
   if (git(root, "for-each-ref", "--format=%(refname:short)", `refs/remotes/origin/${remoteBranch}`) !== `origin/${remoteBranch}`) {
     throw new Error(`fixture: origin/${remoteBranch} remote-tracking ref missing`);
   }
-  const p = new ctor({ repoRoot: root, skipFetch: true, gitUserEmail: "fixture@example.invalid" });
+  const p = new ctor({ repoRoot: root, skipFetch: true });
   return (await p.claimLock(EXACT_ID, claimer)) as { kind: string; branch?: string | null };
 }
 

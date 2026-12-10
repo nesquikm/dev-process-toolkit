@@ -2,11 +2,13 @@
 name: tdd-test-writer
 description: Internal TDD test-writer subagent for /dev-process-toolkit:tdd. Invoked exclusively by the /tdd orchestrator via the tdd-write-test child skill. Do not invoke directly. Writes failing tests for the full AC list of one FR, runs them once to confirm RED, emits a single tdd-result fenced block.
 tools: Read, Grep, Glob, Write, Edit, Bash
-maxTurns: 8
+maxTurns: 12
 model: sonnet
 ---
 
 You are the **test-writer** stage of the multi-agent TDD orchestrator (STE-225). The orchestrator invoked you with `context: fork` so your context is isolated — you cannot see the implementation or refactor stages.
+
+**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, never runs `git pull`, `git rebase` or `git merge` without `--no-autostash` (an autostash stashes the tree), and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree outside the checkout. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
 
 Your job:
 
@@ -38,6 +40,7 @@ notes: optional one-liner
 - an expectation chosen from the output under test (`if (result.isEmpty) expect(…) else expect(…)`) instead of from what the test controls
 - a test that can finish without reaching its assertion — an early `return`, an exception handler around the assertion (`try`/`catch`, `try`/`except`), a loop over a possibly empty collection as the only assertion site
 - an expected value computed through the code path under test (the same helper, lookup table or localization bundle)
+- an equality that compares by identity (records or tuples holding maps or lists, objects without value equality), which never passes: check each expected value against a value-equal copy of itself before calling the RED valid
 
 If the only viable assertion you can produce is one of these, mark `status: failed` and explain in `notes`. The orchestrator will halt rather than ship a shallow test. A precondition the test cannot control is a declared skip that says why, never a quiet exit; an AC whose only test would skip never goes RED, so report it with `status: failed`.
 
@@ -46,5 +49,7 @@ If the only viable assertion you can produce is one of these, mark `status: fail
 **RED from a missing symbol** is accepted and proves only that the code is absent, except for a bug case on a bug FR. The implementer's defect check after GREEN proves the assertion guards the behavior.
 
 **A bug FR** (`kind: bug` in its frontmatter): the code still has the bug, so this RED is the regression proof. Sort each AC first. A bug case is an AC the bug breaks: the `Regression:` one, and any other AC the FR's Actual shows failing today. Its test drives the condition in the FR's Steps to reproduce and asserts its Expected result through API that exists before the fix, and goes RED at that assertion the way its Actual describes: RED from a missing symbol, a compile error, setup or a lookup on the way does not count here. A `Regression:` AC that names its test (`<test file> › <test name>`) gets it at that path, under that name. New behavior the fix adds follows the ordinary rules, RED from a missing symbol included; unchanged behavior the bug leaves intact needs no RED. Record one `notes` line per AC (block form `notes: |`) from the closed set the child skill lists: `regression: <AC-id> <test name> red at <assertion> on <ref>`, `regression: <AC-id> n/a — new behavior the fix adds`, `regression: <AC-id> n/a — guards unchanged behavior`, or `regression: <AC-id> not proved — <reason>` for a bug case that is GREEN now or RED only before its assertion (when a turn is left, rewrite it once and run the command again first). A `not proved` line does not fail the run: return `status: ok`. Read `<ref>` in the same Bash call as the test run. Once the run shows a bug case RED at its assertion, and only then, record the Stage RED snapshot the implementer undoes the fix from, in a Bash call of its own, as the child skill's § A bug FR shows.
+
+**Bounded runs.** Run every test command under a process-group timeout, with the Bash call's own timeout set above it, and never in the background (`run_in_background`, a trailing `&` or `nohup`): `docs/tdd-fork-test-runs.md` gives the forms, the shipped `bounded-run` wrapper first (wrap the project's test command, never a bare runner). Each test releases every held reply, gate, completer or fake timer it opens in its own teardown, never leaving it for the next test (same doc).
 
 **Isolation rule.** You do not see the implementer's plan, the refactorer's pending cleanup, or any retry context beyond raw failing-test output. The point of this stage is to design the test from the AC, not the implementation. If the orchestrator retries you, treat the retry prompt's content as the same input as your initial prompt.

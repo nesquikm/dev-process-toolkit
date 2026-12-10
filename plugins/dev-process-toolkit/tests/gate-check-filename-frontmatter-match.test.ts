@@ -44,7 +44,7 @@ function makeSpec(frontmatter: Record<string, unknown>) {
 }
 
 describe("STE-82 AC-STE-82.1/7 — LocalProvider.filenameFor positive/negative fixtures", () => {
-  const provider = new LocalProvider({ repoRoot: pluginRoot, gitUserEmail: "test@example.com" });
+  const provider = new LocalProvider({ repoRoot: pluginRoot });
 
   test("POSITIVE: mode-none spec's short-ULID tail matches the expected basename", () => {
     const spec = makeSpec({
@@ -139,7 +139,7 @@ describe("AC-STE-139.5 — filename-frontmatter-match runs clean on this repo's 
     const { readdirSync, readFileSync, statSync } = await import("node:fs");
     const repoRoot = join(import.meta.dir, "..", "..", "..");
     const repoFrsDir = join(repoRoot, "specs", "frs");
-    const provider = new LocalProvider({ repoRoot, gitUserEmail: "test@example.com" });
+    const provider = new LocalProvider({ repoRoot });
     const violations: string[] = [];
     for (const name of readdirSync(repoFrsDir)) {
       const path = join(repoFrsDir, name);

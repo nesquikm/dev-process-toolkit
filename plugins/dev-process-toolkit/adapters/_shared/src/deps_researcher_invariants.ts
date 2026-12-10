@@ -10,7 +10,7 @@
 //         model: haiku
 //   (b) skills/deps-research/SKILL.md exists with frontmatter
 //         context: fork
-//         agent: deps-researcher
+//         agent: dev-process-toolkit:deps-researcher
 //         user-invocable: false
 //         allowed-tools (if present) excludes Agent
 //
@@ -29,13 +29,15 @@ import {
   type IntegrityReport,
   type IntegrityViolation,
   type Severity,
+  pluginAgentName,
 } from "./tdd_probe_helpers";
 
 export type { IntegrityReport, IntegrityViolation, Severity };
 
 const AGENT_FILE = "deps-researcher.md";
 const SKILL_DIR = "deps-research";
-const EXPECTED_AGENT = "deps-researcher";
+const AGENT_STEM = "deps-researcher";
+const EXPECTED_AGENT = pluginAgentName(AGENT_STEM);
 
 const REQUIRED_TOOLS: ReadonlyArray<string> = ["Read", "Grep", "Glob"];
 const FORBIDDEN_TOOLS: ReadonlyArray<string> = ["Write", "Edit", "Bash", "Agent"];
@@ -47,7 +49,7 @@ function buildMessage(noteBody: string, file: string): string {
       "stage depends on (a) agents/deps-researcher.md carrying " +
       "`tools: Read, Grep, Glob` (no Write/Edit/Bash/Agent) and " +
       "`model: haiku`, and (b) skills/deps-research/SKILL.md carrying " +
-      "`context: fork`, `agent: deps-researcher`, `user-invocable: false`, " +
+      "`context: fork`, `agent: dev-process-toolkit:deps-researcher`, `user-invocable: false`, " +
       "and (if present) an `allowed-tools` that excludes `Agent`. Re-add " +
       "the missing shape per skills/deps-research/SKILL.md and " +
       "agents/deps-researcher.md.",
@@ -184,7 +186,7 @@ export async function runDepsResearcherInvariantsProbe(
         );
       }
 
-      // agent: deps-researcher exact.
+      // agent: dev-process-toolkit:deps-researcher exact.
       const agentName = fm.agent ?? "";
       if (agentName !== EXPECTED_AGENT) {
         pushViolation(

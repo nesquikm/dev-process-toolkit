@@ -329,16 +329,16 @@ describe("AC-STE-591.1 — skills/gate-check/SKILL.md probe #23 row states the s
 // ===========================================================================
 
 describe("AC-STE-591.2 — traceability_link_validity.ts is unchanged and followable in both directions", () => {
-  test("git diff main...HEAD on the module is empty", () => {
-    const proc = spawnSync("git", ["diff", "--quiet", "main...HEAD", "--", TRACEABILITY_MODULE], {
-      cwd: PLUGIN_ROOT,
-      encoding: "utf-8",
-    });
-    expect(proc.status, `main...HEAD touches ${TRACEABILITY_MODULE}: ${proc.stderr}`).toBe(0);
+  // Amended by AC-STE-924.1 (M_29ab3f): STE-924 blanks HTML comments in this module. Its hunks
+  // carry the STE-924 marker and are admitted; any other edit still fails both legs.
+  const STE_924_MARK = /Amended by AC-STE-924\.1 \(M_29ab3f\)/;
+  test("git diff main...HEAD on the module is empty beyond the marked STE-924 hunks", () => {
+    const base = spawnSync("git", ["merge-base", "main", "HEAD"], { cwd: PLUGIN_ROOT, encoding: "utf-8" }).stdout.trim(); // Amended by AC-STE-924.1 (M_29ab3f)
+    expectUneditedBeyondMarked(TRACEABILITY_MODULE, base, STE_924_MARK); // Amended by AC-STE-924.1 (M_29ab3f)
   });
 
-  test("the working tree matches main too (git diff --quiet main)", () => {
-    expectUnedited(TRACEABILITY_MODULE, "main");
+  test("the working tree matches main too, beyond the marked STE-924 hunks", () => {
+    expectUneditedBeyondMarked(TRACEABILITY_MODULE, "main", STE_924_MARK); // Amended by AC-STE-924.1 (M_29ab3f)
   });
 
   test("a sibling path link yields >= 1 violation naming the FR; the bare tracker ID yields zero", async () => {

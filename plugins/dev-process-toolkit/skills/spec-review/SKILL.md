@@ -35,7 +35,7 @@ The orchestrator runs in the **main context** (no `context: fork`) so it can par
    - The changed-files / source-tree surface to scan.
    - The project test command (from CLAUDE.md Key Commands / Gating rule) as reference context ONLY — the fork's toolset is read-only and cannot run it.
 
-   The child skill carries `context: fork` + `user-invocable: false` + `agent: spec-reviewer`. It runs in an isolated context with a read-only toolset (`Read, Grep, Glob`); it cannot Write, Edit, run Bash, or spawn nested Agents. It does the trace + classify + drift-scan work and ends its turn with exactly one fenced ` ```spec-review-result ` block.
+   The child skill carries `context: fork` + `user-invocable: false` + `agent: dev-process-toolkit:spec-reviewer`. It runs in an isolated context with a read-only toolset (`Read, Grep, Glob`); it cannot Write, Edit, run Bash, or spawn nested Agents. It does the trace + classify + drift-scan work and ends its turn with exactly one fenced ` ```spec-review-result ` block.
 
 3. **Parse the fenced block** — Call `parseSpecReviewResultBlock(stdout)` from `adapters/_shared/src/spec_review_result.ts` on the child's full output. The parser returns `{ ok: true, block }` on conforming output or `{ ok: false, reason }` on a format violation. The block payload is:
 
@@ -100,7 +100,7 @@ When `drift_count` is `0` or `1`, `formatDriftHint` returns `null` and the orche
 
 The threshold + literal-line shape live in `adapters/_shared/src/spec_review_drift_hint.ts` (`formatDriftHint(count)`) so the rule is integration-testable across `0` / `1` / `2` / `4` drift fixtures (`tests/spec-review-drift-hint.test.ts`). Per the migration split: the audit fork emits the count (so `drift_count >= 2` is the canonical threshold check), main emits the line — both halves of the rule remain testable, and bypassing the helper string and re-deriving the line inline is a contract violation caught by the doc-conformance test.
 
-**Closing summary — the status block.** `/spec-review` closes with **exactly one** `stage-status-block` fence as the LAST thing in its report, with at most 12 lines of prose lead-in above it — the block **replaces** the narration this contract formerly mandated rather than riding beneath it. Fixed section order, the `- (none found)` fallback and the caps live in `docs/stage-status-block.md`; adoption is graded by `adapters/_shared/src/stage_block_adoption.ts`. Skip this block when the invocation body carries the driven-run marker: the orchestrator drives the next step in the same turn.
+**Closing summary — the status block.** `/spec-review` closes with **exactly one** `stage-status-block` fence as the LAST thing in its report, with at most 12 lines of prose lead-in above it — the block **replaces** the narration this contract formerly mandated rather than riding beneath it. Fixed section order, the `- (none found)` fallback and the caps live in `docs/stage-status-block.md`; adoption is graded by `adapters/_shared/src/stage_block_adoption.ts`. Skip this block when the invocation body carries the driven-run marker: the orchestrator drives the next step in the same turn. Under that marker, end the report with `Continuing with <next step>.` and start that step in the same turn.
 
 ```stage-status-block
 stage: spec-review   # then milestone, status, summary, gate, drive, e2e, follow_ups in fixed order — docs/stage-status-block.md

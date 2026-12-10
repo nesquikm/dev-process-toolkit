@@ -199,6 +199,15 @@ agent: Explore    # Built-in: Explore, Plan, general-purpose, or a custom name f
 ---
 ```
 
+A plugin skill must prefix its plugin's agent name: `agent: <plugin>:<agent>`, where `<agent>` is the file stem under the plugin's `agents/`. The harness does not match a short name to a plugin agent, so a fork naming its agent by the short name alone (`spec-reviewer`) silently runs as `general-purpose` with every tool, read-only auditors included. This plugin's audit fork therefore declares:
+
+```yaml
+---
+context: fork
+agent: dev-process-toolkit:spec-reviewer
+---
+```
+
 Seven shipped skills carry this frontmatter, so the failure modes and prompt-passing ergonomics are road-tested here rather than hypothetical. Each pairs `context: fork` with an `agent:` naming its own subagent, carries `user-invocable: false` so it stays off the slash menu, and returns a single fenced result block its orchestrator parses — `tdd-result` (the three action forks), `tdd-spec-review-result`, `spec-review-result`, `spec-research-result` and `deps-research-result`. The pairing is enforced: `/gate-check` probe #39 (`tdd_orchestrator_integrity`) hard-fails if a TDD child loses it, and probes #50, #51 and #54 cover the audit fork and the two research forks.
 
 Two skills carry `user-invocable: false` WITHOUT being fork children — `/upgrade` and `setup-template`. They are dispatched by name (by `/gate-check` probe #69's remedy and by `/setup --template`), not forked, so do not read the frontmatter flag as a fork marker on its own.

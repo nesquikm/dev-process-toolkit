@@ -537,7 +537,8 @@ function withoutRunStart(raw: string): unknown {
   const json = JSON.parse(text) as { hooks: Record<string, Array<{ matcher?: string; hooks: Array<{ command?: string }> }>> };
   for (const [ev, groups] of Object.entries(json.hooks)) {
     json.hooks[ev] = groups
-      .map((g) => ({ ...g, hooks: g.hooks.filter((h) => !(h.command ?? "").endsWith("/run-start-snapshot.sh")) }))
+      // Amended by AC-STE-916.2 (M_c11bba): the pre-fork-git-guard entry is taken out too.
+      .map((g) => ({ ...g, hooks: g.hooks.filter((h) => !(h.command ?? "").endsWith("/run-start-snapshot.sh") && !(h.command ?? "").endsWith("/pre-fork-git-guard.sh")) }))
       .filter((g) => g.hooks.length > 0);
   }
   return json;

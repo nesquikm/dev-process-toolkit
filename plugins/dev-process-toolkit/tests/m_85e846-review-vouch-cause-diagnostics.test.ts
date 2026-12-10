@@ -424,9 +424,10 @@ function shapes(): Shape[] {
       runs: true,
     },
     {
-      name: "FORBID — the same command PIPED (`2>&1 | tail -1`), the reviewer's own mint",
+      // Amended by AC-STE-926.1 (M_29ab3f): a piped call is read, and its receipt names the checkout it targets.
+      name: "PERMIT — the same command PIPED (`2>&1 | tail -1`), the reviewer's own mint",
       command: () => `bun run "${FRONT_DOOR}" gate-check "${BE}" 2>&1 | tail -1`,
-      runs: false,
+      runs: true,
     },
     {
       name: "FORBID — a bare RELATIVE path to the front door",
@@ -522,7 +523,8 @@ describe("M_85e846 review §4 — the shipped wrapper tells the three states apa
   async function nothingRanRun(): Promise<Run> {
     return runGate(
       commit(BE),
-      transcript([...skillCall("tu1", PAST), ...bashCall("b1", pipedRun(BE), [beLine])]),
+      // Amended by AC-STE-926.1 (M_29ab3f): a piped run is read now; a call inside `$(…)` is still not.
+      transcript([...skillCall("tu1", PAST), ...bashCall("b1", `echo "$(${pipedRun(BE)})"`, [beLine])]),
     );
   }
 

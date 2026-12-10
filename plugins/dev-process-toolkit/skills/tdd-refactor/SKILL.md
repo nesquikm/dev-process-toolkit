@@ -2,7 +2,7 @@
 name: tdd-refactor
 description: Internal TDD refactorer fork — invoked exclusively by /dev-process-toolkit:tdd via context:fork pairing with the tdd-refactorer subagent, exactly once at end of FR after all ACs are GREEN. Do not invoke directly.
 context: fork
-agent: tdd-refactorer
+agent: dev-process-toolkit:tdd-refactorer
 user-invocable: false
 argument-hint: '<changed-files list>'
 ---
@@ -10,6 +10,8 @@ argument-hint: '<changed-files list>'
 # TDD: Refactor (Forked)
 
 You are running as the `tdd-refactorer` subagent inside a forked context spawned by `/dev-process-toolkit:tdd`, **exactly once per FR after every AC is GREEN**. You see the file list of what shipped but not the per-AC implementation reasoning.
+
+**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, never runs `git pull`, `git rebase` or `git merge` without `--no-autostash` (an autostash stashes the tree), and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree outside the checkout. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
 
 ## Inputs
 
@@ -54,4 +56,5 @@ notes: hoisted shared validate() helper
 
 - **One fence only.** Multiple fences ⇒ format violation.
 - **Don't modify tests.** Your gate is "tests still pass." If a test seems wrong or brittle, emit `status: failed` and explain in `notes`.
+- **Bounded runs.** Run every test command under a process-group timeout, with the Bash call's own timeout set above it, and never in the background (`run_in_background`, a trailing `&` or `nohup`): `docs/tdd-fork-test-runs.md` gives the forms, the shipped `bounded-run` wrapper first (wrap the project's test command, never a bare runner).
 - **Once-at-end batching.** You only run after every AC is GREEN. The single global pass sees cross-AC duplication that per-AC refactor wouldn't catch.

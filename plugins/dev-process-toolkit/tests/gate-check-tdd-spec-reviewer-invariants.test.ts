@@ -18,7 +18,7 @@ import {
 //   (b) plugins/dev-process-toolkit/skills/tdd-spec-review/SKILL.md exists
 //       with frontmatter:
 //         context: fork
-//         agent: tdd-spec-reviewer
+//         agent: dev-process-toolkit:tdd-spec-reviewer
 //         user-invocable: false
 //         allowed-tools (if present) excludes Agent
 //
@@ -41,7 +41,7 @@ const VALID_CHILD = [
   "name: tdd-spec-review",
   "description: child",
   "context: fork",
-  "agent: tdd-spec-reviewer",
+  "agent: dev-process-toolkit:tdd-spec-reviewer",
   "user-invocable: false",
   "---",
   "",
@@ -171,7 +171,7 @@ describe("AC-STE-296.8 — tdd_spec_reviewer_subagent_invariants probe", () => {
       "---",
       "name: tdd-spec-review",
       "description: child",
-      "agent: tdd-spec-reviewer",
+      "agent: dev-process-toolkit:tdd-spec-reviewer",
       "user-invocable: false",
       "---",
       "",
@@ -192,7 +192,7 @@ describe("AC-STE-296.8 — tdd_spec_reviewer_subagent_invariants probe", () => {
       "name: tdd-spec-review",
       "description: child",
       "context: fork",
-      "agent: tdd-spec-reviewer",
+      "agent: dev-process-toolkit:tdd-spec-reviewer",
       "---",
       "",
       "Body",
@@ -212,7 +212,7 @@ describe("AC-STE-296.8 — tdd_spec_reviewer_subagent_invariants probe", () => {
       "name: tdd-spec-review",
       "description: child",
       "context: fork",
-      "agent: not-spec-reviewer",
+      "agent: dev-process-toolkit:not-spec-reviewer",
       "user-invocable: false",
       "---",
       "",
@@ -233,7 +233,7 @@ describe("AC-STE-296.8 — tdd_spec_reviewer_subagent_invariants probe", () => {
       "name: tdd-spec-review",
       "description: child",
       "context: fork",
-      "agent: tdd-spec-reviewer",
+      "agent: dev-process-toolkit:tdd-spec-reviewer",
       "user-invocable: false",
       "allowed-tools: Read, Grep, Glob, Agent",
       "---",

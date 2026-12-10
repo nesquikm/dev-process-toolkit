@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# bounded-run <seconds> <command…> — run a test command under a process-group bound (STE-927).
+#
+# The command runs in a process group of its own. At <seconds> every process in
+# that group gets TERM, and KILL after a 5 s grace: exit 124 when the group is
+# gone after the TERM, 137 after the KILL, as `timeout -k` does. A runner killed
+# by a signal exits 128 plus the signal number, so a crash never reads as a pass.
+# After a runner that exits on its own, any process still in its group (a test
+# host the runner left behind) gets TERM, then KILL after the grace, and one
+# stderr line names how many were reaped; the runner's own exit code is kept.
+# TERM, INT or HUP sent to the wrapper itself ends the whole group the same way
+# (TERM, then KILL after the grace) and exits 128 plus the signal number.
+# A process that starts its own session (setsid, a detached spawn) leaves the
+# group and is out of reach: the test that starts it must end it.
+# See docs/tdd-fork-test-runs.md.
+if [ "$#" -lt 2 ] || ! [[ "$1" =~ ^[0-9]+$ ]] || [ "$1" -lt 1 ]; then
+  echo "usage: bounded-run <seconds> <command…>  (seconds: a whole number, at least 1)" >&2
+  exit 2
+fi
+exec perl -e '
+  use strict; use warnings; use POSIX ();
+  my $t = shift @ARGV;
+  # TERM, INT and HUP stay blocked from before the fork until the handlers below are in place, so a
+  # signal in between is held, not lost with the runner orphaned; the child unblocks before exec.
+  my $mask = POSIX::SigSet->new(POSIX::SIGTERM(), POSIX::SIGINT(), POSIX::SIGHUP());
+  POSIX::sigprocmask(POSIX::SIG_BLOCK(), $mask);
+  my $p = fork;
+  die "bounded-run: fork failed: $!\n" unless defined $p;
+  if (!$p) { setpgrp(0, 0); POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), $mask); exec { $ARGV[0] } @ARGV or exit 127 }
+  sub group_alive { kill(0, -$p) }
+  sub end_group {
+    kill "TERM", -$p;
+    for (1 .. 50) { select undef, undef, undef, 0.1; waitpid $p, 1; return 1 unless group_alive() }
+    kill "KILL", -$p;
+    return 0;
+  }
+  $SIG{ALRM} = sub { exit(end_group() ? 124 : 137) };
+  # The runner is in a group of its own, so a signal to the caller'"'"'s group no longer reaches it:
+  # the wrapper passes TERM, INT and HUP on to the whole group and exits as the signal would.
+  my %num = (TERM => 15, INT => 2, HUP => 1);
+  for my $s (keys %num) { $SIG{$s} = sub { end_group(); exit 128 + $num{$s} } }
+  POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), $mask);
+  alarm $t;
+  waitpid $p, 0;
+  my $st = $?;
+  alarm 0;
+  if (group_alive()) {
+    my @left = grep { /\d/ } `pgrep -g $p 2>/dev/null`;
+    my $n = @left ? scalar @left : 1;
+    end_group();
+    print STDERR "bounded-run: reaped $n leftover process(es) from the test run'"'"'s process group\n";
+  }
+  exit($st & 127 ? 128 + ($st & 127) : $st >> 8);
+' "$@"

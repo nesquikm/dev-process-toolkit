@@ -84,12 +84,14 @@ describe("the implementer's plant procedure", () => {
 
   // A bare `perl -e 'alarm …; exec …'` signals only the shell and leaves a
   // hung runner spinning; the fallback must end the whole process group.
+  // Amended by STE-917 (round 2): the fallback now runs the runner in a group of its own,
+  // TERMs that group and KILLs it after a 5 s grace (docs/tdd-fork-test-runs.md).
   test("the skill's perl fallback ends the whole process group", () => {
-    expect(read(IMPLEMENTER_SKILL)).toContain(`$SIG{ALRM}=sub{kill "TERM",-$$}; setpgrp; alarm shift; system @ARGV`);
+    expect(read(IMPLEMENTER_SKILL)).toContain(`$p=fork; if(!$p){setpgrp; exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "TERM",-$p;`);
   });
 
   test("the agent's perl fallback ends the whole process group", () => {
-    expect(read(IMPLEMENTER_AGENT)).toContain(`$SIG{ALRM}=sub{kill "TERM",-$$}; setpgrp; alarm shift; system @ARGV`);
+    expect(read(IMPLEMENTER_AGENT)).toContain(`$p=fork; if(!$p){setpgrp; exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "TERM",-$p;`);
   });
 
   test("two GREEN plants are the only verdict row", () => {
@@ -107,12 +109,13 @@ describe("/implement — what it carries from /tdd and the e2e hook", () => {
   });
 });
 
-// STE-897: Python reuses cached bytecode when a source file's size and the
-// second of its last change match, so a same-size plant copied in within the
-// second after a run can execute the old body. The defect check stops Python
-// writing bytecode and drops the planted file's cached copy after every copy
-// into place, the trap's restore included.
-describe("the implementer's defect check — compiled-output caches (STE-897)", () => {
+// STE-918 (supersedes the STE-897 removal rows): Python reuses cached bytecode
+// when a source file's size and the second of its last change match, so a
+// same-size plant copied in within the second after a run can execute the old
+// body. The defect check points Python's cache at an empty prefix outside the
+// source tree, with writing off, so no stale copy is read and nothing is
+// deleted: the per-copy `rm` of `__pycache__/<stem>.*.pyc` is gone everywhere.
+describe("the implementer's defect check — compiled-output caches (A18, STE-918)", () => {
   // Step 5 of the skill: from its heading to step 6.
   const skillStep5 = () => {
     const text = read(IMPLEMENTER_SKILL);
@@ -131,43 +134,33 @@ describe("the implementer's defect check — compiled-output caches (STE-897)", 
     expect(end).toBeGreaterThan(start);
     return text.slice(start, end);
   };
-  const TRAP_WITH_REMOVAL = /trap '[^'\n]*__pycache__\/<stem>\.\*\.pyc[^'\n]*' EXIT/;
+  const EXPORT_LINE =
+    'export PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX="<git-dir>/dpt-defect-check/<AC-id>/pycache"';
+  // An `rm` whose operands (up to the end of its command) name a `.pyc`.
+  const RM_OF_PYC = /\brm\b[^;&|'`\n]*\.pyc/;
+  const REMOVAL_PATTERN = "__pycache__/<stem>.*.pyc";
 
-  test("AC-STE-897.1: the skill exports PYTHONDONTWRITEBYTECODE=1 inside the check's bash -c", () => {
-    expect(skillStep5()).toContain("export PYTHONDONTWRITEBYTECODE=1");
+  test("AC-STE-918.1: the skill's step 5 contains the export line verbatim", () => {
+    expect(skillStep5()).toContain(EXPORT_LINE);
   });
 
-  test("AC-STE-897.2: the skill removes the planted file's __pycache__/<stem>.*.pyc after every copy into place", () => {
-    const step = skillStep5();
-    expect(step).toContain("__pycache__/<stem>.*.pyc");
-    expect(step).toContain("after every copy into place");
+  test("AC-STE-918.1: the skill's step 5 contains no rm of a .pyc", () => {
+    expect(skillStep5()).not.toMatch(RM_OF_PYC);
   });
 
-  test("AC-STE-897.2: the skill's trap … EXIT text includes the removal", () => {
-    expect(skillStep5()).toMatch(TRAP_WITH_REMOVAL);
+  test("AC-STE-918.1: the skill's step 5 drops the __pycache__/<stem>.*.pyc pattern", () => {
+    expect(skillStep5()).not.toContain(REMOVAL_PATTERN);
   });
 
-  test("AC-STE-897.3: the agent exports PYTHONDONTWRITEBYTECODE=1", () => {
-    expect(agentStep6()).toContain("export PYTHONDONTWRITEBYTECODE=1");
+  test("AC-STE-918.1: the agent's step 6 contains the export line verbatim", () => {
+    expect(agentStep6()).toContain(EXPORT_LINE);
   });
 
-  test("AC-STE-897.3: the agent removes __pycache__/<stem>.*.pyc after the Regression git show undo plant", () => {
-    const step = agentStep6();
-    const start = step.indexOf("When the AC's body begins `Regression:`");
-    const end = step.indexOf("The line always names the undo first", start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const regression = step.slice(start, end);
-    expect(regression).toContain("git show");
-    expect(regression).toContain("__pycache__/<stem>.*.pyc");
+  test("AC-STE-918.1: the agent's step 6 contains no rm of a .pyc", () => {
+    expect(agentStep6()).not.toMatch(RM_OF_PYC);
   });
 
-  test("AC-STE-897.3: the agent's trap clause includes the removal", () => {
-    expect(agentStep6()).toMatch(TRAP_WITH_REMOVAL);
-  });
-
-  // Fix round 1: AC-STE-897.4 — the agent's general rule is pinned as the skill's is.
-  test("AC-STE-897.3: the agent removes __pycache__/<stem>.*.pyc after every copy into place", () => {
-    expect(agentStep6()).toMatch(/after every copy into place[^.]*__pycache__\/<stem>\.\*\.pyc/);
+  test("AC-STE-918.1: the agent's step 6 drops the __pycache__/<stem>.*.pyc pattern", () => {
+    expect(agentStep6()).not.toContain(REMOVAL_PATTERN);
   });
 });

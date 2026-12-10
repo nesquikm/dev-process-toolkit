@@ -142,9 +142,9 @@ describe("AC-STE-308.2 — spec-review-audit child skill frontmatter", () => {
     expect(fm.context).toBe("fork");
   });
 
-  test("frontmatter `agent: spec-reviewer` (resolves to the new subagent)", () => {
+  test("frontmatter `agent: dev-process-toolkit:spec-reviewer` (resolves to the new subagent)", () => {
     const fm = parseFrontmatter(readIfExists(childSkillPath));
-    expect(fm.agent).toBe("spec-reviewer");
+    expect(fm.agent).toBe("dev-process-toolkit:spec-reviewer");
   });
 
   test("frontmatter `user-invocable: false`", () => {

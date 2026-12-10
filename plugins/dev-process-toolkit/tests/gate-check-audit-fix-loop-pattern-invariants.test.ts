@@ -116,7 +116,7 @@ function makeFixture(overrides: FixtureOverrides = {}): {
       entry.child,
     )
       ? overrides.children![entry.child]
-      : validChild({ name: entry.child, agent: entry.subagent });
+      : validChild({ name: entry.child, agent: `dev-process-toolkit:${entry.subagent}` });
     if (childBody !== null) {
       const dir = join(skillsBase, entry.child);
       mkdirSync(dir, { recursive: true });
@@ -230,7 +230,7 @@ describe("AC-STE-307.3 — per-entry probe assertions", () => {
   test("(AC-STE-307.5b) child skill missing `context: fork` ⇒ violation row cites the skill path", async () => {
     const badChild = validChild({
       name: "tdd-spec-review",
-      agent: "tdd-spec-reviewer",
+      agent: "dev-process-toolkit:tdd-spec-reviewer",
       contextFork: false,
     });
     const fx = makeFixture({ children: { "tdd-spec-review": badChild } });
@@ -271,7 +271,7 @@ describe("AC-STE-307.3 — per-entry probe assertions", () => {
   test("(AC-STE-307.5d) child declaring `allowed-tools: Read, Agent` ⇒ violation names Agent", async () => {
     const badChild = validChild({
       name: "tdd-spec-review",
-      agent: "tdd-spec-reviewer",
+      agent: "dev-process-toolkit:tdd-spec-reviewer",
       allowedTools: "Read, Agent",
     });
     const fx = makeFixture({ children: { "tdd-spec-review": badChild } });
@@ -351,7 +351,7 @@ describe("AC-STE-307.3 — per-entry probe assertions", () => {
   test("child missing `user-invocable: false` ⇒ violation", async () => {
     const badChild = validChild({
       name: "tdd-spec-review",
-      agent: "tdd-spec-reviewer",
+      agent: "dev-process-toolkit:tdd-spec-reviewer",
       userInvocableFalse: false,
     });
     const fx = makeFixture({ children: { "tdd-spec-review": badChild } });
@@ -417,7 +417,7 @@ describe("AC-STE-307.3 — per-entry probe assertions", () => {
   test("violation message follows NFR-10 canonical shape (Remedy + Context)", async () => {
     const badChild = validChild({
       name: "tdd-spec-review",
-      agent: "tdd-spec-reviewer",
+      agent: "dev-process-toolkit:tdd-spec-reviewer",
       contextFork: false,
     });
     const fx = makeFixture({ children: { "tdd-spec-review": badChild } });
@@ -459,7 +459,7 @@ describe("AC-STE-307.4 — vacuous on absent-plugin-content fixture", () => {
     mkdirSync(join(skillsBase, "tdd-spec-review"), { recursive: true });
     writeFileSync(
       join(skillsBase, "tdd-spec-review", "SKILL.md"),
-      validChild({ name: "tdd-spec-review", agent: "tdd-spec-reviewer" }),
+      validChild({ name: "tdd-spec-review", agent: "dev-process-toolkit:tdd-spec-reviewer" }),
     );
     try {
       const r = await runAuditFixLoopPatternInvariantsProbe(root);

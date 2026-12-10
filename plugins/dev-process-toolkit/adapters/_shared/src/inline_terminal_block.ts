@@ -114,10 +114,21 @@ function stripStatusFences(report: string): string {
 export function stageReportFor(
   standaloneReport: string,
   promptBody: string,
+  next?: string,
 ): string {
   const report = String(standaloneReport ?? "");
-  return terminalBlockSuppressed(promptBody) ? stripStatusFences(report) : report;
+  if (!terminalBlockSuppressed(promptBody)) return report;
+  const stripped = stripStatusFences(report);
+  // STE-929: a driven report with no block read like a finished turn, and a worker stopped there.
+  if (next === undefined || next.trim() === "") return stripped;
+  return `${stripped.replace(/\n+$/, "")}\n\n${DRIVEN_CONTINUATION}${next.trim()}.`;
 }
+
+/**
+ * STE-929 — the head of the line a driven report ends with, `Continuing with <next>.`:
+ * with the status block gone, it is what tells the reader the turn goes on.
+ */
+export const DRIVEN_CONTINUATION = "Continuing with ";
 
 // ---------------------------------------------------------------------------
 // The authoring half (AC-STE-550.3)
@@ -139,7 +150,8 @@ export function stageReportFor(
  */
 export const DRIVEN_SUPPRESSION_CLAUSE =
   "Skip this block when the invocation body carries the driven-run marker: " +
-  "the orchestrator drives the next step in the same turn.";
+  "the orchestrator drives the next step in the same turn. " +
+  "Under that marker, end the report with `Continuing with <next step>.` and start that step in the same turn.";
 
 /** Does this authoring surface document the driven-suppression branch? */
 export function documentsDrivenSuppression(skillBody: string): boolean {

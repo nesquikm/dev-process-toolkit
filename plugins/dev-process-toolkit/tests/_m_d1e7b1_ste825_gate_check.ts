@@ -9,6 +9,7 @@
  *
  * Amended by AC-STE-825.3 (M_d1e7b1)
  */
+import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 /** 1-based line of the inserted truth-table row in the current file. */
 export const STE_825_ROW_LINE = 62;
@@ -148,9 +149,89 @@ export function undoSte898(text: string): string {
   return lines.join("\n");
 }
 
-/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35) */
+/**
+ * STE-923 (M_c11bba) — probes #50 and #51 name their fork skill's agent with the plugin prefix,
+ * and the #39 and #54 entries say the value must be prefixed and name the paired agent:
+ * one in-place rewrite per entry line, as exact bytes; nothing else in the file moves.
+ * Amended by AC-STE-923.4 (M_c11bba)
+ */
+export const STE_923_EDITS: ReadonlyArray<{ line: number; prefix: string; before: string; after: string }> = [
+  { line: 138, prefix: "50. ", before: "`agent: tdd-spec-reviewer`", after: "`agent: dev-process-toolkit:tdd-spec-reviewer`" },
+  { line: 139, prefix: "51. ", before: "`agent: deps-researcher`", after: "`agent: dev-process-toolkit:deps-researcher`" },
+  { line: 119, prefix: "39. ", before: "(c) each child's `agent:` field resolves to an existing `agents/*.md`", after: "(c) each child's `agent:` field is `dev-process-toolkit:<name>` and resolves to its paired `agents/<name>.md`" },
+  { line: 142, prefix: "54. ", before: "an `agent:` resolving to an existing `plugins/dev-process-toolkit/agents/<name>.md`", after: "an `agent:` of `dev-process-toolkit:<name>` resolving to the paired `plugins/dev-process-toolkit/agents/<name>.md`" },
+];
+
+/** The file with the STE-923 rewrites taken out, or the input unchanged if any is not byte-for-byte in place. Amended by AC-STE-923.4 (M_c11bba) */
+export function undoSte923(text: string): string {
+  const lines = text.split("\n");
+  for (const e of STE_923_EDITS) {
+    const line = lines[e.line - 1];
+    if (line === undefined || !line.startsWith(e.prefix) || line.split(e.after).length !== 2) return text;
+  }
+  for (const e of STE_923_EDITS) lines[e.line - 1] = lines[e.line - 1]!.replace(e.after, e.before);
+  return lines.join("\n");
+}
+
+/**
+ * STE-924 (M_29ab3f) — probe #23's entry gains one clause: references inside HTML comments are
+ * not read. One in-place insertion on the entry line, as exact bytes; nothing else in the file
+ * moves. Amended by AC-STE-924.4 (M_29ab3f)
+ */
+export const STE_924_EDITS: ReadonlyArray<{ line: number; prefix: string; before: string; after: string }> = [
+  {
+    line: 79,
+    prefix: "23. ",
+    before: "OR `specs/frs/archive/<id>.md`. Broken link",
+    after: "OR `specs/frs/archive/<id>.md`; references inside HTML comments are not read. Broken link",
+  },
+];
+
+/** The file with the STE-924 insertion taken out, or the input unchanged if it is not byte-for-byte in place. Amended by AC-STE-924.4 (M_29ab3f) */
+export function undoSte924(text: string): string {
+  const lines = text.split("\n");
+  for (const e of STE_924_EDITS) {
+    const line = lines[e.line - 1];
+    if (line === undefined || !line.startsWith(e.prefix) || line.split(e.after).length !== 2) return text;
+  }
+  for (const e of STE_924_EDITS) lines[e.line - 1] = lines[e.line - 1]!.replace(e.after, e.before);
+  return lines.join("\n");
+}
+
+/**
+ * STE-925 (M_29ab3f) — probe #63's entry names the gate entry it runs and gains one closing sentence:
+ * a plan archived on this branch is a notes row. Two in-place rewrites on the entry line, as exact bytes; nothing else in the
+ * file moves. Amended by AC-STE-925.6 (M_29ab3f)
+ */
+export const STE_925_EDITS: ReadonlyArray<{ line: number; prefix: string; before: string; after: string }> = [
+  {
+    line: 151,
+    prefix: "63. ",
+    before: "— call `runPlanShipCoherenceProbe(projectRoot)` from",
+    after: "— call `runPlanShipCoherenceGate(projectRoot)`, which runs `runPlanShipCoherenceProbe(projectRoot)` and adds the window note at the end of this entry, from",
+  },
+  {
+    line: 151,
+    prefix: "63. ",
+    before: "naming every pending sibling. (STE-369)",
+    after: "naming every pending sibling. An archived plan with neither key whose file is absent from HEAD's merge-base with the local trunk and with every remote-tracking trunk was archived on this branch: it is one **GATE PASSED WITH NOTES** row `awaiting release: <M> (archived on this branch; /ship-milestone stamps shipped_in)` instead, and any git doubt keeps the failure. (STE-369)",
+  },
+];
+
+/** The file with the STE-925 insertion taken out, or the input unchanged if it is not byte-for-byte in place. Amended by AC-STE-925.6 (M_29ab3f) */
+export function undoSte925(text: string): string {
+  const lines = text.split("\n");
+  for (const e of STE_925_EDITS) {
+    const line = lines[e.line - 1];
+    if (line === undefined || !line.startsWith(e.prefix) || line.split(e.after).length !== 2) return text;
+  }
+  for (const e of STE_925_EDITS) lines[e.line - 1] = lines[e.line - 1]!.replace(e.after, e.before);
+  return lines.join("\n");
+}
+
+/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35); Amended by AC-STE-923.4 (M_c11bba); Amended by AC-STE-924.4 (M_29ab3f); Amended by AC-STE-925.6 (M_29ab3f); Amended by AC-STE-929.3 (M_29ab3f) */
 export function undoGateCheckM_d1e7b1(text: string): string {
-  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(undoSte898(text))))));
+  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(undoSte898(undoSte923(undoSte924(undoSte925(undoSte929(text))))))))));
 }
 
 /** Where a pre-M_d1e7b1 1-based line of gate-check/SKILL.md sits now (both insertions). */

@@ -187,15 +187,7 @@ Prompt 2's body is informational only — whether the probed tool is present doe
 
 Accept `y`/`n`/`yes`/`no` case-insensitively; other inputs re-prompt with the remedy `answer y or n`. If the project already has a `## Docs` section, show the current value inline on each prompt (e.g., `Generate user-facing docs? [current: true]`) and accept empty input as "keep current".
 
-If the user answers `no` to both prompts 1 and 2, refuse with NFR-10 canonical shape and re-ask only those two (changelog_ci_owned is preserved between retries):
-
-```
-/setup: at least one docs mode must be enabled to write the ## Docs section.
-Remedy: answer yes to either "user-facing docs?" or "packages API refs?", or decline both to skip docs configuration entirely (the ## Docs section will not be written and /docs will be a no-op).
-Context: mode=<tracker-mode>, skill=setup
-```
-
-If the user declines both on the re-ask, **still emit** the `## Docs` section with all-false defaults. The legacy "absent section ≡ all-false" backward-compat shape is preserved on **read** — `readDocsConfig` returns all-false for an absent section — but `/setup`-generated files always carry the literal block.
+If the user declines both prompts 1 and 2, that is accepted on the first answer: `/setup` still emits the `## Docs` section with all-false defaults, records `user_facing_mode: false` and `packages_mode: false` with `reason:"user-supplied"`, and moves on to prompt 3, asked once. The legacy "absent section ≡ all-false" backward-compat shape is preserved on **read** — `readDocsConfig` returns all-false for an absent section — but `/setup`-generated files always carry the literal block.
 
 On a settings-file tree the resolved answers go to `docs` through `writeProjectSettings`. On a legacy tree, write them as a `## Docs` section in `CLAUDE.md`, placed immediately after `## Task Tracking` (or at end of file if no tracker section exists). Schema L format, lowercase literal `true`/`false`, no quoting:
 
@@ -285,6 +277,17 @@ Procedure:
 6. **Wire it in.** On a successful scaffold, write `verification.verify_skill: <written-slug>` through `writeProjectSettings`; on a legacy tree, write `verify_skill: <written-slug>` into the CLAUDE.md `## Verification` block (creating the block if absent). The accept path writes one more key into that same block — `run_cmd`, step 7 — and, when the operator picks one at step 8, `verify_mode` as a third key; those three are the whole of what it writes.
 7. **Seed `run_cmd` on the same pass.** The offer rides this step; it is never a step of its own, and its seed comes from the very stack detection step 3 already used to pick the stub. Propose the command that stack implies — web / JS / TS / Node → the dev server (`npm run dev`, `bun run dev`); Flutter / Dart → `fvm flutter run` (or `flutter run`); Python / API → the service entry point (`uvicorn app:app --reload`, `python manage.py runserver`); other / unknown → nothing to seed from, so ask outright. The operator confirms or edits the proposal, and the confirmed value lands as `run_cmd: <command>`. The quiet branch is keyed on DETECTION, never on which stack was matched: call `detectRunnability(projectRoot)` (`adapters/_shared/src/detect_runnability.ts`) and write `run_cmd: none` instead exactly when it reports the project is not runnable — no source in its closed set fires, a library rather than an application. Keying it on the stack is the false declaration this step must never make: a repo whose stack matched nothing recognisable can still carry a `## Running` heading that detection finds, and handing that repo `none` at bootstrap writes a lie into the block and permanently silences probe #80 on the very tree the probe exists to catch. That is the quiet half, and it is the half most likely to be dropped: skipping it writes nothing and reads exactly like a correct run. `none` is an ANSWER ("this project cannot be run"), distinct from an absent key, which parses to `null` and is no answer at all — so **neither path leaves `run_cmd` absent**. The distinction is load-bearing downstream: `resolveVerifyMode` keys its `blocking` default off a real `run_cmd`, and probe #80 (`runnability_declared`) treats `none` as answered but an absent key as undeclared the moment run instructions appear in the repo.
 8. **Say what a real `run_cmd` commits the operator to.** Before writing a real `run_cmd` (neither empty nor `none`), put this to the operator as prompt text: "A real `run_cmd` makes `/implement`'s drive mandatory for you and, with no `verify_mode` written, blocking: a drive that cannot run fails with `verify_drive_unavailable`, and a failing drive gates your commit until it passes. To keep this `run_cmd` without a mandatory drive, choose `verify_mode: manual` (you drive it yourself) — or answer `run_cmd: none` if this project cannot be run. `verify_mode: advisory` only lets a failing drive report instead of gating your commit; a drive that cannot run still fails with `verify_drive_unavailable`." A chosen `verify_mode` is written through `writeProjectSettings`, or on a legacy tree as `verify_mode: <mode>` in the CLAUDE.md `## Verification` block; no choice writes nothing, and the blocking default stands.
+
+**Adoption branch and the `dev-up` proposal.** Step 8c calls `proposeVerification(projectRoot)` from `adapters/_shared/src/propose_verification.ts` before the scaffold offer. It runs the helper only when no `verify_skill` is declared. It returns `{ driveSkills, runCmd }` and writes nothing. `driveSkills` are the folders under `.claude/skills/` whose name matches `^[A-Za-z0-9_-]+-drive$` and that hold a `SKILL.md`. Any other name is skipped. The branches are:
+
+- `verification.verify_skill` already declared → left alone.
+- One drive skill → offer to adopt it.
+- Several drive skills → ask which one to adopt.
+- None → the scaffold offer above.
+
+Adopting writes `verification.verify_skill` only. The skill file is never written, moved or edited, and no `-2` stub is made. Declining an adoption, or picking none of several, leaves `verify_skill` undeclared and offers no scaffold in that run. `runCmd` is `make dev-up` when the first makefile present (`GNUmakefile`, `makefile`, `Makefile`) declares a `dev-up` target. The step then proposes it as `run_cmd`, with the same mandatory-drive disclosure as any real `run_cmd`. Run detection (`detectRunnability`, probe #80) does not read `dev-up`. The step default stays `skip`.
+
+**`run_cmd` order.** A printed `run_cmd: make dev-up` is proposed first, in every branch that runs the helper. The `run_cmd: none` rule for a project that `detectRunnability` reports as not runnable applies only when the helper printed `run_cmd: none` or the operator declines the proposal. Adoption settles `run_cmd` the same way the scaffold path does.
 
 ## Step 11 — Workflows reference
 

@@ -2,7 +2,7 @@
 name: tdd-spec-review
 description: Internal TDD spec-review fork — invoked exclusively by /dev-process-toolkit:tdd via context:fork pairing with the tdd-spec-reviewer subagent, exactly once at the end of an FR after REFACTOR is GREEN. Audits the FR's ACs (read-only) and emits a tdd-spec-review-result fenced block. Do not invoke directly.
 context: fork
-agent: tdd-spec-reviewer
+agent: dev-process-toolkit:tdd-spec-reviewer
 user-invocable: false
 argument-hint: '<FR-id> + changed-files list'
 ---
@@ -10,6 +10,8 @@ argument-hint: '<FR-id> + changed-files list'
 # TDD: Spec Review / Audit (Forked)
 
 You are running as the `tdd-spec-reviewer` subagent inside a forked context spawned by `/dev-process-toolkit:tdd`, **exactly once per FR after the refactor stage is GREEN**. You see the FR spec, the file list of what shipped, and the project gate command — but not the per-AC implementation reasoning.
+
+**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, never runs `git pull`, `git rebase` or `git merge` without `--no-autostash` (an autostash stashes the tree), and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree outside the checkout. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
 
 ## Inputs
 
@@ -60,4 +62,5 @@ Only `missing_acs.length > 0` triggers the retry-write-test-implement path. `par
 - **One fence only.** Multiple fences ⇒ format violation.
 - **Read-only.** You have no write tools. If you find a bug, name it in `advisory_findings` — do not patch.
 - **Don't run code beyond the gate.** The project test command is the orchestrator's correctness gate, already verified GREEN before you ran.
+- **Bounded gate run.** The gate run you read was made under a process-group timeout and never in the background (`run_in_background`, a trailing `&` or `nohup`), as `docs/tdd-fork-test-runs.md` requires (the shipped `bounded-run` wrapper is its first form); you run nothing yourself.
 - **Once-at-end batching.** You only run after refactor is GREEN. The single audit pass sees the whole FR's surface, not one AC in isolation.

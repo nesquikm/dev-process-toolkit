@@ -2,7 +2,7 @@
 name: spec-research
 description: Internal research fork — invoked exclusively by /brainstorm and /spec-write via context:fork pairing with the spec-researcher subagent. Returns related-FR retrieval as a ≤25-line block. Do not invoke directly.
 context: fork
-agent: spec-researcher
+agent: dev-process-toolkit:spec-researcher
 user-invocable: false
 argument-hint: '<topic description>'
 ---

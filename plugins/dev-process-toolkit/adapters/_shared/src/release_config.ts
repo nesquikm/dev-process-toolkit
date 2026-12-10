@@ -561,15 +561,54 @@ export function bumpChangelog(
   // `testCount` — two different counts therefore produce two different
   // sections, which a literal could never do.
   const closing = testCount === undefined ? "" : `\n${renderClosingLine(testCount)}\n`;
-  return insertAboveFirstSection(content, `${header}\n\n${bodyBlock}${closing}`, "\n");
+  return insertAboveFirstSection(content, `${header}\n\n${bodyBlock}${closing}`, "\n", true);
+}
+
+/**
+ * Offset where the file's closing run of link-definition lines
+ * (`[label]: target`) begins, blank lines between them allowed; -1 when the
+ * last non-blank line is not one.
+ */
+function trailingLinkDefinitionsStart(content: string): number {
+  const lines = content.split("\n");
+  let i = lines.length;
+  while (i > 0 && lines[i - 1]!.trim() === "") i--;
+  let start = -1;
+  while (i > 0 && (/^\[[^\]]+\]:\s*\S/.test(lines[i - 1]!) || (start >= 0 && lines[i - 1]!.trim() === ""))) {
+    i--;
+    if (lines[i]!.trim() !== "") start = i;
+  }
+  if (start < 0) return -1;
+  return lines.slice(0, start).reduce((n, l) => n + l.length + 1, 0);
 }
 
 /**
  * Insert `newSection` above the topmost `## [` heading, followed by
  * `separator`; if there is none, append it after the intro block with a
- * blank-line separator.
+ * blank-line separator. With `belowUnreleased` (dpt#161), a topmost
+ * `## [Unreleased]` section stays on top: the new section goes directly
+ * below it, as Keep a Changelog orders them.
  */
-function insertAboveFirstSection(content: string, newSection: string, separator: string): string {
+function insertAboveFirstSection(content: string, newSection: string, separator: string, belowUnreleased = false): string {
+  // Only an Unreleased section that is already the topmost one stays on top: a
+  // stray one further down is left where it is, so the release still goes first.
+  const first = /^##\s+\[.*$/m.exec(content);
+  const unreleased = belowUnreleased && first !== null && /^## \[Unreleased\][ \t]*$/.test(first[0]) ? first : null;
+  if (unreleased) {
+    const afterHeading = unreleased.index + unreleased[0].length;
+    const next = /^## /m.exec(content.slice(afterHeading));
+    if (next) {
+      const at = afterHeading + next.index;
+      return content.slice(0, at) + newSection + separator + content.slice(at);
+    }
+    // A trailing block of link definitions (`[unreleased]: …`) stays at the end.
+    const linksAt = trailingLinkDefinitionsStart(content);
+    if (linksAt > afterHeading) {
+      const head = content.slice(0, linksAt).replace(/\s+$/, "");
+      return `${head}\n\n${newSection}\n${content.slice(linksAt)}`;
+    }
+    return `${content.replace(/\s+$/, "")}\n\n${newSection}`;
+  }
   const firstSectionIdx = content.search(/^##\s+\[/m);
   if (firstSectionIdx >= 0) {
     return content.slice(0, firstSectionIdx) + newSection + separator + content.slice(firstSectionIdx);
@@ -608,9 +647,10 @@ export interface ReleaseCommitInput {
 }
 
 /**
- * The release commit message: `chore(release): v<X.Y.Z>`, the summary, then
- * the footer block — `Release:`, one `Spans:` per declared sibling, and `Refs:`,
- * plus `BREAKING CHANGE:` naming the breaking FRs' titles when any FR is
+ * The release commit message: `chore(release): v<X.Y.Z>`, the summary, an
+ * `FRs:` list of the bound FRs' titles when there are any, then the footer
+ * block — `Release:`, one `Spans:` per declared sibling, and `Refs:`, plus
+ * `BREAKING CHANGE:` naming the breaking FRs' titles when any FR is
  * `breaking: true`.
  */
 export function releaseCommitMessage(input: ReleaseCommitInput): string {
@@ -618,7 +658,9 @@ export function releaseCommitMessage(input: ReleaseCommitInput): string {
   const footers = [`Release: v${version} "${codename}"`, ...spans.map((s) => `Spans: ${s}`), `Refs: ${milestone}`];
   const breaking = frs.filter((fr) => fr.breaking === true).map((fr) => fr.title);
   if (breaking.length > 0) footers.push(`BREAKING CHANGE: ${breaking.join("; ")}`);
-  return `chore(release): v${version}\n\n${summary}\n\n${footers.join("\n")}\n`;
+  // dpt#161: the body names what ships, one line per bound FR.
+  const frList = frs.length > 0 ? `FRs:\n${frs.map((fr) => `- ${fr.title}`).join("\n")}\n\n` : "";
+  return `chore(release): v${version}\n\n${summary}\n\n${frList}${footers.join("\n")}\n`;
 }
 
 const SUBSECTION_HEADING = /^### (.+?)\s*$/;

@@ -2,7 +2,7 @@
 name: tdd-write-test
 description: Internal TDD test-writer fork — invoked exclusively by /dev-process-toolkit:tdd via context:fork pairing with the tdd-test-writer subagent. Writes failing tests for the full AC list of one FR. Do not invoke directly.
 context: fork
-agent: tdd-test-writer
+agent: dev-process-toolkit:tdd-test-writer
 user-invocable: false
 argument-hint: '<FR-id> + AC list'
 ---
@@ -10,6 +10,8 @@ argument-hint: '<FR-id> + AC list'
 # TDD: Write Failing Tests (Forked)
 
 You are running as the `tdd-test-writer` subagent inside a forked context spawned by `/dev-process-toolkit:tdd`. Your isolation is by design — you do not see the implementer's plan or the refactorer's pending cleanup, so the test design is grounded in the AC, not the implementation about to be written.
+
+**Git and the shared tree.** This fork never runs `git stash` (except `git stash list` / `git stash show`), `git reset`, `git checkout`, `git switch`, `git restore` or `git clean`, never runs `git pull`, `git rebase` or `git merge` without `--no-autostash` (an autostash stashes the tree), and never starts a background run, because these change or race the working tree the orchestrator and every other fork share. To read an older version of a file, use `git show <rev>:<path>`, or a temporary worktree outside the checkout. The `pre-fork-git-guard` PreToolUse hook refuses those calls from a toolkit fork.
 
 ## Inputs
 
@@ -82,7 +84,9 @@ notes: optional one-liner
 - **No shallow assertions.** `expect(fn).not.toThrow()` alone, `expect(result).toBeDefined()` without value check, and type-only checks are forbidden — emit `status: failed` with notes if no real assertion is possible.
 - **No assertion that cannot fail.** Choose the expected outcome from what the test controls (its fixture, its input, its seed), never from what the code under test produced — `if (result.isEmpty) expect(…) else expect(…)` passes either way. The test must not be able to finish without reaching its assertion: no early `return`, no exception handler around the assertion (`try`/`catch`, `try`/`except`), no loop over a possibly empty collection as the only place it runs. A precondition the test cannot control (an environment, a live service) is a declared skip that says why, never a quiet exit — and since a skipped test never goes RED, an AC whose only test would skip gets `status: failed` with the reason in `notes`.
 - **Independent expected values.** Never compute the expectation through the code path under test — the same helper, the same lookup table, the same localization bundle. That asserts the code equals itself. Anchor on a literal, a fixture or a stable key.
+- **Value equality, not identity.** Where the language's equality may compare by identity (records or tuples holding maps or lists, objects without value equality), a comparison can never pass; check each expected value against a value-equal copy of itself before calling the RED valid.
 - **Bounded waits.** Wait on a condition with a timeout and a message naming what was awaited; never a fixed sleep. Never repeat the action under test (a call, a request, a user action) until the assertion passes — that hides the bug. Re-issuing a read to observe an eventually consistent store is polling, and it is bounded and named.
 - **One independent check per test.** Split independent checks so the first failure does not mask the rest; a linear flow where step N needs step N-1 stays one test.
 - **RED from a missing symbol is accepted, and proves little** (not for a bug case on a bug FR, where it does not count: § A bug FR). It shows the code is absent, not that the assertion guards the behavior. The implementer's defect check proves that after GREEN, so an assertion that only a missing symbol could fail will halt the cycle there.
+- **Bounded runs, released holds.** Run every test command under a process-group timeout, with the Bash call's own timeout set above it, and never in the background (`run_in_background`, a trailing `&` or `nohup`): `docs/tdd-fork-test-runs.md` gives the forms, the shipped `bounded-run` wrapper first (wrap the project's test command, never a bare runner). Each test releases every held reply, gate, completer or fake timer it opens in its own teardown, never leaving it for the next test (same doc).
 - **Honor isolation.** The orchestrator's retry prompt (if any) injects only raw failing-test output, no analysis. Do not solicit hints from outside the AC text and the test framework.

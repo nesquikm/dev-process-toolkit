@@ -142,8 +142,49 @@ The self-review loop has hard exit conditions that Stage C feeds into. For refer
 | Issues found on round 1 | Fix, re-run gate check, go to round 2 |
 | Issues found on round 2, same issue types as round 1 | **STOP and escalate** — going in circles |
 | Issues found on round 2, different issue types | Fix, re-run gate check, escalate to user (diminishing returns) |
+| A round-2 fix: the one the row above makes before it escalates, or one the operator chooses at either escalation, the fix-diff pass's own included | Re-run the gate, then run the fix-diff pass over that fix diff only, before reporting: `OVERALL: OK` → Phase 4 once the operator agrees, `OVERALL: CONCERNS` → escalate with its findings; no third fix round |
 
 After any fix, always re-run the full gate check before continuing. Read the actual output and report the numbers (e.g., `47 tests, 0 failures, 0 errors`). Never claim clean from memory of a previous run. A command the gate reports as `(reused)` counts as fresh: its key was recomputed on the spot, and its numbers are the stored run's. After any fix the tree differs, so the key differs and the command runs.
+
+## Fix-diff review
+
+A review fix can itself break something, most often on a concurrency or ordering path no test covers, and the next round reads the whole diff, where a few changed lines are easy to miss. So each fix is reviewed on its own.
+
+**The fix base.** Before applying a round's fixes, snapshot the tree through a separate index file in the git dir; the real index and the tree stay as they are. Run it in one Bash call, since a shell variable does not outlive the call, and keep the tree id it prints: that id is `<fix-base>`. A failed `git add` prints no id; stop and report it rather than review an empty diff.
+
+```bash
+i="$(git rev-parse --absolute-git-dir)/dpt-fix-index"; rm -f "$i"; { ! git rev-parse -q --verify HEAD >/dev/null || GIT_INDEX_FILE="$i" git read-tree HEAD; } && GIT_INDEX_FILE="$i" git add -A && GIT_INDEX_FILE="$i" git write-tree; rm -f "$i"
+```
+
+The index file lives in the git dir and is removed before and after each snapshot, so no stale index is left behind and no name can race. Each snapshot starts from `HEAD` (or from nothing before the first commit), the same temporary-index pattern the defect check's listing uses. Starting from `HEAD` keeps every tracked file, a tracked file that `.gitignore` matches included, so a fix to one shows in the diff. Deletions and renames count, and an untracked file ignored after the base is left out even if the base snapshot held it. Take one snapshot at a time in a checkout: two at once would share the index file. After the fixes, build `<fix-now>` the same way.
+
+**What a round's fix diff holds.** Everything that changed between `<fix-base>` and the next review: the review fixes, and any gate fix made before that review runs. Round 1's fix diff is what round 2 reads; a fix made after round 2 starts a new `<fix-base>`. The fix diff is `git diff <fix-base> <fix-now>`. Compare the two trees, not the tree with the checkout: `git diff <fix-base>` alone reads the checkout through the real index, so a file untracked at the base shows as deleted and a file the fix adds is missing.
+
+**Round 2.** The re-invocation of the failing pass gets one more block and one more required section:
+
+```
+The round-1 fix diff (review it on its own, as well as the whole change):
+<paste output of: git diff <fix-base> <fix-now>>
+
+End with a section "Concurrency and ordering paths this fix touches": each shared state, async interleaving, retry, cancellation, refresh or ordering path the fix changes, one line each, naming the test that covers it, or `CONCERN: uncovered` when none does. Write `(none)` when the fix touches no such path.
+```
+
+An uncovered path is a Pass 2 concern like any other.
+
+**Fix-diff pass (after round-2 fixes).** This runs after every round-2 fix: the fix the run makes on the different-types row before it escalates, and a fix the operator chooses at either escalation. Record `<fix-base>` before the fixes, apply them, re-run the gate, then invoke `code-reviewer` once; on the different-types row the escalation reports both the gate and the pass:
+
+```
+Fix-diff pass. Review only this diff: the fixes made after round 2 of the review. Do not review the rest of the change.
+
+<paste output of: git diff <fix-base> <fix-now>>
+
+Return one line per concern (CONCERN: file:line — <reason>), then a section "Concurrency and ordering paths this fix touches" as in round 2, then OVERALL: OK or OVERALL: CONCERNS (N).
+```
+
+- `OVERALL: OK` → go on to Phase 4 once the operator agrees.
+- `OVERALL: CONCERNS` → escalate to the operator with the findings.
+
+The pass never opens a third fix round. Self-review stays at two fix rounds; this pass only passes or escalates, so it cannot loop. When the operator chooses to fix what a pass escalated, that fix is a new round-2 fix: record a new `<fix-base>`, re-run the gate, and run the pass once more over that fix diff. Each such pass waits on the operator's choice, so the run never repeats it on its own.
 
 ## Spec Deviation Check
 
@@ -362,7 +403,7 @@ Bullet bodies across the three surfaces are byte-identical because all three sha
 
 Once the user approves at step 15, execute the Close procedure end-to-end. Phase 4 does not exit cleanly unless all three sub-steps complete; if any sub-step fails, surface the failure and exit non-zero so the next run can resume through the `already-ours` path.
 
-**(a) `git commit`** — create the final commit (includes any FR archive moves from § Milestone Archival on a full-milestone run).
+**(a) `git commit`** — create the final commit (includes any FR archive moves from § Milestone Archival on a full-milestone run). Its gate reports a plan archived in this commit as `awaiting release`, a note and not a failure, until `/ship-milestone` stamps `shipped_in`; probe #63 still fails a plan whose archive move is already on the trunk, local or remote-tracking.
 
 **(b) Release** — for every ticket that was claimed during Phase 1 in tracker mode, run the per-FR release sequence in `docs/implement-tracker-mode.md` § Release runbook. Tracker mode: transitions the ticket to the adapter's canonical Done status; the runbook performs the narrowed pre-state assertion (In Progress **or** canonical Done — any other pre-state surfaces a `TrackerReleaseLockPreconditionError` per NFR-10) before the Done transition, so the `Backlog → Done` silent-leap guardrail still holds. `mode: none`: deletes `.dpt/locks/<id>` (runbook does not apply) through the tracker-less lock route — `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/lock.ts release <projectRoot> <id>` (and `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/lock.ts claim <projectRoot> <id> <branch>` for the Phase 1 claim) — never hand-written git plumbing: the front door runs `LocalProvider`, so the lock commit carries only the lock path and any foreign staged change stays staged; it prints the new commit's sha and refuses any other argv in the NFR-10 shape. **No exit path through Phase 4 skips this step.** If the release sequence fails, Phase 4 fails loudly — never swallow the error. On a full-milestone run where § Milestone Archival already released each archived FR, skip the per-ticket call here for those same FRs (double-call avoidance). Two outcomes — `transitioned` and `already-released` (idempotent-terminal branch) — are both valid exit paths; step (c)'s post-release verification runs identically for both.
 

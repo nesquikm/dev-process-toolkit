@@ -184,6 +184,8 @@ dev-process-toolkit/
 │       │                            #   pre-pr-spec-review blocks `gh pr create`,
 │       │                            #   pre-tracker-write-gate blocks shared-container
 │       │                            #   tracker writes that skipped the deciding commands;
+│       │                            #   pre-fork-git-guard blocks a toolkit fork's git calls
+│       │                            #   that rewrite the tree, and its background runs;
 │       │                            #   an archive-only commit or PR passes its gate with no
 │       │                            #   fresh run; docs/hooks-reference.md lists what counts
 │       │                            #   (the hook scripts live in templates/hooks/process/)
@@ -200,7 +202,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.16.0 — "Read Like Bash"** (M_ef060c, gates that read what bash runs. The commit, PR and outcome gates see calls run through heredocs, unquoted heredoc substitutions and partly quoted delimiters, a comment no longer counts as a call, a release refuses when its traceability rows miss a file the fixes touched, and the deps and best-practices skills join the commit-producing list)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.18.0 — "Second Wind"** (M_29ab3f, a new app's first gates pass and driven runs keep going. A new project passes its first gate check, a milestone close commits on a green gate, a gate receipt counts when chained with `&&` or run after a `cd`, /tdd fork test runs go through the `bounded-run` wrapper and leave no processes behind, /setup accepts "no docs" at once, and a driven stage names the step it continues with)
 
 ## Core Philosophy
 

@@ -26,6 +26,8 @@ plugins/dev-process-toolkit/             → The plugin
                                            pre-pr-spec-review blocks `gh pr create`,
                                            pre-tracker-write-gate blocks shared-container
                                            tracker writes that skipped the deciding commands;
+                                           pre-fork-git-guard blocks a toolkit fork's git calls
+                                           that rewrite the tree, and its background runs;
                                            an archive-only commit or PR passes its gate with no
                                            fresh run; docs/hooks-reference.md lists what counts
 ├── scripts/                             → One-shot migration helpers named by probe remedies. NOT by /upgrade:
