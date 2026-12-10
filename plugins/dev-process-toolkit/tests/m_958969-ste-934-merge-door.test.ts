@@ -706,6 +706,7 @@ describe("AC-STE-934.7 — octopus, failed git spawn, unmerged index, receipt wi
     expect(baseline.exitCode, show(baseline)).toBe(2);
     expect(withReceipt.exitCode, show(withReceipt)).toBe(2);
     expect(withReceipt.stderr).toBe(baseline.stderr);
+    expect(withReceipt.stderr).toBe(baseRefusal(dir));
   }, T);
 });
 
@@ -935,4 +936,200 @@ describe("AC-STE-934.8 — a receipt written with no merge in progress is byte-e
     const m = mint(dir);
     expect(Object.keys(m.receipt.evidence).sort()).toEqual(["head", "index_matches_worktree", "tree"]);
   }, T);
+});
+
+// ---------------------------------------------------------------------------
+// Review of #196 — B1, B2, B3 and the two surviving mutations
+// ---------------------------------------------------------------------------
+
+/**
+ * The refusal the hook at base 8df05b0d prints for the merge scenario when the
+ * session holds no TDD evidence, byte for byte (captured from the base hook by
+ * the #196 review). The door's fall-through must print exactly this.
+ */
+const baseRefusal = (dir: string, path = "tests/k.test.ts"): string =>
+  `Refusing: no TDD evidence for the staged test path ${path}: neither a dev-process-toolkit:tdd Skill tool_use nor a red-before proof covering it was found in this session.\n` +
+  `Remedy: run /dev-process-toolkit:tdd; or, for an audit-driven fix with no FR, run those tests against the pre-change bytes and record the red result in this session as a line reading \`dpt-red-before-proof: repo=${dir} <paths>\` naming every staged test path it covers.\n` +
+  `Context: mode=hook, ticket=unbound, skill=dev-process-toolkit:tdd, hook=pre-commit-tdd-orchestrator\n`;
+
+/** A gate-check receipt written straight into the session store: no front door, no gate run. */
+function handWritten(dir: string, evidence: Record<string, unknown>): { path: string; line: string } {
+  const saved = process.env.CLAUDE_CODE_SESSION_ID;
+  process.env.CLAUDE_CODE_SESSION_ID = SID;
+  try {
+    const path = writeReceipt(dir, {
+      kind: GATE_RECEIPT_KIND,
+      adapter: null,
+      container: null,
+      subject: gateSubject("gate-check"),
+      decision: GATE_RECEIPT_DECISION,
+      evidence,
+    });
+    return { path, line: announceReceipt(path) };
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+    else process.env.CLAUDE_CODE_SESSION_ID = saved;
+  }
+}
+
+function transcriptOf(records: string[]): string {
+  const file = join(tmpRoot, `transcript-${seq++}.jsonl`);
+  writeFileSync(file, records.join("\n") + "\n");
+  return file;
+}
+
+describe("AC-STE-934.13 — only a gate-check front-door run after a gate-check Skill call announces a receipt", () => {
+  test("outcomes-off control — the merge scenario with no evidence prints base's refusal byte for byte", async () => {
+    const { dir } = mergeScenario();
+    const r = await runHook(dir, bareTranscript());
+    expect(r.exitCode, show(r)).toBe(2);
+    expect(r.stderr).toBe(baseRefusal(dir));
+  }, T);
+
+  test("[review B1] a hand-written receipt announced by `echo` opens no door: base's refusal", async () => {
+    const { dir } = mergeScenario();
+    const f = handWritten(dir, { head: git(dir, "rev-parse", "HEAD"), tree: writeTree(dir), index_matches_worktree: true });
+    const t = transcriptOf([userSays("hi"), ...skillCall(), ...bashCall(`echo '${f.line}'`, f.line + "\n")]);
+    const r = await runHook(dir, t);
+    expect(r.exitCode, show(r)).toBe(2);
+    expect(r.stderr).toBe(baseRefusal(dir));
+  }, T);
+
+  test("[review B1, end to end] gate-check honest on T1, a file restaged (T2), a T2 receipt forged by echo: refused as a stale tree", async () => {
+    const { dir } = mergeScenario();
+    const m = mint(dir);
+    const t1 = writeTree(dir);
+    put(dir, "src/c.ts", "// c resolved, plus an untested feature added after the gate\n");
+    git(dir, "add", "--", "src/c.ts");
+    const t2 = writeTree(dir);
+    expect(t2).not.toBe(t1);
+    const f = handWritten(dir, { head: git(dir, "rev-parse", "HEAD"), tree: t2, index_matches_worktree: true });
+    const honest = readFileSync(sessionWith(dir, m), "utf-8");
+    const t = transcriptOf([honest.trimEnd(), ...bashCall(`echo '${f.line}'`, f.line + "\n")]);
+    const r = await runHook(dir, t);
+    expectRefusal(r);
+    expect(r.stderr).toContain(t1);
+    expect(r.stderr).toContain(t2);
+  }, T);
+
+  test("[review P2] the front door run by hand with no gate-check Skill call before it opens no door: base's refusal", async () => {
+    const { dir } = mergeScenario();
+    const m = mint(dir);
+    const t = transcriptOf([userSays("hi"), ...bashCall(`bun run "${FRONT_DOOR}" gate-check "${dir}"`, m.stdout)]);
+    const r = await runHook(dir, t);
+    expect(r.exitCode, show(r)).toBe(2);
+    expect(r.stderr).toBe(baseRefusal(dir));
+  }, T);
+
+  test("[mutation: gate subject filter] a receipt another gate minted mid-merge, naming the staged tree, opens no door", async () => {
+    const { dir } = mergeScenario();
+    const r0 = frontDoor(["spec-review", dir], dir);
+    expect(r0.code, r0.stderr).toBe(0);
+    const line = r0.stdout.split("\n").find((l) => l.startsWith("dpt-receipt: "))!;
+    const path = line.slice("dpt-receipt: ".length).trim().split(/\s+/)[0]!;
+    expect(JSON.parse(readFileSync(path, "utf-8")).evidence.tree).toBe(writeTree(dir));
+    const t = transcriptOf([userSays("hi"), ...skillCall(), ...bashCall(`bun run "${FRONT_DOOR}" spec-review "${dir}"`, r0.stdout)]);
+    const r = await runHook(dir, t);
+    expect(r.exitCode, show(r)).toBe(2);
+    expect(r.stderr).toBe(baseRefusal(dir));
+  }, T);
+});
+
+describe("AC-STE-934.6 / .7 — with tracking.gate_outcomes on, outside the door's preconditions the refusal is base's", () => {
+  test("[review B2] outcomes ON, no receipt: base's refusal byte for byte", async () => {
+    const { dir } = mergeScenario({ outcomes: true });
+    const r = await runHook(dir, bareTranscript());
+    expect(r.exitCode, show(r)).toBe(2);
+    expect(r.stderr).toBe(baseRefusal(dir));
+  }, T);
+
+  test("[review B2] outcomes ON, an announced receipt with no `tree` field: base's refusal byte for byte", async () => {
+    const { dir } = mergeScenario({ outcomes: true });
+    const f = handWritten(dir, { head: git(dir, "rev-parse", "HEAD") });
+    const old: Mint = { line: f.line, stdout: f.line + "\n", path: f.path, receipt: JSON.parse(readFileSync(f.path, "utf-8")) };
+    const r = await runHook(dir, sessionWith(dir, old));
+    expect(r.exitCode, show(r)).toBe(2);
+    expect(r.stderr).toBe(baseRefusal(dir));
+  }, T);
+
+  test("outcomes ON, a receipt naming the staged tree with no outcome recorded: refused, saying the pass was not recorded", async () => {
+    const { dir } = mergeScenario({ outcomes: true });
+    const m = mint(dir);
+    const r = await runHook(dir, sessionWith(dir, m));
+    expectRefusal(r);
+    expect(r.stderr).toContain("no passing outcome");
+  }, T);
+});
+
+describe("AC-STE-934.14 — staged paths are read without rename detection", () => {
+  test("[review B3] `git mv src/x.ts x-notes.txt` mid-merge is a deletion of src/x.ts outside the conflicts: refused, naming it", async () => {
+    const { dir } = mergeScenario();
+    git(dir, "mv", "src/x.ts", "x-notes.txt");
+    const m = mint(dir);
+    const r = await runHook(dir, sessionWith(dir, m));
+    expectRefusal(r);
+    expect(r.stderr).toContain("src/x.ts");
+  }, T);
+});
+
+describe("AC-STE-934.15 — no door in a rebase; a claim covers only the exact path it names", () => {
+  test("[mutation: rebase exclusion] a rebase in progress gives no door: a receipt from an earlier merge does not refuse it as stale", async () => {
+    const { dir } = mergeScenario();
+    const m = mint(dir);
+    git(dir, "merge", "--abort");
+    expect(gitTry(dir, "rebase", "main").code).not.toBe(0);
+    put(dir, "tests/k.test.ts", "// k rebased by hand\n");
+    put(dir, "src/c.ts", "// c rebased by hand\n");
+    git(dir, "add", "--", "tests/k.test.ts", "src/c.ts");
+    expect(existsSync(join(dir, ".git", "REBASE_HEAD"))).toBe(true);
+    const baseline = await runHook(dir, bareTranscript());
+    const withReceipt = await runHook(dir, sessionWith(dir, m));
+    expect(withReceipt.exitCode, show(withReceipt)).toBe(baseline.exitCode);
+    expect(withReceipt.stderr).toBe(baseline.stderr);
+  }, T);
+
+  test("[review P6] a claim for tests/m.test.ts.orig does not cover the adapted tests/m.test.ts", async () => {
+    const { dir } = mergeScenario();
+    handEdit(dir, "tests/m.test.ts");
+    const m = mint(dir);
+    const r = await runHook(dir, sessionWith(dir, m, [claim(dir, "tests/m.test.ts.orig")]));
+    expectRefusal(r);
+    expect(r.stderr).toContain("tests/m.test.ts");
+  }, T);
+
+  test("permit twin — a claim naming exactly tests/m.test.ts covers it", async () => {
+    const { dir } = mergeScenario();
+    handEdit(dir, "tests/m.test.ts");
+    const m = mint(dir);
+    expectDoorPass(await runHook(dir, sessionWith(dir, m, [claim(dir, "tests/m.test.ts")])));
+  }, T);
+});
+
+describe("AC-STE-934.8 — index_matches_worktree counts untracked files git does not ignore", () => {
+  test("[review P5] an untracked src/helper.ts at mint time: index_matches_worktree false, and the door stays shut", async () => {
+    const { dir } = mergeScenario();
+    put(dir, "src/helper.ts", "export const h = 1;\n");
+    const m = mint(dir);
+    expect(m.receipt.evidence.index_matches_worktree).toBe(false);
+    expect(m.receipt.evidence.tree).toBe(writeTree(dir));
+    const r = await runHook(dir, sessionWith(dir, m));
+    expect(r.exitCode, show(r)).toBe(2);
+    expect(r.stderr).not.toContain("Reminder:");
+  }, T);
+
+  test("permit twin — an ignored file (the receipt store under .dpt/) leaves index_matches_worktree true", async () => {
+    const { dir } = mergeScenario();
+    put(dir, ".dpt/scratch/note.txt", "ignored\n");
+    const m = mint(dir);
+    expect(m.receipt.evidence.index_matches_worktree).toBe(true);
+  }, T);
+});
+
+describe("AC-STE-934.11 — the docs say what announces a receipt", () => {
+  test("names the front-door run after a gate-check Skill call, untracked files, and exact claim paths", () => {
+    const s = tddHookSection();
+    expect(s).toMatch(/front-door run/);
+    expect(s).toMatch(/untracked/);
+    expect(s).toMatch(/exact path/);
+  });
 });

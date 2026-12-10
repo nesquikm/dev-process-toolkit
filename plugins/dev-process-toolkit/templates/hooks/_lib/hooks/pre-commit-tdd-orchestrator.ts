@@ -38,7 +38,7 @@ import {
   findSkillToolUse,
   harnessAbsent,
   parseHookPayload,
-  readTranscriptLines,
+  relayedAnnouncements,
   requireTddEvidence,
   uncoveredByClaim,
 } from "../session.ts";
@@ -58,7 +58,7 @@ import {
   outcomesSwitchOn,
   sessionReceiptFiles,
 } from "../../../../adapters/_shared/src/gate_receipt.ts";
-import { mergeDoorClasses, stagedTree, uncoveredOperation, waivedMergePaths } from "../../../../adapters/_shared/src/merge_provenance.ts";
+import { mergeDoorClasses, stagedPathsNoRenames, stagedTree, uncoveredOperation, waivedMergePaths } from "../../../../adapters/_shared/src/merge_provenance.ts";
 import { receiptDigest } from "../../../../adapters/_shared/src/tracker_receipts.ts";
 import { isSpecPath } from "../../../../adapters/_shared/src/archive_only_change.ts";
 
@@ -451,23 +451,30 @@ if (import.meta.main) {
     // Production code is what the stack calls source. Docs, a changelog or
     // config edited outside the conflicts are not guarded here.
     const { isSource } = predicatesFor(entry!);
-    const production = staged.filter((p) => isSource(p) && !isTest(p) && !unexempt.includes(p));
-    const all = await mergeDoorClasses(repoRoot, [...unexempt, ...production]);
+    const plainStaged = await stagedPathsNoRenames(repoRoot);
+    const production = (plainStaged ?? []).filter((p) => isSource(p) && !isTest(p) && !unexempt.includes(p));
+    const all = plainStaged === null ? null : await mergeDoorClasses(repoRoot, [...unexempt, ...production]);
     const classes = all === null ? null : new Map([...all].filter(([p]) => unexempt.includes(p)));
     const tree = classes === null ? null : await stagedTree(repoRoot);
     if (classes !== null && tree !== null) {
       const root = doorRoot;
-      // Only a receipt whose digest the transcript's tool output announced
-      // counts: a receipt file written by hand into the store does not.
-      const transcript = readTranscriptLines(payload) ?? [];
-      const announced = new Set<string>();
-      for (const l of transcript) {
-        if (!l.includes('"tool_result"')) continue;
-        for (const m of l.matchAll(/dpt-receipt: \S+ sha256:([0-9a-f]{64})/g)) announced.add(m[1]!);
-      }
+      // Only a receipt whose digest a gate-check front-door run announced,
+      // after a gate-check Skill call, counts: read by the same reader the
+      // sibling gate-check hook trusts (`relayedAnnouncements`), so an echo, a
+      // hand-written receipt file or another gate's run opens no door. An
+      // unreadable transcript announces nothing.
+      const relayed = payload.transcript_path
+        ? relayedAnnouncements(
+            "dev-process-toolkit:gate-check",
+            payload.transcript_path,
+            gateEvidenceTarget("dev-process-toolkit:gate-check", payload.session_id, { roots: [root], sessionRoot: doorSessionRoot }),
+          )
+        : null;
+      const announced = new Set<string>((relayed ?? []).map((a) => a.digest));
       let opened = false;
       let otherTree: string | null = null;
       let outcomesRecorded = false;
+      let unpassed = false;
       try {
         const outcomesOn = await outcomesSwitchOn(root);
         const stored = sessionReceiptFiles(root, payload.session_id);
@@ -481,6 +488,7 @@ if (import.meta.main) {
           if (!announced.has(receiptDigest(s.bytes))) continue;
           if (ev?.tree === tree && ev?.index_matches_worktree === true) {
             if (!outcomesOn || passed.has(receiptDigest(s.bytes))) opened = true;
+            else unpassed = true;
           } else if (typeof ev?.tree === "string") otherTree = ev.tree;
         }
         outcomesRecorded = outcomesOn;
@@ -497,7 +505,7 @@ if (import.meta.main) {
         );
         process.exit(2);
       }
-      if (!opened && outcomesRecorded) {
+      if (!opened && outcomesRecorded && unpassed) {
         emitNFR10(
           "Refusing",
           "the gate receipt for the staged tree has no passing outcome recorded.",
@@ -524,7 +532,7 @@ if (import.meta.main) {
           payload,
           adapted,
           "dpt-merge-red:",
-          { targetRoot: root, sessionRoot: payload.cwd ? checkoutRootOf(payload.cwd) : null },
+          { targetRoot: root, sessionRoot: doorSessionRoot },
         );
         if (unclaimed.length > 0) {
           emitNFR10(

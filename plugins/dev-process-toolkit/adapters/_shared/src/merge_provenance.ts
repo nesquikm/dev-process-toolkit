@@ -58,6 +58,12 @@ async function stagedDiffersFrom(repoRoot: string, rev: string): Promise<Set<str
   return out === null ? null : new Set(out.split("\0").filter(Boolean));
 }
 
+/** Every staged path read without rename detection (a rename is a deletion plus an addition); null on a git failure. */
+export async function stagedPathsNoRenames(repoRoot: string): Promise<string[] | null> {
+  const out = await git(["diff", "--cached", "--name-only", "--no-renames", "-z"], repoRoot);
+  return out === null ? null : out.split("\0").filter(Boolean);
+}
+
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /**

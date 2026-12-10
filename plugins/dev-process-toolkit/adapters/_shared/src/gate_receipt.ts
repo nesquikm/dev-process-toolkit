@@ -933,7 +933,9 @@ function stagedTreeEvidence(root: string): { tree: string | null; index_matches_
   if (git(root, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]) === null) return {};
   const tree = git(root, ["write-tree"]);
   const diff = Bun.spawnSync(["git", "-C", root, "diff", "--quiet"], { stdout: "pipe", stderr: "pipe", env: process.env });
-  return { tree, index_matches_worktree: tree !== null && diff.exitCode === 0 };
+  const untracked = Bun.spawnSync(["git", "-C", root, "ls-files", "--others", "--exclude-standard"], { stdout: "pipe", stderr: "pipe", env: process.env });
+  const clean = diff.exitCode === 0 && untracked.exitCode === 0 && untracked.stdout.toString().trim() === "";
+  return { tree, index_matches_worktree: tree !== null && clean };
 }
 
 function errorText(error: unknown): string {

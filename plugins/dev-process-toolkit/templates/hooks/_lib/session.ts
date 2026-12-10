@@ -1435,7 +1435,7 @@ export function uncoveredByClaim(
 ): string[] {
   const lines = readTranscriptLines(payload);
   if (lines === null) return paths;
-  const covered = new Set(paths.filter((p) => proofCoverage(lines, [p], scope, marker).found));
+  const covered = new Set(paths.filter((p) => proofCoverage(lines, [p], scope, marker, true).found));
   return paths.filter((p) => !covered.has(p));
 }
 
@@ -1449,6 +1449,7 @@ function proofCoverage(
   requiredPaths: string[],
   scope?: ProofScope,
   marker: string = RED_BEFORE_PROOF_MARKER,
+  exact: boolean = false,
 ): { found: boolean; uncovered: string[] } {
   if (requiredPaths.length === 0) {
     return { found: false, uncovered: [] };
@@ -1460,7 +1461,9 @@ function proofCoverage(
         continue;
       }
       for (const path of requiredPaths) {
-        if (claim.paths.includes(path)) {
+        // STE-934: a merge-red claim covers a path only as a whole token.
+        const hit = exact ? claim.paths.split(/[\s`]+/).includes(path) : claim.paths.includes(path);
+        if (hit) {
           covered.add(path);
         }
       }
