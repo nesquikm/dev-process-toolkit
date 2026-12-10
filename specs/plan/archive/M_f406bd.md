@@ -6,6 +6,7 @@ kickoff_branch: null
 frozen_at: null
 migration: none
 codename: Loose Ends
+shipped_in: v3.19.0
 ---
 
 # Implementation Plan

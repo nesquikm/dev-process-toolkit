@@ -4,7 +4,7 @@
 
 **Project:** Dev Process Toolkit — a Claude Code plugin that bootstraps Spec-Driven Development (SDD) + TDD workflows into any project.
 **Users:** Claude Code plugin users running SDD/TDD workflows.
-**Latest shipped release:** **v3.18.0 ("Second Wind")**.
+**Latest shipped release:** **v3.19.0 ("Page Turner")**.
 
 ### Shipped milestones
 

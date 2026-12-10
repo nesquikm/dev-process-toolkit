@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.19.0] — 2026-12-10 — "Page Turner"
+
+### Added
+
+- /doc-review turns an FR, or another long document, into one review page that you read and answer in the browser (STE-935). Each item gets OK, Question or Change, and "Copy feedback as prompt" hands your answers back to the agent, which answers the questions and edits only the document the page was built for. The command is off until a project turns it on with `doc_review: { enabled: true }` in `specs/settings.yaml`. With it on, /spec-write offers a page for each FR it writes, outside driven runs and at most three at a time. The page runs no script from the document: the fragment is checked against a short list of allowed tags and attributes, and a content-security policy admits only the page's own script. A driven or unattended run never opens a browser; it prints the link. Contributed by @ArkhipenkaPiotr (#154).
+
+### Changed
+
+- /setup offers a drive skill you already have instead of scaffolding a second, empty one (STE-933). It writes the setting only and never edits the skill, and it proposes a makefile's `dev-up` target as the run command.
+- The fork guard refuses pull, rebase and merge from the toolkit's own forks, whatever options they carry (STE-936). The fork prompts and the hooks reference say the same.
+
+### Fixed
+
+- A local lock file no longer records an email address (STE-930).
+- A checkout with uncommitted work can take its skip baseline from a clean sibling worktree, instead of being told to stash (STE-931).
+- A pytest project with a plain virtual environment and no lockfile runs its gate through the project's own interpreter (STE-932).
+- A refused gate-receipt call names the reason that applies in three cases that were blamed on the wrong thing or got no reason (STE-937). Which calls count does not change.
+- The skip-baseline capture names three argument mistakes for what they are: a dash word in the sibling's place, an empty argument, and an extra path after a checkout option (STE-938).
+
+Nothing to do on upgrade. One new optional setting, `doc_review.enabled`, defaults to off, and /setup never writes it.
+
+Milestones M_0351b8 (documents reviewed as pages, opt-in and safe to open) and M_f406bd (the open issues close: quieter locks, safer guards, drive skills adopted).
+
+Total test count at release: 32283 tests, 0 failures, 0 errors.
+
 ## [3.18.0] — 2026-12-09 — "Second Wind"
 
 ### Fixed
