@@ -71,32 +71,32 @@ describe("AC-STE-719.13 the closing block and the branch-gate allowlist", () => 
   });
 });
 
-describe("AC-STE-719.14 skill counts: 29 skills, 20 user-invocable, 9 dispatch, 32 across both roots", () => {
-  test("the plugin's own skills tree counts 29 / 20 / 9", () => {
-    expect(skillCounts(SKILLS)).toEqual({ total: 29, invocable: 20, dispatch: 9 });
+describe("AC-STE-719.14 skill counts: 30 skills, 21 user-invocable, 9 dispatch, 33 across both roots", () => { // Amended by AC-STE-935.8: one more user-invocable skill
+  test("the plugin's own skills tree counts 30 / 21 / 9", () => {
+    expect(skillCounts(SKILLS)).toEqual({ total: 30, invocable: 21, dispatch: 9 });
   });
 
-  test("both roots together hold 32 skills", () => {
+  test("both roots together hold 33 skills", () => {
     const maint = join(REPO_ROOT, ".claude", "skills");
-    expect(skillCounts(SKILLS).total + skillCounts(maint).total).toBe(32);
+    expect(skillCounts(SKILLS).total + skillCounts(maint).total).toBe(33);
   });
 
-  test("CLAUDE.md structure lines read 32 across both roots, 29 the plugin's, 29 slash commands (20 + 9)", () => {
+  test("CLAUDE.md structure lines read 33 across both roots, 30 the plugin's, 30 slash commands (21 + 9)", () => {
     const md = read(join(REPO_ROOT, "CLAUDE.md"));
-    expect(md).toContain("32 skills ship across the two roots, and only the 29 below are the plugin's.");
-    expect(md).toContain("29 slash commands (20 user-invocable + 9 dispatch");
+    expect(md).toContain("33 skills ship across the two roots, and only the 30 below are the plugin's.");
+    expect(md).toContain("30 slash commands (21 user-invocable + 9 dispatch");
   });
 
-  test("README: line 3 says 20 commands; the tree row reads 29 (20 + 9); the diagram paragraph and the note name five off-diagram skills", () => {
+  test("README: line 3 says 21 commands; the tree row reads 30 (21 + 9); the diagram paragraph and the note name six off-diagram skills", () => {
     const readme = read(join(REPO_ROOT, "README.md"));
     const lines = readme.split("\n");
-    expect(lines[2]).toContain("20 commands");
-    expect(readme).toContain("# 29 (20 + 9) skills (20 user-invocable + 9 internal forks)");
+    expect(lines[2]).toContain("21 commands");
+    expect(readme).toContain("# 30 (21 + 9) skills (21 user-invocable + 9 internal forks)");
     const diagram = lines.find((l) => l.startsWith("The diagram below maps"))!;
-    expect(diagram).toContain("of the 20 user-invocable skills");
+    expect(diagram).toContain("of the 21 user-invocable skills");
     expect(diagram).toContain("`/retro`");
     const note = lines.find((l) => l.startsWith("> The diagram above is a deliberately high-level lifecycle map."))!;
-    expect(note).toContain("five skills");
+    expect(note).toContain("six skills");
     expect(note).toContain("`/retro`");
   });
 
@@ -108,9 +108,9 @@ describe("AC-STE-719.14 skill counts: 29 skills, 20 user-invocable, 9 dispatch, 
     expect(row!).toContain("`[<milestone> \\| <fr-id>]`");
   });
 
-  test("specs/technical-spec.md reads 20 user-invocable SKILL.md files; specs/testing-spec.md reads all 29 skills", () => {
-    expect(read(join(REPO_ROOT, "specs", "technical-spec.md"))).toContain("20 user-invocable SKILL.md files");
-    expect(read(join(REPO_ROOT, "specs", "testing-spec.md"))).toContain("all 29 skills");
+  test("specs/technical-spec.md reads 21 user-invocable SKILL.md files; specs/testing-spec.md reads all 30 skills", () => {
+    expect(read(join(REPO_ROOT, "specs", "technical-spec.md"))).toContain("21 user-invocable SKILL.md files");
+    expect(read(join(REPO_ROOT, "specs", "testing-spec.md"))).toContain("all 30 skills");
   });
 });
 

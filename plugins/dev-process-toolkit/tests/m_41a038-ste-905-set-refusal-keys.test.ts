@@ -260,6 +260,7 @@ const FROZEN_KEY_ORDER: Record<string, readonly string[]> = {
     "tracking",
     "close_out",
     "retro",
+    "doc_review", // Amended by AC-STE-935.25 (M_0351b8): the doc_review section joins TOP_KEYS after retro.
     "release",
     "video",
     "branching",
@@ -312,6 +313,7 @@ const FROZEN_KEY_ORDER: Record<string, readonly string[]> = {
   close_out: ["upgrade_offer"],
   "close_out.upgrade_offer": ["enabled"],
   retro: ["enabled", "priority"],
+  doc_review: ["enabled"], // Amended by AC-STE-935.25 (M_0351b8): the doc_review section's closed set.
   release: ["mode", "files"],
   "release.files[]": ["path", "kind", "field", "pattern", "replace", "optional"],
   video: ["config", "style"],

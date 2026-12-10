@@ -44,7 +44,7 @@ export const SETTINGS_FILE = "specs/settings.yaml";
 const MODE_DEFAULTED = new WeakSet<object>();
 
 /** Dotted paths of the keys with no v2.101.4 reader (the AC-STE-706.12 `new` rows). */
-export const NEW_KEYS: readonly string[] = ["close_out.upgrade_offer", "tracking.gate_outcomes", "tracking.tool_calls", "tracking.review_findings", "retro", "optimizations.gate_commands", "verification.test_commands", "release.mode", "branching.trunk_ok_types"];
+export const NEW_KEYS: readonly string[] = ["close_out.upgrade_offer", "tracking.gate_outcomes", "tracking.tool_calls", "tracking.review_findings", "retro", "doc_review", "optimizations.gate_commands", "verification.test_commands", "release.mode", "branching.trunk_ok_types"];
 
 /** STE-775: the three retro metrics `retro.priority` orders, and their default order. */
 export const RETRO_METRICS = ["waste", "tokens", "time"] as const;
@@ -68,6 +68,7 @@ export interface ProjectSettings {
   } & Record<string, unknown>;
   close_out: { upgrade_offer: { enabled: boolean } };
   retro: { enabled: boolean; priority: RetroMetric[] };
+  doc_review: { enabled: boolean };
   release: { files: unknown[]; mode?: ReleaseMode };
   video: { config: VideoConfig | null; style: VideoStyle | null };
   branching: { trunk_ok_types: string[] };
@@ -233,6 +234,7 @@ function defaults(): ProjectSettings {
     tracking: { token_stats: { enabled: false }, gate_outcomes: { enabled: false }, tool_calls: { enabled: false }, review_findings: { enabled: false } },
     close_out: { upgrade_offer: { enabled: false } },
     retro: { enabled: false, priority: [...DEFAULT_RETRO_PRIORITY] },
+    doc_review: { enabled: false },
     release: { files: [] },
     video: { config: null, style: null },
     branching: { trunk_ok_types: ["ci"] },
@@ -255,6 +257,7 @@ const TOP_KEYS = [
   "tracking",
   "close_out",
   "retro",
+  "doc_review",
   "release",
   "video",
   "branching",
@@ -332,6 +335,7 @@ export function settingsKeyOrder(path: string): readonly string[] {
     close_out: ["upgrade_offer"],
     "close_out.upgrade_offer": ["enabled"],
     retro: ["enabled", "priority"],
+    doc_review: ["enabled"],
     release: ["mode", "files"],
     "release.files[]": RELEASE_ENTRY_KEYS,
     video: ["config", "style"],
@@ -569,6 +573,11 @@ const SECTION_VALIDATORS: Record<SectionKey, (v: unknown) => void> = {
     checkBool(rt, "retro", "enabled");
     if ("priority" in rt) checkRetroPriority(rt.priority);
   },
+  doc_review: (v) => {
+    const dr = requireMap(v, "doc_review");
+    closeKeys(dr, "doc_review", settingsKeyOrder("doc_review"));
+    checkBool(dr, "doc_review", "enabled");
+  },
   release: validateRelease,
   video: (v) => closeKeys(requireMap(v, "video"), "video", settingsKeyOrder("video")),
   branching: (v) => {
@@ -650,6 +659,7 @@ function buildSection<K extends SectionKey>(parsed: Record<string, unknown>, sec
       if (isObj(parsed.retro) && Array.isArray(parsed.retro.priority)) rt.priority = [...parsed.retro.priority] as RetroMetric[];
       return rt;
     },
+    doc_review: () => ({ enabled: isObj(parsed.doc_review) ? parsed.doc_review.enabled === true : d.doc_review.enabled }),
     release: () => (isObj(parsed.release) ? parsed.release : d.release) as ProjectSettings["release"],
     video: () => {
       const video = isObj(parsed.video) ? parsed.video : {};
@@ -682,6 +692,7 @@ export function loadFromSettingsFile(projectRoot: string): ProjectSettings {
     tracking: buildSection(parsed, "tracking"),
     close_out: buildSection(parsed, "close_out"),
     retro: buildSection(parsed, "retro"),
+    doc_review: buildSection(parsed, "doc_review"),
     release: buildSection(parsed, "release"),
     video: buildSection(parsed, "video"),
     branching: buildSection(parsed, "branching"),
@@ -736,6 +747,7 @@ function loadLegacy(projectRoot: string): ProjectSettings {
     tracking: loadLegacySection(projectRoot, "tracking"),
     close_out: defaults().close_out,
     retro: defaults().retro,
+    doc_review: defaults().doc_review,
     release: loadLegacySection(projectRoot, "release"),
     video: loadLegacySection(projectRoot, "video"),
     branching: defaults().branching,
@@ -777,6 +789,19 @@ export function upgradeOfferSwitchOn(projectRoot: string): boolean {
 export function retroSwitchOn(projectRoot: string): boolean {
   try {
     return loadProjectSection(projectRoot, "retro")?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * STE-935 — the doc-review switch `doc_review.enabled`, read through the
+ * loader in the `retroSwitchOn` shape: true only for an explicit `true`; any
+ * loader refusal reads as off.
+ */
+export function docReviewSwitchOn(projectRoot: string): boolean {
+  try {
+    return loadProjectSection(projectRoot, "doc_review")?.enabled === true;
   } catch {
     return false;
   }

@@ -445,9 +445,9 @@ describe("TRIPWIRE — the surfaces and budgets this FR's edits ride against", (
     expect(count).toBeLessThanOrEqual(SKILLS_STE_TOKEN_CEILING);
   });
 
-  test("the roster is unchanged — 29 skills, 8 agents", () => { // Amended by AC-STE-719.14 (M_d1b4b7)
+  test("the roster is unchanged — 30 skills, 8 agents", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     // Argument recognition is a `/deliver` capability, not a new surface.
-    expect(readdirSync(SKILLS_DIR).length).toBe(29); // Amended by AC-STE-719.14 (M_d1b4b7)
+    expect(readdirSync(SKILLS_DIR).length).toBe(30); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     expect(readdirSync(AGENTS_DIR).length).toBe(8);
   });
 

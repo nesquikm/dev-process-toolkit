@@ -539,7 +539,7 @@ const NAMED_DIFFERENCES: Record<string, { why: string; now: Out }> = {
   },
   optimizations: { why: "get optimizations exits 0 and prints its gate_commands: run default (STE-723)", now: ok(json(["{", '  "gate_commands": "run"', "}"])) },
   // Amended by AC-STE-900.3 (M_41a038): branching joins TOP_KEYS immediately before optimizations.
-  nosuch: { why: "the Remedy: section list gains retro after close_out and optimizations last", now: notASection("nosuch", "task_tracking, verification, docs, orchestration, tracking, close_out, retro, release, video, branching, optimizations") },
+  nosuch: { why: "the Remedy: section list gains retro after close_out and optimizations last", now: notASection("nosuch", "task_tracking, verification, docs, orchestration, tracking, close_out, retro, doc_review, release, video, branching, optimizations") }, // Amended by AC-STE-935.25 (M_0351b8): doc_review joins TOP_KEYS immediately after retro.
 };
 
 const nowGet = (f: Fixture, section: string): Out => NAMED_DIFFERENCES[section]?.now ?? V300_GET[f][section]!;

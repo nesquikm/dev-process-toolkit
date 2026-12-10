@@ -211,6 +211,16 @@ export function retroReportsDir(projectRoot: string): string {
 }
 
 /**
+ * /doc-review pages: `<projectRoot>/.dpt/ledger/doc-review`.
+ *
+ * The only composer of the page directory. A page is a working artifact, never
+ * a source, so it lives under `ledger/`, which `.dpt/.gitignore` already ignores.
+ */
+export function docReviewPagesDir(projectRoot: string): string {
+  return join(dptRoot(projectRoot), "ledger", "doc-review");
+}
+
+/**
  * Feature-video workspace root: `<projectRoot>/.dpt/video` (STE-663).
  *
  * The only composer of the video subtree (AC-STE-663.1). `config.yaml`,
