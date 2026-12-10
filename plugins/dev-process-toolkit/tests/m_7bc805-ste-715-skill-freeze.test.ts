@@ -28,6 +28,10 @@
 // Amended by AC-STE-923 (M_c11bba): the pin moves again, to the digest after the mode-E line
 // names each role's maxTurns. Every control is unchanged.
 //
+// Amended by AC-STE-939.9 (M_09d60c, review r2 of dpt#207): the pin moves once more, to the digest after
+// the exit 2 bullet of the stranded-plant sweep. Negative control: the prior pin must now reject the file
+// (test "the prior pin of AC-STE-940.7 no longer matches"); every other control is unchanged.
+//
 // Amended by AC-STE-940.7 (M_f406bd): the pin moves once more, to the digest after STE-940's edits to
 // skills/tdd/SKILL.md. Negative control: the prior pin must now reject the file (test "the prior pin of
 // AC-STE-939.9 no longer matches"); every other control is unchanged.
@@ -102,7 +106,10 @@ const TDD_REBASE = {
   // Amended by AC-STE-940.7 (M_f406bd): re-based to the digest after STE-940's edits to skills/tdd/SKILL.md
   // (the backup and plant layout, the bounded re-runs, the shared scratch place).
   // Prior pin (AC-STE-939.9): e244669973b3a8fb962bcc13780bb7fedbf8aee647b714eef902d2edd70e103a.
-  sha256: "f623e43c22c5c53f8539d8f9957be6fd2ef3fe722591f8ba68c524acb930ddcf",
+  // Amended by AC-STE-939.9 (M_09d60c, review r2 of dpt#207): re-based to the digest after the sweep's
+  // exit 2 bullet (what a refusal means and that an unreadable entry is kept by name, not exit 2).
+  // Prior pin (AC-STE-940.7): f623e43c22c5c53f8539d8f9957be6fd2ef3fe722591f8ba68c524acb930ddcf.
+  sha256: "4f4704672929e7b2d92b04d852164c25d8bc31b11576ebeb4bbbe14180435b86",
 } as const;
 
 /** The guard after the re-base: drift is any byte that moves the digest. */
@@ -266,6 +273,13 @@ describe("AC-STE-738.3 amends AC-STE-715.18 — skills/tdd/SKILL.md is re-based 
   // Amended by AC-STE-940.7 (M_f406bd). Kills: a re-base that leaves the AC-STE-939.9 pin in place.
   test("the prior pin of AC-STE-939.9 no longer matches (AC-STE-940.7 negative control)", () => {
     const prior = "e244669973b3a8fb962bcc13780bb7fedbf8aee647b714eef902d2edd70e103a";
+    expect(TDD_REBASE.sha256).not.toBe(prior);
+    expect(sha(now("tdd").split(TDD_STE774_SENTENCE).join(""))).not.toBe(prior);
+  });
+
+  // Amended by AC-STE-939.9 (M_09d60c, review r2). Kills: a re-base that leaves the AC-STE-940.7 pin in place.
+  test("the prior pin of AC-STE-940.7 no longer matches (review r2 negative control)", () => {
+    const prior = "f623e43c22c5c53f8539d8f9957be6fd2ef3fe722591f8ba68c524acb930ddcf";
     expect(TDD_REBASE.sha256).not.toBe(prior);
     expect(sha(now("tdd").split(TDD_STE774_SENTENCE).join(""))).not.toBe(prior);
   });

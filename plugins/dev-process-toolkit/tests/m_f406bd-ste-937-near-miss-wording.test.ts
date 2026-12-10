@@ -166,6 +166,21 @@ describe("AC-STE-940.10 a command substitution is an unread target, and every ca
     });
   }
 
+  // Review r2 of dpt#207, finding 2: the words read under `substitutions: false` are the same for a
+  // live substitution and a single-quoted literal of one, and the live one is refused earlier as
+  // non-plain, so a single-quoted literal is the input that reaches the backtick term. It must get the
+  // variable-target cause (reverting the term sends it to "printed beside the call"), and that cause
+  // must name what it is: a single-quoted word, not a substitution whose value went unread.
+  for (const target of ["'`pwd`'", "'$HOME'"]) {
+    test(`a single-quoted ${target} target gets the variable-target cause, worded for a literal`, async () => {
+      const r = await refuse([`true && bun run "${FRONT_DOOR}" ${GATE} ${target}`]);
+      expect(r.exitCode, r.stderr).toBe(2);
+      expect(r.stderr).not.toContain("printed beside the call");
+      expect(r.stderr).toContain("every front-door call");
+      expect(r.stderr).toContain("single-quoted");
+    });
+  }
+
   test("the refusal says every front-door call, not the only one", async () => {
     const r = await refuse([`true && bun run "${FRONT_DOOR}" ${GATE} "$ROOT"`]);
     expect(r.stderr).toContain("every front-door call");

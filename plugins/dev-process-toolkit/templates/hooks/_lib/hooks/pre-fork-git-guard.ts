@@ -252,7 +252,7 @@ const BOUNDED_RUN = join(PLUGIN_ROOT, "adapters", "_shared", "bin", "bounded-run
 
 const GIT_REMEDY =
   "read an old version with `git show <rev>:<path>`, or check it out into a temporary worktree at `<git-dir>/dpt-scratch/<role>-<AC-id>` (<git-dir> from `git rev-parse --absolute-git-dir`) " +
-  "(`git worktree add <dir outside the checkout> <rev>`); never stash, reset, checkout, switch, restore, clean, pull, rebase or merge in a fork.";
+  "with `git worktree add <that dir> <rev>`, and remove it with `git worktree remove --force <that dir>` before the fork returns; never stash, reset, checkout, switch, restore, clean, pull, rebase or merge in a fork.";
 
 if (import.meta.main) {
   const payload = parseHookPayload(await Bun.stdin.text());

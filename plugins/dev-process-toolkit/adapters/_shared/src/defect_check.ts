@@ -1,6 +1,7 @@
 // Defect-check helper (STE-939): `path <AC-id> <file>` prints the backup and plant paths.
 import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, basename } from "node:path";
+import { nfr10Message } from "./dpt_version";
 
 function git(args: string[]): string {
   const r = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe" });
@@ -22,8 +23,10 @@ function defectBase(): string {
   return join(realpathSync(git(["rev-parse", "--absolute-git-dir"])), "dpt-defect-check");
 }
 
+// An AC id names one directory under the base: a letter or digit first, then letters, digits, `.`,
+// `_` or `-`, and never `..`. So `.`, `..`, a path and an option-looking word are all refused.
 function checkAcId(acId: string): void {
-  if (acId === "" || acId.includes("/") || acId.includes("..")) throw new Error(`invalid AC id: ${JSON.stringify(acId)}`);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(acId) || acId.includes("..")) throw new Error(`invalid AC id: ${JSON.stringify(acId)}`);
 }
 
 export function cleanAc(acId: string): void {
@@ -58,6 +61,7 @@ function sameBytes(a: string, b: string): boolean {
 
 // Exit code: 0 clean/nothing, 3 restored and none kept, 4 at least one kept.
 export function sweep(acId?: string): number {
+  if (acId !== undefined) checkAcId(acId);
   const root = checkoutRoot();
   const base = defectBase();
   if (!existsSync(base)) return 0;
@@ -66,12 +70,21 @@ export function sweep(acId?: string): number {
   for (const ac of readdirSync(base).sort()) {
     if (acId !== undefined && ac !== acId) continue;
     const dir = join(base, ac);
-    if (!statSync(dir).isDirectory()) continue;
+    let found: string[];
+    try {
+      if (!statSync(dir).isDirectory()) continue;
+      found = backupsIn(dir);
+    } catch (e) {
+      // An entry that cannot be read (a dangling symlink, no permission) is named and kept, and the
+      // sweep goes on to the other AC directories instead of stopping at the first one.
+      kept++;
+      console.log(`kept ${ac} (not readable: ${(e as Error).message})`);
+      continue;
+    }
     let dirKept = false;
     // A directory holding any `.bak` file uses the current layout: only its `.bak` files are backups,
     // and anything else in it (a fork's own check script) is debris. Only a directory with no `.bak`
     // at all is read in the layout from before STE-939, where the backup sits at the file's own path.
-    const found = backupsIn(dir);
     const current = found.filter((f) => f.endsWith(".bak"));
     for (const bakRel of current.length > 0 ? current : found) {
       const rel = bakRel.endsWith(".bak") ? bakRel.slice(0, -4) : bakRel;
@@ -110,7 +123,15 @@ if (import.meta.main) {
       throw new Error("usage: defect_check.ts path <AC-id> <file> | sweep [<AC-id>] | clean <AC-id>");
     }
   } catch (e) {
-    console.error(`refused: ${(e as Error).message}`);
+    // NFR-10 shape: verdict, remedy, context. Exit 2 changed nothing the helper did not print.
+    console.error(
+      nfr10Message(
+        `Refusing: ${(e as Error).message}`,
+        "give an AC id (a letter or digit first, then letters, digits, `.`, `_` or `-`) and a file inside the checkout: " +
+          "`path <AC-id> <file>`, `sweep [<AC-id>]` or `clean <AC-id>`.",
+        `helper=defect_check, command=${cmd ?? "(none)"}`,
+      ),
+    );
     process.exit(2);
   }
 }

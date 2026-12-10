@@ -4,7 +4,7 @@
 // AC-STE-939.8 removed: lines audited by the spec-reviewer, .9 amended digest pin note.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -332,5 +332,92 @@ describe("AC-STE-939.9 amended pins", () => {
     expect(s).toContain("Amended by AC-STE-939.9");
     const i = s.indexOf("Amended by AC-STE-939.9");
     expect(s.slice(i, i + 1500)).toMatch(/negative control/i);
+  });
+});
+
+// Review r2 of dpt#207, finding 3: the pycache case above sat beside a `.bak`, whose filter already
+// ignores a `.pyc`, so deleting the pycache skip left every test green. These two cases reach it.
+describe("AC-STE-939.3 the pycache prefix is skipped where the skip is the only guard (review r2)", () => {
+  test("in a legacy-layout directory (no .bak), a pycache file is not read as a backup", () => {
+    const { repo, gitDir } = mkRepo();
+    const d = acDir(gitDir, "AC-1.1");
+    put(join(d, "src/a.txt"), "original\n");
+    put(join(d, "pycache/src/mod.cpython-312.pyc"), "bytecode");
+    const r = run(repo, ["sweep"]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("clean AC-1.1 src/a.txt");
+    expect(r.out).not.toContain("pycache");
+  });
+
+  test("a .bak inside pycache/ is not read as a backup", () => {
+    const { repo, gitDir } = mkRepo();
+    const d = acDir(gitDir, "AC-1.1");
+    put(join(d, "src/a.txt.bak"), "original\n");
+    put(join(d, "pycache/src/mod.py.bak"), "not a backup");
+    const r = run(repo, ["sweep"]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toContain("pycache");
+  });
+});
+
+// Review r2 of dpt#207, finding 4: "." passed the AC-id check, so `clean .` removed every AC's
+// backups and `sweep .` reported all clean. Only an AC-id shape is accepted now.
+describe("AC-STE-939.1 / .4 only an AC-id shape is accepted (review r2)", () => {
+  for (const bad of [".", "..", "-x", ".hidden", "a b", "a..b"]) {
+    test(`clean ${JSON.stringify(bad)} refuses and leaves every AC's backups`, () => {
+      const { repo, gitDir } = mkRepo();
+      put(join(acDir(gitDir, "AC-1.1"), "src/a.txt.bak"), "original\n");
+      put(join(acDir(gitDir, "AC-2.1"), "src/b.txt.bak"), "b-original\n");
+      const r = run(repo, ["clean", bad]);
+      expect(r.code).toBe(2);
+      expect(r.err).toContain("Refusing:");
+      expect(r.err).toContain("Remedy:");
+      expect(readdirSync(join(gitDir, "dpt-defect-check")).sort()).toEqual(["AC-1.1", "AC-2.1"]);
+    });
+
+    test(`sweep ${JSON.stringify(bad)} and path ${JSON.stringify(bad)} refuse with exit 2`, () => {
+      const { repo, gitDir } = mkRepo();
+      put(join(acDir(gitDir, "AC-1.1"), "src/a.txt.bak"), "original\n");
+      writeFileSync(join(repo, "src/a.txt"), "changed\n");
+      const s = run(repo, ["sweep", bad]);
+      expect(s.code).toBe(2);
+      expect(s.err).toContain("Refusing:");
+      expect(s.err).toContain("Remedy:");
+      expect(s.err).toContain("Context:");
+      expect(run(repo, ["path", bad, "src/a.txt"]).code).toBe(2);
+    });
+  }
+
+  test("an ordinary AC id still works", () => {
+    const { repo } = mkRepo();
+    expect(run(repo, ["path", "AC-STE-939.1", "src/a.txt"]).code).toBe(0);
+  });
+});
+
+// Review r2 of dpt#207, finding 5: one unreadable entry (a dangling symlink in the base) aborted
+// the whole sweep with exit 2, so later AC directories went unchecked; the orchestrator had no
+// instruction for exit 2 at all.
+describe("AC-STE-939.2 / .5 an unreadable entry is named, and the sweep goes on (review r2)", () => {
+  test("a dangling symlink in the base is kept by name; a later AC is still restored", () => {
+    const { repo, gitDir } = mkRepo();
+    mkdirSync(join(gitDir, "dpt-defect-check"), { recursive: true });
+    symlinkSync(join(gitDir, "no-such-dir"), join(gitDir, "dpt-defect-check", "AC-0.1"));
+    const d = acDir(gitDir, "AC-1.1");
+    put(join(d, "src/a.txt.bak"), "original\n");
+    put(join(d, "src/a.txt.plant1"), "PLANTED\n");
+    writeFileSync(join(repo, "src/a.txt"), "PLANTED\n");
+    const r = run(repo, ["sweep"]);
+    expect(r.code, r.err).toBe(4);
+    expect(r.out).toMatch(/kept AC-0\.1 .*not readable/);
+    expect(r.out).toContain("restored AC-1.1 src/a.txt");
+    expect(readFileSync(join(repo, "src/a.txt"), "utf8")).toBe("original\n");
+  });
+
+  test("tdd SKILL.md says what exit 2 means and what to do", () => {
+    const s = read("skills/tdd/SKILL.md");
+    expect(s).toMatch(/\*\*On exit 2\*\*/);
+    const line = s.split("\n").find((l) => l.includes("**On exit 2**")) ?? "";
+    expect(line).toMatch(/refused|Refusing/);
+    expect(line).toMatch(/stop/i);
   });
 });
