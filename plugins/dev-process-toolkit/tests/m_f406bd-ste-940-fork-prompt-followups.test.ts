@@ -3,7 +3,7 @@
 // scan for AC-STE-940.5, and the amended-pin notes of AC-STE-940.7.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -96,7 +96,8 @@ describe("AC-STE-940.4 one scratch place for a temporary worktree", () => {
     test(`${f} names the scratch location and \`git rev-parse --absolute-git-dir\``, () => {
       const p = para(read(f));
       expect(p).toContain(LOC);
-      expect(p).toContain("git rev-parse --absolute-git-dir");
+      // Amended by review r5 of dpt#207: the helper derives <git-dir> itself, so the paragraph no
+      // longer tells the fork to run `git rev-parse --absolute-git-dir`.
     });
   }
 
@@ -172,186 +173,230 @@ describe("AC-STE-940.7 moved pins are amended with a negative control", () => {
   }
 });
 
-// Review r2 of dpt#207, finding 1: the scratch worktree was never removed, so each use leaked a
-// registered worktree and a retry of the same role and AC failed with "already exists"; the guard's
-// remedy also sent it "outside the checkout", which `<git-dir>` is not for a primary checkout.
-describe("AC-STE-940.4 the scratch worktree is cleared before use and removed after (review r2)", () => {
-  const para = (body: string): string =>
-    body.split(/\n\s*\n/).find((x) => x.startsWith("**Git and the shared tree.")) ?? "";
+// Review r2 and r4 of dpt#207 pinned the scratch sequence as prose the fork typed (remove --force,
+// then remove -f -f, delete, prune, add -f -f). Amended by review r5: the sequence now lives in the
+// `defect_check.ts scratch` verbs, so those prose pins and their raw-git runs are retired here; the
+// r5 block below runs the same six leftovers through the helper and pins the guard that enforces it.
+// Review r5 of dpt#207. Round 4's "allowance" was prose only: the guard never looked at `rm` and did
+// not know `git worktree`, so a fork could remove another worker's worktree or `rm -rf` anything,
+// and the prose had forks typing both. Now one helper verb owns the scratch tree, and the guard
+// refuses every worktree mutation whose paths do not sit under `<git-dir>/dpt-scratch`.
+describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces where it lives (review r5)", () => {
+  const HELPER = join(PLUGIN_ROOT, "adapters/_shared/src/defect_check.ts");
+  const GUARD = join(PLUGIN_ROOT, "templates/hooks/_lib/hooks/pre-fork-git-guard.ts");
+  const repos: string[] = [];
+  const mkRepo = (): { repo: string; gd: string } => {
+    const repo = mkdtempSync(join(tmpdir(), "ste940-r5-"));
+    repos.push(repo);
+    const r = Bun.spawnSync(
+      ["bash", "-c", "git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init && git rev-parse --absolute-git-dir"],
+      { cwd: repo, stdout: "pipe", stderr: "pipe" },
+    );
+    return { repo, gd: r.stdout.toString().trim() };
+  };
+  const cleanup = () => {
+    while (repos.length) rmSync(repos.pop()!, { recursive: true, force: true });
+  };
+  const helper = (cwd: string, args: string[]) => {
+    const r = Bun.spawnSync(["bun", "run", HELPER, ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+  };
+  const sh = (cwd: string, script: string) => Bun.spawnSync(["bash", "-c", script], { cwd, stdout: "pipe", stderr: "pipe" });
+  const registered = (repo: string) => (sh(repo, "git worktree list --porcelain").stdout.toString().match(/^worktree /gm) ?? []).length;
 
-  for (const f of FORK_FILES) {
-    test(`${f} clears a stale scratch worktree, removes it before returning and in a trap, only inside dpt-scratch`, () => {
-      const p = para(read(f));
-      expect(p).toContain("git worktree remove -f -f"); // Amended by review r4: -f -f clears a killed add's lock
-      expect(p).toContain("git worktree prune");
-      expect(p).toMatch(/stale/);
-      expect(p).toMatch(/before returning/);
-      expect(p).toMatch(/trap/);
-      expect(p).toContain("outside `<git-dir>/dpt-scratch`");
-    });
-  }
-
-  test("the guard's remedy names one place and says to remove it", () => {
-    const g = read("templates/hooks/_lib/hooks/pre-fork-git-guard.ts");
-    const remedy = g.slice(g.indexOf("const GIT_REMEDY"), g.indexOf(";", g.indexOf("const GIT_REMEDY")));
-    expect(remedy).toContain("<git-dir>/dpt-scratch/<role>-<id>"); // Amended by review r4 of dpt#207
-    expect(remedy).not.toContain("outside the checkout");
-    expect(remedy).toContain("git worktree remove -f -f"); // Amended by review r4 of dpt#207
+  test("`scratch add` makes the tree under dpt-scratch and prints its path; `scratch clear` leaves nothing", () => {
+    try {
+      const { repo, gd } = mkRepo();
+      const d = join(gd, "dpt-scratch", "tdd-test-writer-STE-1");
+      const a = helper(repo, ["scratch", "add", "tdd-test-writer-STE-1"]);
+      expect(a.code, a.err).toBe(0);
+      expect(a.out).toContain(`scratch=${d}`);
+      expect(existsSync(join(d, ".git"))).toBe(true);
+      const c = helper(repo, ["scratch", "clear", "tdd-test-writer-STE-1"]);
+      expect(c.code, c.err).toBe(0);
+      expect(existsSync(d)).toBe(false);
+      expect(registered(repo)).toBe(1);
+      expect(existsSync(join(gd, "worktrees", "tdd-test-writer-STE-1"))).toBe(false);
+    } finally {
+      cleanup();
+    }
   });
 
-  const GUARD = join(PLUGIN_ROOT, "templates/hooks/_lib/hooks/pre-fork-git-guard.ts");
-  for (const command of [
-    "git worktree add /r/.git/dpt-scratch/tdd-implementer-AC-1.1 HEAD",
-    "git worktree remove --force /r/.git/dpt-scratch/tdd-implementer-AC-1.1",
-    "git worktree prune",
-  ]) {
-    test(`a tdd fork may run ${JSON.stringify(command)}`, () => {
-      const stdin = JSON.stringify({
-        session_id: "s",
-        transcript_path: "/nonexistent/transcript.jsonl",
-        cwd: PLUGIN_ROOT,
-        hook_event_name: "PreToolUse",
-        tool_name: "Bash",
-        tool_input: { command },
-        tool_use_id: "toolu_x",
-        agent_id: "a1",
-        agent_type: "dev-process-toolkit:tdd-implementer",
-      });
-      const r = Bun.spawnSync(["bun", "run", GUARD], {
-        stdin: new TextEncoder().encode(stdin),
-        stdout: "pipe",
-        stderr: "pipe",
-        env: { ...process.env, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT },
-      });
-      expect(r.exitCode, r.stderr.toString()).toBe(0);
-    });
-  }
-
-  // The paragraph's own sequence, run for real: a fresh add, a stale directory a killed run left,
-  // and a registration whose directory is gone all end in a working scratch tree, and the removal
-  // leaves only the main worktree registered.
-  for (const leftover of ["none", "directory", "registration only"]) {
-    test(`a retry replaces a stale scratch worktree (leftover: ${leftover})`, () => {
-      const repo = mkdtempSync(join(tmpdir(), "ste940-scratch-"));
+  for (const leftover of ["worktree", "registration only", "killed add", "locked", "plain directory"]) {
+    test(`\`scratch add\` replaces a leftover: ${leftover}`, () => {
       try {
-        const sh = (script: string) =>
-          Bun.spawnSync(["bash", "-c", script], { cwd: repo, stdout: "pipe", stderr: "pipe" });
-        const init = sh(
-          "git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init && git rev-parse --absolute-git-dir",
-        );
-        expect(init.exitCode).toBe(0);
-        const d = join(init.stdout.toString().trim(), "dpt-scratch", "tdd-implementer-AC-1.1");
-        if (leftover !== "none") expect(sh(`git worktree add -q "${d}" HEAD`).exitCode).toBe(0);
+        const { repo, gd } = mkRepo();
+        const d = join(gd, "dpt-scratch", "tdd-implementer-AC-1.1");
+        const lock = join(gd, "worktrees", "tdd-implementer-AC-1.1", "locked");
+        if (leftover !== "plain directory") expect(sh(repo, `git worktree add -q "${d}" HEAD`).exitCode).toBe(0);
         if (leftover === "registration only") rmSync(d, { recursive: true, force: true });
-        // Amended by review r4 of dpt#207: the paragraph's sequence is now remove -f -f, delete a
-        // leftover directory inside dpt-scratch, prune, then add -f -f.
-        const gd = init.stdout.toString().trim();
-        const clear = `git worktree remove -f -f "${d}" 2>/dev/null; case "${d}" in "${gd}"/dpt-scratch/*) rm -rf "${d}";; esac; git worktree prune`;
-        const add = sh(`${clear}; git worktree add -f -f -q "${d}" HEAD`);
-        expect(add.exitCode, add.stderr.toString()).toBe(0);
-        expect(existsSync(join(d, ".git"))).toBe(true);
-        expect(sh(clear).exitCode).toBe(0);
-        expect(existsSync(d)).toBe(false);
-        expect(sh("git worktree list --porcelain").stdout.toString().match(/^worktree /gm)?.length).toBe(1);
-      } finally {
-        rmSync(repo, { recursive: true, force: true });
-      }
-    });
-  }
-});
-
-// Review r4 of dpt#207 (follow-ups A and D). A killed `git worktree add` leaves an "initializing"
-// lock that `remove --force` refuses and `prune` keeps, and a plain unregistered directory is no
-// worktree at all: both made the retry fail with "already exists". The id was also `<AC-id>` for
-// roles that have no AC id, and "refuses those calls" read as covering the worktree commands.
-describe("AC-STE-940.4 the scratch sequence survives every leftover, and names its id per role (review r4)", () => {
-  const para = (body: string): string =>
-    body.split(/\n\s*\n/).find((x) => x.startsWith("**Git and the shared tree.")) ?? "";
-
-  for (const f of FORK_FILES) {
-    test(`${f} uses remove -f -f, deletes a leftover inside dpt-scratch, prunes and adds with -f -f`, () => {
-      const p = para(read(f));
-      expect(p).toContain("git worktree remove -f -f");
-      expect(p).toContain("git worktree add -f -f");
-      expect(p).toContain("git worktree prune");
-      expect(p).toMatch(/delete the directory/);
-      expect(p).toContain("<git-dir>/dpt-scratch/<role>-<id>");
-      expect(p).toMatch(/AC id for the implementer/);
-      expect(p).toMatch(/FR id for the test-writer, the refactorer and the spec-reviewer/);
-      expect(p).not.toContain("refuses those calls");
-      expect(p).toMatch(/lets the worktree commands through/);
-    });
-  }
-
-  test("the guard's remedies name `<role>-<id>`, and none still says `<role>-<AC-id>`", () => {
-    const g = read("templates/hooks/_lib/hooks/pre-fork-git-guard.ts");
-    expect(g).toContain("<git-dir>/dpt-scratch/<role>-<id>");
-    expect(g).not.toContain("<role>-<AC-id>");
-  });
-
-  const GUARD = join(PLUGIN_ROOT, "templates/hooks/_lib/hooks/pre-fork-git-guard.ts");
-  for (const command of [
-    "git worktree remove -f -f /r/.git/dpt-scratch/tdd-test-writer-STE-1",
-    "git worktree add -f -f /r/.git/dpt-scratch/tdd-test-writer-STE-1 HEAD",
-    "rm -rf /r/.git/dpt-scratch/tdd-test-writer-STE-1",
-  ]) {
-    test(`a tdd fork may run ${JSON.stringify(command)}`, () => {
-      const stdin = JSON.stringify({
-        session_id: "s",
-        transcript_path: "/nonexistent/transcript.jsonl",
-        cwd: PLUGIN_ROOT,
-        hook_event_name: "PreToolUse",
-        tool_name: "Bash",
-        tool_input: { command },
-        tool_use_id: "toolu_x",
-        agent_id: "a1",
-        agent_type: "dev-process-toolkit:tdd-test-writer",
-      });
-      const r = Bun.spawnSync(["bun", "run", GUARD], {
-        stdin: new TextEncoder().encode(stdin),
-        stdout: "pipe",
-        stderr: "pipe",
-        env: { ...process.env, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT },
-      });
-      expect(r.exitCode, r.stderr.toString()).toBe(0);
-    });
-  }
-
-  // The paragraph's sequence, run for real against six leftovers: none, a live worktree, a
-  // registration whose directory is gone, a killed add (locked, no .git file), a locked intact
-  // worktree, and a plain unregistered directory. Each ends in a working tree, and removal leaves
-  // only the main worktree registered, nothing on disk and no stale admin entry.
-  for (const leftover of ["none", "worktree", "registration only", "killed add", "locked", "plain directory"]) {
-    test(`clear, add, clear works from leftover: ${leftover}`, () => {
-      const repo = mkdtempSync(join(tmpdir(), "ste940-r4-"));
-      try {
-        const sh = (script: string) =>
-          Bun.spawnSync(["bash", "-c", script], { cwd: repo, stdout: "pipe", stderr: "pipe" });
-        const init = sh(
-          "git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init && git rev-parse --absolute-git-dir",
-        );
-        expect(init.exitCode).toBe(0);
-        const gd = init.stdout.toString().trim();
-        const d = join(gd, "dpt-scratch", "tdd-test-writer-STE-1");
-        const lock = join(gd, "worktrees", "tdd-test-writer-STE-1", "locked");
-        if (leftover !== "none" && leftover !== "plain directory") expect(sh(`git worktree add -q "${d}" HEAD`).exitCode).toBe(0);
-        if (leftover === "registration only") rmSync(d, { recursive: true, force: true });
-        if (leftover === "killed add" || leftover === "locked") sh(`echo initializing > "${lock}"`);
+        if (leftover === "killed add" || leftover === "locked") sh(repo, `echo initializing > "${lock}"`);
         if (leftover === "killed add") rmSync(join(d, ".git"), { force: true });
-        if (leftover === "plain directory") sh(`mkdir -p "${d}" && touch "${d}/x"`);
-        const clear =
-          `git worktree remove -f -f "${d}" 2>/dev/null; ` +
-          `case "${d}" in "${gd}"/dpt-scratch/*) rm -rf "${d}";; esac; git worktree prune`;
-        const add = sh(`${clear}; git worktree add -f -f -q "${d}" HEAD`);
-        expect(add.exitCode, add.stderr.toString()).toBe(0);
+        if (leftover === "plain directory") sh(repo, `mkdir -p "${d}" && touch "${d}/x"`);
+        const a = helper(repo, ["scratch", "add", "tdd-implementer-AC-1.1"]);
+        expect(a.code, a.err).toBe(0);
         expect(existsSync(join(d, ".git"))).toBe(true);
-        sh(clear);
+        expect(helper(repo, ["scratch", "clear", "tdd-implementer-AC-1.1"]).code).toBe(0);
         expect(existsSync(d)).toBe(false);
-        expect(sh("git worktree list --porcelain").stdout.toString().match(/^worktree /gm)?.length).toBe(1);
-        expect(existsSync(join(gd, "worktrees", "tdd-test-writer-STE-1"))).toBe(false);
+        expect(registered(repo)).toBe(1);
       } finally {
-        rmSync(repo, { recursive: true, force: true });
+        cleanup();
       }
+    });
+  }
+
+  for (const bad of ["", ".", "..", "../x", "a/b", "-x", "/abs"]) {
+    test(`\`scratch\` refuses the name ${JSON.stringify(bad)} with exit 2 and touches nothing`, () => {
+      try {
+        const { repo, gd } = mkRepo();
+        for (const verb of ["add", "clear"]) {
+          const r = helper(repo, ["scratch", verb, bad]);
+          expect(r.code).toBe(2);
+          expect(r.err).toContain("Refusing:");
+        }
+        expect(existsSync(join(gd, "dpt-scratch"))).toBe(false);
+        expect(registered(repo)).toBe(1);
+      } finally {
+        cleanup();
+      }
+    });
+  }
+
+  test("a symlinked dpt-scratch, or a symlinked entry in it, is refused and its target untouched", () => {
+    try {
+      const { repo, gd } = mkRepo();
+      const outside = mkdtempSync(join(tmpdir(), "ste940-r5-outside-"));
+      repos.push(outside);
+      sh(outside, "mkdir -p victim && touch victim/keep");
+      symlinkSync(outside, join(gd, "dpt-scratch"));
+      for (const verb of ["add", "clear"]) {
+        const r = helper(repo, ["scratch", verb, "victim"]);
+        expect(r.code, `${verb}: ${r.out}`).toBe(2);
+      }
+      expect(existsSync(join(outside, "victim", "keep"))).toBe(true);
+      rmSync(join(gd, "dpt-scratch"));
+      mkdirSync(join(gd, "dpt-scratch"));
+      symlinkSync(join(outside, "victim"), join(gd, "dpt-scratch", "tdd-x-STE-1"));
+      for (const verb of ["add", "clear"]) {
+        const r = helper(repo, ["scratch", verb, "tdd-x-STE-1"]);
+        expect(r.code, `${verb}: ${r.out}`).toBe(2);
+      }
+      expect(existsSync(join(outside, "victim", "keep"))).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  // Reviewer's nit: the checkout child of a killed add can outlive it and keep writing into the
+  // directory, so a single delete races it. The clear confirms the directory stays gone and
+  // retries, within a bound, until it does.
+  test("`scratch clear` outlasts an orphaned writer that recreates the directory for a short while", () => {
+    try {
+      const { repo, gd } = mkRepo();
+      const d = join(gd, "dpt-scratch", "tdd-implementer-AC-1.1");
+      sh(repo, `mkdir -p "${d}"`);
+      const writer = Bun.spawn(
+        ["bash", "-c", `end=$((SECONDS+1)); while [ $SECONDS -lt $end ]; do mkdir -p "${d}/sub" 2>/dev/null; touch "${d}/sub/f" 2>/dev/null; sleep 0.01; done`],
+        { stdout: "ignore", stderr: "ignore" },
+      );
+      const c = helper(repo, ["scratch", "clear", "tdd-implementer-AC-1.1"]);
+      writer.kill();
+      expect(c.code, c.err).toBe(0);
+      expect(existsSync(d)).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  const guard = (cwd: string, command: string) => {
+    const stdin = JSON.stringify({
+      session_id: "s",
+      transcript_path: "/nonexistent/transcript.jsonl",
+      cwd,
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command },
+      tool_use_id: "toolu_x",
+      agent_id: "a1",
+      agent_type: "dev-process-toolkit:tdd-implementer",
+    });
+    const r = Bun.spawnSync(["bun", "run", GUARD], {
+      stdin: new TextEncoder().encode(stdin),
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT },
+    });
+    return { code: r.exitCode, err: r.stderr.toString() };
+  };
+
+  test("the guard refuses a worktree mutation outside dpt-scratch, the reviewer's list included", () => {
+    try {
+      const { repo, gd } = mkRepo();
+      const s = join(gd, "dpt-scratch");
+      for (const command of [
+        "git worktree remove -f -f /tmp/another-worker",
+        "git worktree remove -f -f ../another-worker",
+        "git worktree add /tmp/x HEAD",
+        "git worktree add -b br /tmp/x HEAD",
+        `git worktree move ${s}/a /tmp/y`,
+        `git worktree add ${s}/../../evil HEAD`,
+        `git worktree add ${s} HEAD`,
+        "git worktree remove $HOME/x",
+        "git worktree remove ~/x",
+        "git worktree prune",
+        "git -C /tmp worktree remove -f -f x",
+        `git --git-dir=${gd} worktree add ${s}/a HEAD`,
+      ]) {
+        const r = guard(repo, command);
+        expect(r.code, `${command}\n${r.err}`).toBe(2);
+        expect(r.err).toContain("dpt-scratch");
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("the guard lets a worktree command through when every path sits under dpt-scratch", () => {
+    try {
+      const { repo, gd } = mkRepo();
+      const s = join(gd, "dpt-scratch");
+      for (const command of [
+        `git worktree add ${s}/tdd-implementer-AC-1.1 HEAD`,
+        `git worktree add -f -f ${s}/tdd-implementer-AC-1.1 HEAD`,
+        `git worktree add -b scratch-br ${s}/tdd-implementer-AC-1.1 HEAD`,
+        `git worktree remove -f -f ${s}/tdd-implementer-AC-1.1`,
+        `git worktree move ${s}/a ${s}/b`,
+        `git -C ${repo} worktree add ${s}/tdd-implementer-AC-1.1 HEAD`,
+        "git worktree list",
+        `bun run "${HELPER}" scratch add tdd-implementer-AC-1.1`,
+      ]) {
+        const r = guard(repo, command);
+        expect(r.code, `${command}\n${r.err}`).toBe(0);
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("the guard's remedy names the helper verbs and the one place", () => {
+    const g = read("templates/hooks/_lib/hooks/pre-fork-git-guard.ts");
+    const remedy = g.slice(g.indexOf("const GIT_REMEDY"), g.indexOf(";\n", g.indexOf("const GIT_REMEDY")));
+    expect(remedy).toContain("<git-dir>/dpt-scratch/<role>-<id>");
+    expect(remedy).toContain("scratch add <role>-<id>");
+    expect(remedy).toContain("scratch clear <role>-<id>");
+    expect(remedy).not.toContain("outside the checkout");
+  });
+
+  for (const f of FORK_FILES) {
+    test(`${f} names the helper and never has the fork type rm -rf or a worktree command`, () => {
+      const p = read(f).split(/\n\s*\n/).find((x) => x.startsWith("**Git and the shared tree.")) ?? "";
+      expect(p).toContain("defect_check.ts\" scratch add <role>-<id>");
+      expect(p).toContain("scratch clear <role>-<id>");
+      expect(p).not.toContain("rm -rf");
+      expect(p).not.toMatch(/`git worktree (add|remove)[^`]*<that dir>/);
+      expect(p).not.toContain("delete the directory");
+      expect(p).toMatch(/refuses `git worktree prune`/);
+      expect(p).toMatch(/unless every path they name sits under `<git-dir>\/dpt-scratch`/);
     });
   }
 });

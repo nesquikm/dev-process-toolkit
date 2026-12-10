@@ -211,7 +211,10 @@ describe("dpt#157 — allowed", () => {
     "git status --short",
     "git log --oneline -3",
     "git rev-parse --absolute-git-dir",
-    "git worktree add /tmp/x HEAD",
+    // Amended by review r5 of dpt#207 (AC-STE-940.4): `git worktree add /tmp/x HEAD` is refused now, since a
+    // fork may add a worktree only under <git-dir>/dpt-scratch; the permit and refuse lists live in
+    // tests/m_f406bd-ste-940-fork-prompt-followups.test.ts.
+    "git worktree list",
     "echo git stash",
     "git log --grep='git stash'",
     "timeout -k 5 600 bun test tests/a.test.ts", // Amended by AC-STE-927.4 (M_29ab3f): a tdd fork's bare test run is refused now

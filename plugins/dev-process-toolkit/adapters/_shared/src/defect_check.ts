@@ -1,5 +1,5 @@
 // Defect-check helper (STE-939): `path <AC-id> <file>` prints the backup and plant paths.
-import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, basename } from "node:path";
 import { nfr10Message } from "./dpt_version";
 
@@ -129,6 +129,80 @@ export function sweep(acId?: string): number {
   return kept > 0 ? 4 : restored > 0 ? 3 : 0;
 }
 
+// Review r5 of dpt#207 (STE-940): the scratch worktree a fork uses to read an old version belongs
+// to this helper, so a fork never types `rm -rf` or a `git worktree` path. The name is id-shaped;
+// the directory is `<git-dir>/dpt-scratch/<name>`, built here and checked to sit directly under a
+// real (non-symlink) dpt-scratch; git runs from argv, never a shell.
+const SCRATCH_ATTEMPTS = 20;
+const SCRATCH_SETTLE_MS = 100;
+
+function gitArgv(args: string[]): { code: number | null; err: string } {
+  const r = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe" });
+  return { code: r.exitCode, err: new TextDecoder().decode(r.stderr).trim() };
+}
+
+function isSymlink(p: string): boolean {
+  try {
+    return lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function scratchPath(name: string, create: boolean): string {
+  checkAcId(name);
+  const gitDir = realpathSync(git(["rev-parse", "--absolute-git-dir"]));
+  const base = join(gitDir, "dpt-scratch");
+  if (isSymlink(base)) throw new Error(`${base} is a symlink; the scratch tree must sit in the git dir itself`);
+  if (create) mkdirSync(base, { recursive: true });
+  if (existsSync(base) && realpathSync(base) !== base) throw new Error(`${base} does not resolve to itself`);
+  const dir = join(base, name);
+  if (isSymlink(dir)) throw new Error(`${dir} is a symlink; refusing to clear or add through it`);
+  if (dirname(dir) !== base) throw new Error(`${dir} is not directly under ${base}`);
+  return dir;
+}
+
+function present(dir: string): boolean {
+  try {
+    lstatSync(dir);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Remove the scratch tree and its registration, whatever a killed run left: a live worktree, a
+ * locked one, a registration with no directory, or a plain directory. The checkout child of a killed
+ * `add` can outlive it and keep writing, so after each pass the directory must stay gone for a
+ * settle interval; the passes are bounded (review r5 nit).
+ */
+export function scratchClear(name: string): string {
+  const dir = scratchPath(name, false);
+  for (let attempt = 1; attempt <= SCRATCH_ATTEMPTS; attempt++) {
+    gitArgv(["worktree", "remove", "-f", "-f", dir]);
+    if (present(dir)) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // a writer raced the delete; the next pass retries
+      }
+    }
+    gitArgv(["worktree", "prune"]);
+    Bun.sleepSync(SCRATCH_SETTLE_MS);
+    if (!present(dir)) return dir;
+  }
+  throw new Error(`${dir} kept coming back after ${SCRATCH_ATTEMPTS} passes; something is still writing into it`);
+}
+
+export function scratchAdd(name: string, rev = "HEAD"): string {
+  scratchPath(name, true);
+  const dir = scratchClear(name);
+  const r = gitArgv(["worktree", "add", "-f", "-f", dir, rev]);
+  if (r.code !== 0) throw new Error(`git worktree add failed: ${r.err}`);
+  return dir;
+}
+
 if (import.meta.main) {
   const [cmd, ...rest] = process.argv.slice(2);
   try {
@@ -139,16 +213,20 @@ if (import.meta.main) {
       process.exit(sweep(rest[0]));
     } else if (cmd === "clean" && rest.length === 1) {
       cleanAc(rest[0] as string);
+    } else if (cmd === "scratch" && rest[0] === "clear" && rest.length === 2) {
+      console.log(`cleared ${scratchClear(rest[1] as string)}`);
+    } else if (cmd === "scratch" && rest[0] === "add" && (rest.length === 2 || rest.length === 3)) {
+      console.log(`scratch=${scratchAdd(rest[1] as string, rest[2] ?? "HEAD")}`);
     } else {
-      throw new Error("usage: defect_check.ts path <AC-id> <file> | sweep [<AC-id>] | clean <AC-id>");
+      throw new Error("usage: defect_check.ts path <AC-id> <file> | sweep [<AC-id>] | clean <AC-id> | scratch add <name> [<rev>] | scratch clear <name>");
     }
   } catch (e) {
     // NFR-10 shape: verdict, remedy, context. Exit 2 changed nothing the helper did not print.
     console.error(
       nfr10Message(
         `Refusing: ${(e as Error).message}`,
-        "give an AC id (a letter or digit first, then letters, digits, `.`, `_` or `-`) and a file inside the checkout: " +
-          "`path <AC-id> <file>`, `sweep [<AC-id>]` or `clean <AC-id>`.",
+        "give an id (a letter or digit first, then letters, digits, `.`, `_` or `-`) and a file inside the checkout: " +
+          "`path <AC-id> <file>`, `sweep [<AC-id>]`, `clean <AC-id>`, `scratch add <role>-<id> [<rev>]` or `scratch clear <role>-<id>`.",
         `helper=defect_check, command=${cmd ?? "(none)"}`,
       ),
     );
