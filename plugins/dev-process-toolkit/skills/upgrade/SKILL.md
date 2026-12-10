@@ -66,7 +66,7 @@ Run `git status --porcelain`. Any output at all — modified, added, deleted, or
 
 ```
 Refusing: working tree is dirty — <n> uncommitted change(s)
-Remedy: commit or stash the offenders below, then re-run `/dev-process-toolkit:upgrade`
+Remedy: commit the offenders below (never `git stash`: every worktree shares the stash), then re-run `/dev-process-toolkit:upgrade`
 Context: mode=upgrade, ticket=unbound, skill=upgrade
 Offenders:
   <XY> <path>          ← one line per `git status --porcelain` entry, verbatim

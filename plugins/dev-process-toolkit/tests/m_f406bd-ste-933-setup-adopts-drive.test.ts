@@ -300,6 +300,14 @@ describe("AC-STE-933.9 call-list pin admits propose_verification.ts conditionall
   });
 });
 
+/** True only when a sentence says the make dev-up proposal comes first and none says it comes last. */
+function saysDevUpFirst(text: string): boolean {
+  const sentences = text.split(/(?<=\.)\s+|\n+/);
+  const first = sentences.some((x) => /make dev-up[^.\n]*\bproposed\b[^.\n]*\bfirst\b/i.test(x));
+  const last = sentences.some((x) => /make dev-up[^.\n]*\b(proposed|proposal)\b[^.\n]*\blast\b|\blast\b[^.\n]*make dev-up/i.test(x));
+  return first && !last;
+}
+
 describe("AC-STE-933.10 run_cmd order in step 8c", () => {
   const skill = readFileSync(join(PLUGIN_ROOT, "skills/setup/SKILL.md"), "utf8");
   const doc = readFileSync(join(PLUGIN_ROOT, "docs/setup-reference.md"), "utf8");
@@ -311,7 +319,7 @@ describe("AC-STE-933.10 run_cmd order in step 8c", () => {
     ["reference", () => docStep],
   ] as const) {
     test(`${name}: a printed make dev-up is proposed first, in every branch that runs the helper`, () => {
-      expect(get()).toMatch(/make dev-up[^.\n]*(proposed|proposes?)[^.\n]*first|first[^.\n]*make dev-up|dev-up[^.\n]*first/i);
+      expect(saysDevUpFirst(get())).toBe(true);
       expect(get()).toMatch(/every branch/i);
     });
 
@@ -378,4 +386,52 @@ describe("AC-STE-933.12 declining an adoption", () => {
       expect(get()).toMatch(/(declin|picks? none|picking none)[^.\n]*(no|not|never)[^.\n]*scaffold/i);
     });
   }
+});
+
+describe("AC-STE-933.13 the run_cmd order pin fails on a reversed doc", () => {
+  const skill = readFileSync(join(PLUGIN_ROOT, "skills/setup/SKILL.md"), "utf8");
+  const doc = readFileSync(join(PLUGIN_ROOT, "docs/setup-reference.md"), "utf8");
+  const skillStep = section(skill, /^### 8c\./m, /^### 8d\./m);
+  const docStep = section(doc, /^## Step 8c/m, /^## Step (?!8c)/m);
+  const reverse = (t: string) => t.replace(/is proposed first/g, "is proposed last");
+
+  for (const [name, step] of [
+    ["skill", skillStep],
+    ["reference", docStep],
+  ] as const) {
+    test(`AC-STE-933.13 ${name}: the live text says the make dev-up proposal comes first`, () => {
+      expect(saysDevUpFirst(step)).toBe(true);
+    });
+    test(`AC-STE-933.13 ${name}: a copy saying the proposal comes last is rejected`, () => {
+      const flipped = reverse(step);
+      expect(flipped).not.toBe(step);
+      expect(flipped).toMatch(/make dev-up[^.\n]*is proposed last/);
+      expect(saysDevUpFirst(flipped)).toBe(false);
+    });
+  }
+});
+
+describe("AC-STE-933.14 adoption wording in step 8c", () => {
+  const skill = readFileSync(join(PLUGIN_ROOT, "skills/setup/SKILL.md"), "utf8");
+  const doc = readFileSync(join(PLUGIN_ROOT, "docs/setup-reference.md"), "utf8");
+  const steps = [
+    ["skill", section(skill, /^### 8c\./m, /^### 8d\./m)],
+    ["reference", section(doc, /^## Step 8c/m, /^## Step (?!8c)/m)],
+  ] as const;
+
+  for (const [name, step] of steps) {
+    test(`AC-STE-933.14 ${name}: adopting is not said to write verify_skill "only"`, () => {
+      expect(step).not.toMatch(/writes?\s+`?(verification\.)?verify_skill`?\s+only/i);
+    });
+    test(`AC-STE-933.14 ${name}: says it writes verification.verify_skill, never a skill file`, () => {
+      expect(step).toMatch(/writes `verification\.verify_skill`[^.\n]*never (writes? |a )?(a )?skill file/i);
+    });
+    test(`AC-STE-933.14 ${name}: says run_cmd is settled separately`, () => {
+      expect(step).toMatch(/`?run_cmd`?[^.\n]*settled separately/i);
+    });
+  }
+
+  test("AC-STE-933.14 skills/setup/SKILL.md stays at 358 split-lines", () => {
+    expect(skill.split("\n").length).toBe(358);
+  });
 });

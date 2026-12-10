@@ -285,7 +285,7 @@ Procedure:
 - Several drive skills → ask which one to adopt.
 - None → the scaffold offer above.
 
-Adopting writes `verification.verify_skill` only. The skill file is never written, moved or edited, and no `-2` stub is made. Declining an adoption, or picking none of several, leaves `verify_skill` undeclared and offers no scaffold in that run. `runCmd` is `make dev-up` when the first makefile present (`GNUmakefile`, `makefile`, `Makefile`) declares a `dev-up` target. The step then proposes it as `run_cmd`, with the same mandatory-drive disclosure as any real `run_cmd`. Run detection (`detectRunnability`, probe #80) does not read `dev-up`. The step default stays `skip`.
+Adopting writes `verification.verify_skill` and never a skill file; `run_cmd` is settled separately. The skill file is never written, moved or edited, and no `-2` stub is made. Declining an adoption, or picking none of several, leaves `verify_skill` undeclared and offers no scaffold in that run. `runCmd` is `make dev-up` when the first makefile present (`GNUmakefile`, `makefile`, `Makefile`) declares a `dev-up` target. The step then proposes it as `run_cmd`, with the same mandatory-drive disclosure as any real `run_cmd`. Run detection (`detectRunnability`, probe #80) does not read `dev-up`. The step default stays `skip`.
 
 **`run_cmd` order.** A printed `run_cmd: make dev-up` is proposed first, in every branch that runs the helper. The `run_cmd: none` rule for a project that `detectRunnability` reports as not runnable applies only when the helper printed `run_cmd: none` or the operator declines the proposal. Adoption settles `run_cmd` the same way the scaffold path does.
 
