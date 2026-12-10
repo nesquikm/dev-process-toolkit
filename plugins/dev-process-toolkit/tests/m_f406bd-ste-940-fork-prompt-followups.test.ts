@@ -357,30 +357,6 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
     }
   });
 
-  test("the guard lets a worktree command through when every path sits under dpt-scratch", () => {
-    try {
-      const { repo, gd } = mkRepo();
-      const s = join(gd, "dpt-scratch");
-      for (const command of [
-        // Amended by review r7 of dpt#207: every fork `add` now needs `--detach`; it is added here so each line still tests its own rule.
-        `git worktree add --detach ${s}/tdd-implementer-AC-1.1 HEAD`,
-        `git worktree add --detach -f -f ${s}/tdd-implementer-AC-1.1 HEAD`,
-        // Amended by review r6 of dpt#207: `-b scratch-br` makes a branch and is now refused (see the
-        // r6 refuse list); the permitted add is detached.
-        `git worktree add --detach ${s}/tdd-implementer-AC-1.1 HEAD`,
-        `git worktree remove -f -f ${s}/tdd-implementer-AC-1.1`,
-        `git worktree move ${s}/a ${s}/b`,
-        `git -C ${repo} worktree add --detach ${s}/tdd-implementer-AC-1.1 HEAD`,
-        "git worktree list",
-        `bun run "${HELPER}" scratch add tdd-implementer-AC-1.1`,
-      ]) {
-        const r = guard(repo, command);
-        expect(r.code, `${command}\n${r.err}`).toBe(0);
-      }
-    } finally {
-      cleanup();
-    }
-  });
 
   // Review r5b of dpt#207: the dpt-scratch a fork may touch is the one of the checkout it runs in,
   // never another worktree's or another repository's, whether reached by `cd`, `-C` or a path.
@@ -418,86 +394,51 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
     }
   });
 
-  test("the guard lets a fork change its own checkout's dpt-scratch from a linked worktree (review r5b)", () => {
-    try {
-      const { wt, ws } = mkLinked();
-      for (const command of [
-        // Amended by review r7 of dpt#207: every fork `add` now needs `--detach`; it is added here so each line still tests its own rule.
-        `git worktree add --detach ${ws}/tdd-implementer-AC-1.1 HEAD`,
-        `git -C ${wt} worktree remove -f -f ${ws}/tdd-implementer-AC-1.1`,
-        `cd ${wt} && git worktree add --detach -f -f ${ws}/tdd-implementer-AC-1.1 HEAD`,
-      ]) {
-        const r = guard(wt, command);
-        expect(r.code, `${command}\n${r.err}`).toBe(0);
-      }
-    } finally {
-      cleanup();
-    }
-  });
 
   // Review r6 of dpt#207: git matches a non-absolute `remove|move` argument against the trailing
   // components of every registered worktree, so a bare name is never read as a path; branch-making
   // `add` options and an option-shaped <rev> are refused; `~` is pinned where the base is the cwd.
-  test("the guard refuses a fork's worktree command that git could read as another worktree or a branch (review r6)", () => {
-    try {
-      const { wt, ws } = mkLinked();
-      sh(wt, `mkdir -p "${ws}"`);
-      for (const command of [
-        `cd ${ws} && git worktree remove -f -f victim-wt`,
-        `git -C ${ws} worktree remove -f -f victim-wt`,
-        `cd ${ws} && git worktree move victim-wt ${ws}/stolen`,
-        `cd ${ws} && git worktree remove -f -f ./a`,
-        // Amended by review r7 of dpt#207: every fork `add` now needs `--detach`; it is added here so each line still tests its own rule.
-        `cd ${ws} && git worktree add --detach ~/x HEAD`,
-        `cd ${ws} && git worktree remove -f -f ~/victim`,
-        `git worktree add --detach -f -f ${ws}/x -Bmain`,
-        `git worktree add --detach -b br ${ws}/x HEAD`,
-        `git worktree add --detach -B br ${ws}/x HEAD`,
-        `git worktree add --detach --orphan br ${ws}/x`,
-        `git worktree add --detach -fB br ${ws}/x HEAD`,
-        `git worktree add --detach --track -b br ${ws}/x origin/main`,
-        `git worktree add ${ws}/x`,
-      ]) {
-        const r = guard(wt, command);
-        expect(r.code, `${command}\n${r.err}`).toBe(2);
-        expect(r.err).toContain("dpt-scratch");
-      }
-      for (const command of [
-        `git worktree add -f -f --detach -- ${ws}/a HEAD`,
-        `git worktree add --detach ${ws}/a`,
-        `git worktree remove -f -f ${ws}/a`,
-        `git worktree move ${ws}/a ${ws}/b`,
-      ]) {
-        const r = guard(wt, command);
-        expect(r.code, `${command}\n${r.err}`).toBe(0);
-      }
-    } finally {
-      cleanup();
-    }
-  });
 
   // Review r7 of dpt#207: every fork `add` passes `--detach` (git's DWIM made a tracking branch from
   // a remote name, and a branch name checked `main` out twice), and the branch-option layer catches
   // long-option abbreviations, which git accepts when they are unambiguous.
-  test("the guard refuses a fork's `add` without `--detach`, and an abbreviated branch option even with it (review r7)", () => {
+
+  // Retired by review r8 of dpt#207: the r5 permit list, the r5b permit list, the r6 bare-name and
+  // branch-option test and the r7 detach and abbreviation test pinned the guard's reading of
+  // `git worktree add|remove|move` paths and options. Each round found a spelling git parses
+  // differently, so r8 refuses every changing `git worktree` verb from a fork and the reading code is
+  // gone. The r8 test below pins the refusal, the reviewer's bypasses included.
+  test("the guard refuses every changing `git worktree` verb from a fork, the reviewer's bypasses included; only `list` and the helper pass (review r8)", () => {
     try {
       const { wt, ws } = mkLinked();
-      sh(wt, `mkdir -p "${ws}"`);
       for (const command of [
-        `git worktree add ${ws}/x feat-remote`,
-        `git worktree add -f -f ${ws}/x main`,
-        `git worktree add ${ws}/x HEAD`,
-        `git worktree add --detach --orp ${ws}/x`,
-        `git worktree add --detach --orp=y ${ws}/x HEAD`,
-        `git worktree add -d --gues ${ws}/x HEAD`,
-        `git worktree add --detach --tra ${ws}/x HEAD`,
-        `cd ${ws} && git worktree add --orp -d x`,
+        `git worktree add --lock --reas -d ${ws}/x other-wip`,
+        `git worktree add --lock --rea -d ${ws}/x feat-remote`,
+        `git worktree add --detach --no-detach ${ws}/x feat-remote`,
+        `git worktree add -d --no-de -f -f ${ws}/x main`,
+        `git worktree add -f -f --detach -- ${ws}/a HEAD`,
+        `git worktree remove -f -f ${ws}/a`,
+        `git worktree move ${ws}/a ${ws}/b`,
+        "git worktree prune",
+        `git worktree lock ${ws}/a`,
+        `git worktree unlock ${ws}/a`,
+        "git worktree repair",
+        `git -C ${wt} worktree add --detach ${ws}/a HEAD`,
+        `cd ${wt} && git worktree remove -f -f ${ws}/a`,
+        `env LC_ALL=C git worktree add --detach ${ws}/a HEAD`,
+        `bash -c 'git worktree remove -f -f ${ws}/a'`,
       ]) {
         const r = guard(wt, command);
         expect(r.code, `${command}\n${r.err}`).toBe(2);
-        expect(r.err).toContain("dpt-scratch");
+        expect(r.err).toContain("never runs `git worktree` itself");
       }
-      for (const command of [`git worktree add --det ${ws}/a HEAD`, `git worktree add -fd ${ws}/a main`, `git worktree add --detach --no-track ${ws}/a HEAD`]) {
+      for (const command of [
+        "git worktree list",
+        "git worktree list --porcelain",
+        `bun run "${HELPER}" scratch add tdd-implementer-AC-1.1`,
+        `bun run "${HELPER}" scratch clear tdd-implementer-AC-1.1`,
+        `trap 'bun run "${HELPER}" scratch clear tdd-implementer-AC-1.1' EXIT; bun run "${HELPER}" scratch add tdd-implementer-AC-1.1`,
+      ]) {
         const r = guard(wt, command);
         expect(r.code, `${command}\n${r.err}`).toBe(0);
       }
@@ -553,10 +494,10 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
   test("docs/hooks-reference.md names the worktree rules and the helper verbs, and no longer sends forks outside the checkout (review r6)", () => {
     const doc = read("docs/hooks-reference.md");
     const sec = doc.slice(doc.indexOf("### pre-fork-git-guard"), doc.indexOf("### run-start-snapshot"));
-    expect(sec).toContain("`git worktree prune`, always");
-    expect(sec).toContain("resolves under `<git-dir>/dpt-scratch` of the checkout the fork runs in");
-    expect(sec).toContain("A `remove` or `move` argument must be absolute");
-    expect(sec).toContain("must pass `--detach`");
+    // Amended by review r8 of dpt#207: the section states the flat rule instead of the path and
+    // option rules of rounds 5 to 7.
+    expect(sec).toContain("a fork never runs `git worktree` itself; the helper below does");
+    expect(sec).toContain("Only `git worktree list` passes");
     expect(sec).toContain("`defect_check.ts scratch add <role>-<id> [<rev>]`");
     expect(sec).toContain("`scratch clear <role>-<id>`");
     expect(sec).not.toContain("outside the checkout");
@@ -579,8 +520,10 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
       expect(p).not.toContain("rm -rf");
       expect(p).not.toMatch(/`git worktree (add|remove)[^`]*<that dir>/);
       expect(p).not.toContain("delete the directory");
-      expect(p).toMatch(/refuses `git worktree prune`/);
-      expect(p).toMatch(/unless every path they name sits under `<git-dir>\/dpt-scratch`/);
+      // Amended by review r8 of dpt#207: the guard no longer reads worktree paths; a fork never runs
+      // `git worktree` itself, and the paragraph says so.
+      expect(p).toContain("refuses every `git worktree` command that changes a worktree or its registration");
+      expect(p).toContain("a fork never runs `git worktree` itself; the helper does");
     });
   }
 });

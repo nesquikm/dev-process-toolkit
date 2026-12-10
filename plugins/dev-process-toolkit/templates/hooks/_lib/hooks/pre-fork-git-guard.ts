@@ -17,8 +17,8 @@
 // command. The runner list is static; an unlisted runner falls to the prose
 // rule in docs/tdd-fork-test-runs.md.
 
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { emitNFR10, parseHookPayload } from "../session.ts";
 import { argv0Is, MAX_NESTING, shellInvocations, type ShellInvocation } from "../../../../adapters/_shared/src/shell_invocations.ts";
 
@@ -70,127 +70,29 @@ function gitSubcommand(argv: readonly string[]): { sub: string | undefined; rest
 }
 
 /**
- * Review r5 of dpt#207 (STE-940): a fork may change a worktree only inside its own scratch place.
- * `git worktree add|remove|move` pass only when every path they name resolves under
- * `<git-dir>/dpt-scratch` of the checkout the fork runs in (review r5b: not another worktree's or repository's); `prune` touches every worktree's
- * stale registrations and is refused outright (the `defect_check.ts scratch` verbs prune the repository's stale entries for the fork).
- * A path the reader cannot pin down — a `$` word, a `~`, an unread directory, `--git-dir` or
- * `--work-tree` — is refused, never guessed.
+ * Review r8 of dpt#207 (STE-940): a fork never runs `git worktree` itself. Rounds 5 to 7 read the
+ * paths and options of `add|remove|move` and each round found a spelling git parses differently
+ * (a bare name matched by suffix, DWIM branches, abbreviated options, a later `--no-detach`). So
+ * every verb that changes a worktree or its registration is refused, however it is spelled; only
+ * `list` passes. The fork makes and removes its scratch tree through `defect_check.ts scratch
+ * add|clear`, which calls git through `Bun.spawnSync`, out of this Bash-tool guard's sight.
  */
-const WORKTREE_MUTATING = new Set(["add", "remove", "move", "prune"]);
-const WORKTREE_VALUE_OPTIONS = new Set(["-b", "-B", "--reason"]);
-// Review r7: git accepts any unambiguous abbreviation of a long option (`--orp`, `--gues`, `--tra`),
-// so a word is refused when its name, before any `=`, is a prefix of one of these.
-const BRANCH_OPTIONS = ["--orphan", "--track", "--guess-remote"];
-const abbreviates = (word: string, full: string): boolean => {
-  const name = word.split("=", 1)[0]!;
-  return name.length > 2 && full.startsWith(name);
-};
+const WORKTREE_READ_ONLY = new Set(["list"]);
 
-function globalOptions(argv: readonly string[]): { dirs: string[]; unreadable: boolean } {
-  const dirs: string[] = [];
-  let unreadable = false;
-  for (let i = 1; i < argv.length; i++) {
-    const w = argv[i]!;
-    if (w === "-C") dirs.push(argv[++i] ?? "");
-    else if (w.startsWith("--git-dir") || w.startsWith("--work-tree")) unreadable = true;
-    else if (VALUE_OPTIONS.has(w)) i++;
-    else if (!w.startsWith("-")) break;
-  }
-  return { dirs, unreadable };
-}
-
-function realOrSelf(p: string): string {
-  // The deepest existing ancestor is resolved through symlinks; the rest is kept as written.
-  let head = p;
-  const tail: string[] = [];
-  while (true) {
-    try {
-      return join(realpathSync(head), ...tail.reverse());
-    } catch {
-      const parent = dirname(head);
-      if (parent === head) return p;
-      tail.push(basename(head));
-      head = parent;
-    }
-  }
-}
-
-function scratchBaseOf(dir: string): string | null {
-  const r = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--absolute-git-dir"], { stdout: "pipe", stderr: "pipe" });
-  if (r.exitCode !== 0) return null;
-  const gitDir = realOrSelf(r.stdout.toString().trim());
-  const base = join(gitDir, "dpt-scratch");
-  try {
-    if (lstatSync(base).isSymbolicLink()) return null;
-  } catch {
-    // absent: the helper creates it; a path under it is still checked by prefix
-  }
-  return base;
-}
-
-function worktreeRefusal(inv: ShellInvocation, rest: string[], forkCwd: string): string | null {
+function worktreeRefusal(rest: string[]): string | null {
   const verb = rest[0];
-  if (verb === undefined || !WORKTREE_MUTATING.has(verb)) return null;
-  const refuse = (why: string) =>
-    `\`git worktree ${verb}\` ${why}; a fork changes a worktree only under \`<git-dir>/dpt-scratch\`, through \`defect_check.ts scratch add|clear\``;
-  if (verb === "prune") return refuse("prunes the repository's worktree registrations, which only the helper does for a fork");
-  const { dirs, unreadable } = globalOptions(inv.argv);
-  if (unreadable || inv.dir === null) return refuse("runs where the guard cannot read the repository");
-  let cwd = inv.dir;
-  for (const d of dirs) cwd = resolve(cwd, d);
-  // Review r5b: the only dpt-scratch a fork may touch is the one of the checkout it runs in. A `cd`
-  // or `-C` into another checkout, another worktree's git dir or another repository is refused.
-  const base = scratchBaseOf(forkCwd);
-  if (base === null) return refuse("runs in a repository whose git dir could not be read, or whose dpt-scratch is a symlink");
-  if (scratchBaseOf(cwd) !== base) return refuse(`runs in \`${cwd}\`, not in the checkout the fork runs in`);
-  const paths: string[] = [];
-  let detached = false;
-  let endOfOptions = false;
-  for (let i = 1; i < rest.length; i++) {
-    const w = rest[i]!;
-    if (!endOfOptions && w === "--") {
-      endOfOptions = true;
-      continue;
-    }
-    if (!endOfOptions && w.startsWith("-")) {
-      // Review r6: `add` must not make or move a branch. `-b`, `-B`, `--orphan`, `--track` and
-      // `--guess-remote` do, in any spelling (`-Bmain`, `-fB`, `--orphan=x`).
-      if (verb === "add" && (BRANCH_OPTIONS.some((o) => abbreviates(w, o)) || (!w.startsWith("--") && /[bB]/.test(w)))) {
-        return refuse(`passes \`${w}\`, which makes or moves a branch; a fork adds with \`--detach\``);
-      }
-      if (abbreviates(w, "--detach") || (!w.startsWith("--") && w.includes("d"))) detached = true;
-      if (WORKTREE_VALUE_OPTIONS.has(w)) i++;
-      continue;
-    }
-    paths.push(w);
-  }
-  // Without a commit-ish or `--detach`, git names a new branch after the path's last component.
-  // Review r7: every fork `add` is detached. Without `--detach`, git makes a branch named after the
-  // path, makes a tracking branch from a remote name (DWIM), or checks a branch out a second time.
-  if (verb === "add" && !detached) return refuse("is not detached, so git may make, track or check out a branch; a fork adds with `--detach`");
-  // `add <path> [<commit-ish>]`: only the first word is a path; `remove` and `move` name paths only.
-  const named = verb === "add" ? paths.slice(0, 1) : paths;
-  if (named.length === 0) return refuse("names no path");
-  for (const p of named) {
-    if (p.includes("$") || p.includes("`") || p.startsWith("~")) return refuse(`names \`${p}\`, which the guard cannot resolve`);
-    // Review r6: git reads a non-absolute `remove`/`move` argument as a suffix of any registered
-    // worktree before it reads it as a path, so only an absolute path names what the guard checks.
-    if (verb !== "add" && !isAbsolute(p)) return refuse(`names \`${p}\`, which git may match against another registered worktree; give the absolute path`);
-    const real = realOrSelf(isAbsolute(p) ? resolve(p) : resolve(cwd, p));
-    if (!real.startsWith(`${base}/`)) return refuse(`names \`${p}\`, outside \`${base}\``);
-  }
-  return null;
+  if (verb === undefined || WORKTREE_READ_ONLY.has(verb)) return null;
+  return `\`git worktree ${verb}\` changes a worktree or its registration; a fork never runs \`git worktree\` itself, the \`defect_check.ts scratch add|clear\` helper does it`;
 }
 
 /** Why one invocation is refused, or null. */
-function refusal(inv: ShellInvocation, forkCwd: string): string | null {
+function refusal(inv: ShellInvocation): string | null {
   if (inv.nestingExceeded) return `a nested shell deeper than ${MAX_NESTING} levels could not be read`;
   const argv0 = inv.argv[0];
   if (!argv0Is(argv0, "git")) return null;
   const { sub, rest } = gitSubcommand(inv.argv);
   if (sub === undefined) return null;
-  if (sub === "worktree") return worktreeRefusal(inv, rest, forkCwd);
+  if (sub === "worktree") return worktreeRefusal(rest);
   if (!MUTATING.has(sub)) return null;
   if (sub === "stash" && (rest[0] === "list" || rest[0] === "show")) return null;
   return `\`git ${sub}\` rewrites the shared working tree`;
@@ -213,7 +115,7 @@ export function refuseCommand(
     return "the command could not be read";
   }
   for (const inv of invocations) {
-    const why = refusal(inv, cwd);
+    const why = refusal(inv);
     if (why !== null) return why;
   }
   return null;
@@ -368,7 +270,7 @@ const BOUNDED_RUN = join(PLUGIN_ROOT, "adapters", "_shared", "bin", "bounded-run
 const GIT_REMEDY =
   "read an old version with `git show <rev>:<path>`, or check it out into a temporary worktree at `<git-dir>/dpt-scratch/<role>-<id>` (<id> the AC id for the implementer or the FR id for the other roles) " +
   "with `bun run \"${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/defect_check.ts\" scratch add <role>-<id> [<rev>]`, and remove it with `… scratch clear <role>-<id>` before the fork returns; " +
-  "never stash, reset, checkout, switch, restore, clean, pull, rebase or merge in a fork, and never add, remove, move or prune a worktree outside `<git-dir>/dpt-scratch`.";
+  "never stash, reset, checkout, switch, restore, clean, pull, rebase or merge in a fork, and never run `git worktree` yourself: the helper does.";
 
 if (import.meta.main) {
   const payload = parseHookPayload(await Bun.stdin.text());
