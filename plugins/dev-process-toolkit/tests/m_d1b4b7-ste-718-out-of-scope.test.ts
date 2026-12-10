@@ -31,8 +31,9 @@ const TRUNK_SLASH = "- No new slash commands (depth over breadth)";
 const TRUNK_FAST = "- No fast-track workflow skipping ceremony";
 const TRUNK_MULTI = "- No multi-agent orchestration";
 
+// Amended for /doc-review (outside contribution; the maintainer assigns its AC id): the line carries the 21st command's note.
 const NEW_SLASH =
-  "- ~~No new slash commands (depth over breadth)~~ — superseded in v3.2.0 (2026-11-04 ruling): /retro (STE-719) ships as the 20th user-invocable command. Any later command needs its own note here.";
+  "- ~~No new slash commands (depth over breadth)~~ — superseded in v3.2.0 (2026-11-04 ruling): /retro (STE-719) ships as the 20th user-invocable command. Any later command needs its own note here. /doc-review (proposed from outside, pending the maintainer's ruling) ships as the 21st: it renders an FR as a review page and changes nothing but that page.";
 const NEW_FAST =
   "- No fast-track workflow skipping ceremony — still in force (v3.2.0): /retro reads the record and changes a setting only on explicit approval (STE-728), and v3.3.0 reuse, only when its knob is on, shortens a gate run that really happens; neither skips a gate, a review or an approval.";
 const NEW_MULTI =

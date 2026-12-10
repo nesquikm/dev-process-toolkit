@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="__RV_LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__RV_TITLE__ · review</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #fafaf8; --surface: #ffffff; --surface-2: #f1f1ee; --text: #1d1d1b; --muted: #66645e;
+  --line: #e0dfd9; --accent: #2b59c3; --ok: #1d7347; --question: #8a5a00; --change: #b3261e;
+  --aid-bg: #f5f2fd; --aid-line: #6e52c9; --code: #f1f1ee; --mark: #fff1a8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151619; --surface: #1c1e22; --surface-2: #26292e; --text: #e8e7e3; --muted: #a29f98;
+    --line: #34373d; --accent: #8db0ff; --ok: #62cf98; --question: #e6b44b; --change: #ff8b80;
+    --aid-bg: #211d2f; --aid-line: #a78fff; --code: #24272c; --mark: #5a4b12;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+main { max-width: 800px; margin: 0 auto; padding: 28px 16px 40px; }
+h1 { font-size: 1.75rem; line-height: 1.2; margin: .2rem 0 .6rem; }
+h2 { font-size: 1.2rem; margin: 2.4rem 0 .8rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
+h3 { font-size: 1.05rem; margin: 0 0 .4rem; }
+a { color: var(--accent); }
+code, pre, .rv-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .86em; }
+code { background: var(--code); padding: .05em .3em; border-radius: 4px; }
+pre { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow-x: auto; }
+details { margin: .5rem 0; }
+summary { cursor: pointer; color: var(--accent); }
+::selection { background: var(--mark); }
+
+.rv-kicker { margin: 0; font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.rv-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; color: var(--muted); font-size: .85rem; }
+.rv-meta span:first-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
+#rv-progress { font-weight: 600; color: var(--text); }
+.rv-howto { font-size: .9rem; color: var(--muted); border-left: 3px solid var(--line); padding-left: 10px; }
+
+#tldr p { font-size: 1.06rem; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 12px 16px; }
+#hot ol { padding-left: 1.3rem; }
+#hot li { margin: .25rem 0; }
+
+.rv-ledger { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.rv-ledger th, .rv-ledger td { text-align: left; vertical-align: top; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+.rv-ledger th { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.rv-ledger td:first-child { white-space: nowrap; font-weight: 600; }
+.rv-ledger tr.rv-s-ok td:first-child { box-shadow: inset 4px 0 var(--ok); }
+.rv-ledger tr.rv-s-question td:first-child { box-shadow: inset 4px 0 var(--question); }
+.rv-ledger tr.rv-s-change td:first-child { box-shadow: inset 4px 0 var(--change); }
+.rv-td-ctl { min-width: 210px; }
+.rv-ledger tr.rv-src-row td { padding-top: 0; font-weight: 400; white-space: normal; }
+.rv-ledger tr.rv-src-row .rv-src { margin-top: 0; }
+
+.rv-doc, .rv-aid { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 14px 0; }
+.rv-summary { margin: 0 0 .6rem; font-weight: 500; color: var(--muted); }
+.rv-item.rv-s-ok { border-left-color: var(--ok); }
+.rv-item.rv-s-question { border-left-color: var(--question); }
+.rv-item.rv-s-change { border-left-color: var(--change); }
+
+#aids > h2::after { content: " · written by the reviewing agent, not part of the document"; font-size: .8rem; font-weight: 400; color: var(--muted); }
+.rv-aids { list-style: none; padding: 0; margin: 0; }
+.rv-aid { background: var(--aid-bg); border-left-color: var(--aid-line); }
+.rv-aid::before {
+  content: attr(data-sev) "  " attr(data-kind); display: block; margin-bottom: .35rem;
+  font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+}
+.rv-aid[data-sev="blocking"]::before { color: var(--change); }
+.rv-aid[data-sev="should-fix"]::before { color: var(--question); }
+#omitted li { color: var(--muted); }
+
+.rv-diagram, #diagram svg { width: 100%; height: auto; max-width: 100%; display: block; }
+#diagram svg text, .rv-label { fill: var(--text); font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.rv-node { fill: var(--surface); stroke: var(--text); stroke-width: 1.3; }
+.rv-edge { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.rv-arrow { fill: var(--muted); }
+.rv-inferred { stroke-dasharray: 5 4; }
+.rv-legend { font-size: .85rem; color: var(--muted); }
+
+.rv-item-top { display: flex; justify-content: flex-end; margin: -4px -4px 4px 0; }
+.rv-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.rv-btn {
+  font: inherit; font-size: .82rem; line-height: 1.2; padding: 4px 11px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
+}
+.rv-btn:hover { border-color: var(--muted); }
+.rv-btn[aria-pressed="true"] { color: var(--bg); font-weight: 600; }
+.rv-btn[data-status="ok"][aria-pressed="true"] { background: var(--ok); border-color: var(--ok); }
+.rv-btn[data-status="question"][aria-pressed="true"] { background: var(--question); border-color: var(--question); }
+.rv-btn[data-status="change"][aria-pressed="true"] { background: var(--change); border-color: var(--change); }
+.rv-btn[data-verdict][aria-pressed="true"] { background: var(--text); border-color: var(--text); }
+.rv-btn:focus-visible, .rv-src-btn:focus-visible, .rv-primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rv-chip { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-left: 4px; }
+.rv-s-ok .rv-chip { color: var(--ok); }
+.rv-s-question .rv-chip { color: var(--question); }
+.rv-s-change .rv-chip { color: var(--change); }
+.rv-comment {
+  display: block; width: 100%; margin-top: 8px; min-height: 3.4em; resize: vertical; padding: 7px 9px;
+  font: inherit; font-size: .9rem; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+}
+.rv-src-btn {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .74rem; padding: 2px 8px; cursor: pointer;
+  color: var(--muted); background: transparent; border: 1px dashed var(--line); border-radius: 6px; text-align: left;
+}
+.rv-src-btn[aria-expanded="true"] { color: var(--text); border-style: solid; }
+.rv-src-none { font-size: .74rem; color: var(--muted); font-style: italic; }
+.rv-src { margin: 8px 0 0; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: .8rem; border-left: 3px solid var(--line); }
+.rv-src .ln { display: inline-block; min-width: 3.2em; color: var(--muted); user-select: none; -webkit-user-select: none; }
+
+#rv-general { display: block; width: 100%; min-height: 4.5em; margin: 6px 0 12px; padding: 8px 10px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+#rv-export { white-space: pre-wrap; word-break: break-word; border: 1px solid var(--line); font-size: .8rem; }
+
+.rv-cov { width: 100%; border-collapse: collapse; font-size: .86rem; }
+.rv-cov th, .rv-cov td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.rv-cov th { font-size: .76rem; text-transform: uppercase; color: var(--muted); }
+.rv-cov-partial td:nth-child(3), .rv-cov-missing td:nth-child(3), .rv-cov-gap { color: var(--change); font-weight: 600; }
+.rv-cov-omit td:nth-child(3) { color: var(--muted); font-style: italic; }
+
+#rv-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 8px 10px; padding: 9px 16px; background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -4px 16px rgba(0,0,0,.06);
+}
+#rv-bar-progress { font-size: .85rem; font-weight: 600; color: var(--text); }
+.rv-verdict { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.rv-finish-label { display: block; margin: 0 0 6px; font-size: .9rem; font-weight: 600; }
+.rv-primary {
+  font: inherit; font-size: .88rem; font-weight: 600; padding: 6px 14px; border-radius: 8px; cursor: pointer;
+  color: var(--bg); background: var(--accent); border: 1px solid var(--accent);
+}
+#rv-flash { font-size: .82rem; color: var(--muted); min-width: 1px; }
+#rv-selbtn {
+  position: absolute; z-index: 20; font: inherit; font-size: .8rem; font-weight: 600; padding: 4px 10px; cursor: pointer;
+  color: var(--bg); background: var(--text); border: 0; border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,.25);
+}
+[hidden] { display: none !important; }
+
+@media (max-width: 700px) {
+  h1 { font-size: 1.45rem; }
+  .rv-cov { display: block; overflow-x: auto; }
+  /* Ledger rows become cards so the review controls stay on screen. */
+  .rv-ledger thead { display: none; }
+  .rv-ledger, .rv-ledger tbody, .rv-ledger tr, .rv-ledger td { display: block; width: 100%; }
+  .rv-ledger tr { margin: 10px 0; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 8px; }
+  .rv-ledger td { padding: 2px 0; border: 0; }
+  .rv-ledger tr td:first-child { box-shadow: none; }
+  .rv-ledger tr.rv-s-ok { border-left-color: var(--ok); }
+  .rv-ledger tr.rv-s-question { border-left-color: var(--question); }
+  .rv-ledger tr.rv-s-change { border-left-color: var(--change); }
+  .rv-ledger td:nth-child(3), .rv-ledger td:nth-child(4) { display: inline-block; width: auto; margin-right: 12px; font-size: .8rem; color: var(--muted); }
+  .rv-ledger tr.rv-src-row { margin-top: -6px; padding: 0; background: none; border: 0; }
+  .rv-ledger td:nth-child(3)::before { content: "type: "; }
+  .rv-ledger td:nth-child(4)::before { content: "supported: "; }
+  .rv-td-ctl { min-width: 0; }
+}
+@media print {
+  #rv-bar, #rv-selbtn, .rv-ctl .rv-btn, .rv-src-btn, .rv-howto, #rv-finish { display: none !important; }
+  body { background: #fff; color: #000; }
+  main { max-width: none; padding: 0; }
+  .rv-doc, .rv-aid { break-inside: avoid; }
+  .rv-comment { border: 0; padding: 0; resize: none; }
+  .rv-comment:placeholder-shown { display: none; }
+}
+</style>
+</head>
+<body>
+<main>
+<header class="rv-head">
+  <p class="rv-kicker">Document review</p>
+  <h1>__RV_TITLE__</h1>
+  <p class="rv-meta">__RV_META__<span id="rv-progress"></span></p>
+  <p class="rv-howto">Mark each item <b>OK</b>, <b>Question</b> or <b>Change</b>; reviewer aids use <b>Dismiss</b> / <b>Question</b> / <b>Fix</b>.
+    Select any text to comment on it. The dashed chip on an item shows the original text.
+    At the end, set a verdict under <a href="#rv-finish">Finish</a>, press <b>Copy feedback as prompt</b> and paste it back to the agent.
+    Your marks are kept in this browser.</p>
+</header>
+
+__RV_CONTENT__
+
+<section id="rv-finish">
+  <h2>Finish</h2>
+  <p class="rv-finish-label">Verdict</p>
+  <div class="rv-verdict" role="group" aria-label="Verdict">
+    <button type="button" class="rv-btn" data-verdict="approve" aria-pressed="false">Approve</button>
+    <button type="button" class="rv-btn" data-verdict="changes" aria-pressed="false">Approve with changes</button>
+    <button type="button" class="rv-btn" data-verdict="rework" aria-pressed="false">Rework</button>
+  </div>
+  <label for="rv-general" class="rv-finish-label">General comments (not about one item)</label>
+  <textarea id="rv-general" rows="3"></textarea>
+  <pre id="rv-export" hidden></pre>
+</section>
+
+<section id="coverage">
+  <h2>Coverage</h2>
+  __RV_COVERAGE__
+</section>
+</main>
+
+<div id="rv-bar" role="region" aria-label="Review actions">
+  <a id="rv-bar-progress" href="#rv-finish" title="Go to Finish: verdict and general comments"></a>
+  <button type="button" id="rv-copy" class="rv-primary">Copy feedback as prompt</button>
+  <button type="button" id="rv-save" class="rv-btn">Save .md</button>
+  <button type="button" id="rv-clear" class="rv-btn">Clear</button>
+  <span id="rv-flash" role="status" aria-live="polite"></span>
+</div>
+
+<script type="application/json" id="rv-data">__RV_DATA__</script>
+<script>
+(function () {
+  "use strict";
+  var D = JSON.parse(document.getElementById("rv-data").textContent);
+  var KEY = "doc-review:" + D.path + ":" + D.hash;
+  var VERDICTS = { approve: "Approve", changes: "Approve with changes", rework: "Rework" };
+  var LABELS = {
+    doc: { ok: "OK", question: "Question", change: "Change" },
+    aid: { ok: "Dismiss", question: "Question", change: "Fix" }
+  };
+  var CHIP = {
+    doc: { "": "not reviewed", ok: "ok", question: "question", change: "change requested" },
+    aid: { "": "not reviewed", ok: "dismissed", question: "question", change: "fix it" }
+  };
+
+  function $(sel) { return document.querySelector(sel); }
+  function $$(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k === "text") node.textContent = attrs[k];
+      else if (k === "class") node.className = attrs[k];
+      else node.setAttribute(k, attrs[k]);
+    });
+    (children || []).forEach(function (c) { if (c) node.appendChild(c); });
+    return node;
+  }
+  function squash(s) { return String(s || "").replace(/\s+/g, " ").trim(); }
+
+  function load() {
+    try { var raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* storage unavailable */ } }
+  var state = load() || {};
+  state.items = state.items || {};
+  state.verdict = state.verdict || "";
+  state.general = state.general || "";
+
+  function parseRanges(spec) {
+    if (!spec) return [];
+    return spec.replace(/\s+/g, "").replace(/[–—]/g, "-").split(",").filter(Boolean).map(function (p) {
+      var ab = p.split("-").map(Number);
+      return [ab[0], ab[1] || ab[0]];
+    });
+  }
+  function headingFor(line) {
+    var found = null;
+    for (var i = 0; i < D.headings.length && D.headings[i].line <= line; i++) found = D.headings[i];
+    return found;
+  }
+  function rangeText(ranges) {
+    return ranges.map(function (r) { return r[0] === r[1] ? "L" + r[0] : "L" + r[0] + "–" + r[1]; }).join(", ");
+  }
+  function anchorText(ranges) {
+    if (!ranges.length) return "not in document";
+    var h = headingFor(ranges[0][0]);
+    return rangeText(ranges) + (h ? " · " + h.text : "");
+  }
+  function renderSource(ranges) {
+    var pre = el("pre", { class: "rv-src" });
+    ranges.forEach(function (r, idx) {
+      if (idx) pre.appendChild(document.createTextNode("⋯\n"));
+      for (var n = r[0]; n <= r[1]; n++) {
+        pre.appendChild(el("span", { class: "ln", text: String(n) }));
+        pre.appendChild(document.createTextNode((D.lines[n - 1] || "") + "\n"));
+      }
+    });
+    pre.hidden = true;
+    return pre;
+  }
+  function st(item) {
+    if (!state.items[item.id]) state.items[item.id] = { status: "", comment: "" };
+    return state.items[item.id];
+  }
+
+  var byNode = new Map();
+  var items = $$(".rv-item").map(function (node) {
+    var isAid = node.classList.contains("rv-aid");
+    var isRow = node.tagName === "TR";
+    var kind = isAid ? "aid" : "doc";
+    var heading = node.querySelector("h3, h4");
+    var item = {
+      id: node.getAttribute("data-id"),
+      node: node, isAid: isAid, isRow: isRow, kind: kind,
+      ranges: parseRanges(node.getAttribute("data-lines")),
+      text: squash(node.textContent)
+    };
+    item.label = squash(node.getAttribute("data-label") ||
+      (isRow && node.cells[1] ? node.cells[1].textContent : heading ? heading.textContent : item.text)).slice(0, 90);
+    if (!node.id) node.id = "rv-" + item.id;
+
+    var chip = item.ranges.length
+      ? el("button", {
+          type: "button", class: "rv-src-btn", "aria-expanded": "false",
+          title: "Show the original text: " + anchorText(item.ranges),
+          text: isRow ? rangeText(item.ranges) : anchorText(item.ranges)
+        })
+      : el("span", { class: "rv-src-none", text: isAid ? "not in document" : "" });
+    var buttons = ["ok", "question", "change"].map(function (s) {
+      var b = el("button", { type: "button", class: "rv-btn", "data-status": s, "aria-pressed": "false", text: LABELS[kind][s] });
+      b.addEventListener("click", function () { setStatus(item, st(item).status === s ? "" : s); });
+      return b;
+    });
+    var status = el("span", { class: "rv-chip" });
+    var comment = el("textarea", {
+      class: "rv-comment", rows: "2", "aria-label": "Comment on " + item.id,
+      placeholder: isAid ? "Why, or how to fix (optional)" : "What should change, or what is unclear?"
+    });
+    comment.addEventListener("input", function () { st(item).comment = comment.value; save(); refreshExport(); });
+    var ctl = el("div", { class: "rv-ctl" }, buttons.concat([status]));
+    var srcBox = null;
+    var srcHost;
+
+    // srcHost places the (hidden) source box and returns the element to toggle.
+    if (isRow) {
+      node.appendChild(el("td", { class: "rv-td-src" }, [chip]));
+      node.appendChild(el("td", { class: "rv-td-ctl" }, [ctl, comment]));
+      srcHost = function (box) {
+        box.hidden = false;
+        var row = el("tr", { class: "rv-src-row" }, [el("td", { colspan: String(node.cells.length) }, [box])]);
+        row.hidden = true;
+        node.parentNode.insertBefore(row, node.nextSibling);
+        return row;
+      };
+    } else if (isAid) {
+      ctl.insertBefore(chip, ctl.firstChild);
+      node.appendChild(ctl);
+      node.appendChild(comment);
+      srcHost = function (box) { ctl.parentNode.insertBefore(box, ctl.nextSibling); return box; };
+    } else {
+      var top = el("div", { class: "rv-item-top" }, [chip]);
+      node.insertBefore(top, node.firstChild);
+      node.appendChild(ctl);
+      node.appendChild(comment);
+      srcHost = function (box) { top.parentNode.insertBefore(box, top.nextSibling); return box; };
+    }
+    if (item.ranges.length) {
+      chip.addEventListener("click", function () {
+        if (!srcBox) srcBox = srcHost(renderSource(item.ranges));
+        srcBox.hidden = !srcBox.hidden;
+        chip.setAttribute("aria-expanded", String(!srcBox.hidden));
+      });
+    }
+    item.ui = { buttons: buttons, status: status, comment: comment };
+    comment.value = st(item).comment || "";
+    byNode.set(node, item);
+    return item;
+  });
+
+  // Ledger tables get two script-owned columns.
+  $$("table.rv-ledger thead tr").forEach(function (tr) {
+    tr.appendChild(el("th", { text: "Source" }));
+    tr.appendChild(el("th", { text: "Review" }));
+  });
+
+  function refresh(item) {
+    var s = st(item);
+    ["ok", "question", "change"].forEach(function (k) { item.node.classList.toggle("rv-s-" + k, s.status === k); });
+    item.ui.buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-status") === s.status)); });
+    item.ui.status.textContent = CHIP[item.kind][s.status];
+    item.ui.comment.hidden = !(s.status === "question" || s.status === "change" || squash(s.comment));
+  }
+  function progress() {
+    var done = items.filter(function (i) { return st(i).status; }).length;
+    var text = done + " / " + items.length + " reviewed";
+    $("#rv-progress").textContent = text;
+    $("#rv-bar-progress").textContent = text;
+  }
+  function setStatus(item, status) {
+    st(item).status = status;
+    refresh(item);
+    progress();
+    save();
+    refreshExport();
+    if ((status === "question" || status === "change") && !squash(item.ui.comment.value)) item.ui.comment.focus();
+  }
+  items.forEach(refresh);
+  progress();
+
+  // Verdict and general comment.
+  var verdictButtons = $$("[data-verdict]");
+  function refreshVerdict() {
+    verdictButtons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-verdict") === state.verdict)); });
+  }
+  verdictButtons.forEach(function (b) {
+    b.addEventListener("click", function () {
+      var v = b.getAttribute("data-verdict");
+      state.verdict = state.verdict === v ? "" : v;
+      refreshVerdict(); save(); refreshExport();
+    });
+  });
+  refreshVerdict();
+  var general = $("#rv-general");
+  general.value = state.general;
+  general.addEventListener("input", function () { state.general = general.value; save(); refreshExport(); });
+
+  // Select text -> comment on the item that contains it (or the general comment).
+  var selBtn = el("button", { id: "rv-selbtn", type: "button", text: "Comment" });
+  selBtn.hidden = true;
+  document.body.appendChild(selBtn);
+  var pending = null;
+  function onSelection() {
+    var sel = window.getSelection();
+    var text = sel && !sel.isCollapsed ? squash(sel.toString()) : "";
+    var anchor = sel && sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+    if (!text || !anchor || !anchor.closest("main") || anchor.closest(".rv-ctl, textarea, #rv-export, #coverage, .rv-head")) {
+      selBtn.hidden = true; pending = null; return;
+    }
+    var host = anchor.closest(".rv-item");
+    pending = { item: host ? byNode.get(host) : null, text: text };
+    var rect = sel.getRangeAt(0).getBoundingClientRect();
+    var maxLeft = window.scrollX + document.documentElement.clientWidth - 110;
+    selBtn.style.top = (window.scrollY + rect.bottom + 6) + "px";
+    selBtn.style.left = Math.max(window.scrollX + 8, Math.min(window.scrollX + rect.left, maxLeft)) + "px";
+    selBtn.hidden = false;
+  }
+  document.addEventListener("mouseup", function (e) { if (e.target !== selBtn) setTimeout(onSelection, 0); });
+  document.addEventListener("keyup", function (e) { if (e.shiftKey || e.key === "Shift") onSelection(); });
+  selBtn.addEventListener("mousedown", function (e) { e.preventDefault(); });
+  selBtn.addEventListener("click", function () {
+    if (!pending) return;
+    var quote = "\"" + (pending.text.length > 300 ? pending.text.slice(0, 297) + "…" : pending.text) + "\" — ";
+    var target;
+    if (pending.item) {
+      var s = st(pending.item);
+      s.comment = (squash(s.comment) ? s.comment.replace(/\s*$/, "\n") : "") + quote;
+      if (!s.status || s.status === "ok") s.status = "change";
+      pending.item.ui.comment.value = s.comment;
+      refresh(pending.item);
+      progress();
+      target = pending.item.ui.comment;
+    } else {
+      state.general = (squash(state.general) ? state.general.replace(/\s*$/, "\n") : "") + quote;
+      general.value = state.general;
+      target = general;
+    }
+    save(); refreshExport();
+    selBtn.hidden = true; pending = null;
+    window.getSelection().removeAllRanges();
+    target.focus();
+    target.setSelectionRange(target.value.length, target.value.length);
+  });
+
+  // Export.
+  function indent(text) { return String(text).trim().replace(/\n/g, "\n  "); }
+  function ref(item) {
+    var parts = [item.id];
+    if (item.isAid) parts.push("reviewer aid: " + [item.node.getAttribute("data-sev"), item.node.getAttribute("data-kind")].filter(Boolean).join(" "));
+    parts.push(anchorText(item.ranges));
+    return "[" + parts.join(" · ") + "]";
+  }
+  function line(item, fallback) {
+    var c = squash(st(item).comment) ? indent(st(item).comment) : fallback;
+    var subject = item.isAid ? "\"" + item.text.slice(0, 300) + "\"" : item.label;
+    return "- " + ref(item) + " " + subject + " — " + c;
+  }
+  function ids(list) { return list.length ? list.map(function (i) { return i.id; }).join(", ") : "none"; }
+  function buildExport() {
+    var by = function (status, aid) {
+      return items.filter(function (i) { return st(i).status === status && (aid === undefined || i.isAid === aid); });
+    };
+    var out = [
+      "Apply this review to " + D.path + " (sha " + D.hash + "). Edit the source document only.",
+      "First answer every item under Questions in chat; do not edit what a question touches until I reply.",
+      "Then apply every item under Change. Leave items marked OK and dismissed reviewer aids untouched.",
+      "Reply with one line per item: what you changed.",
+      "",
+      "Verdict: " + (VERDICTS[state.verdict] || "not set")
+    ];
+    if (squash(state.general)) out.push("", "## General", state.general.trim());
+    var change = by("change"), question = by("question");
+    out.push("", "## Change");
+    out.push.apply(out, change.length ? change.map(function (i) { return line(i, i.isAid ? "agreed, fix it" : "(no comment)"); }) : ["none"]);
+    out.push("", "## Questions");
+    out.push.apply(out, question.length ? question.map(function (i) { return line(i, "(no text)"); }) : ["none"]);
+    out.push("", "## OK as-is", ids(by("ok", false)));
+    out.push("", "## Dismissed reviewer aids", ids(by("ok", true)));
+    out.push("", "## Not reviewed", ids(by("")));
+    return out.join("\n") + "\n";
+  }
+  var exportBox = $("#rv-export");
+  function refreshExport() { if (!exportBox.hidden) exportBox.textContent = buildExport(); }
+  var flashTimer = null;
+  function flash(msg) {
+    var f = $("#rv-flash");
+    f.textContent = msg;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(function () { f.textContent = ""; }, 4000);
+  }
+  function legacyCopy() {
+    try {
+      var range = document.createRange();
+      range.selectNodeContents(exportBox);
+      var sel = window.getSelection();
+      sel.removeAllRanges(); sel.addRange(range);
+      var ok = document.execCommand("copy");
+      sel.removeAllRanges();
+      return ok;
+    } catch (e) { return false; }
+  }
+  $("#rv-copy").addEventListener("click", function () {
+    var text = buildExport();
+    exportBox.textContent = text;
+    exportBox.hidden = false;
+    var done = function (ok) { flash(ok ? "Copied. Paste it back to the agent." : "Copy failed: select the text in Finish and copy it."); };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(legacyCopy()); });
+    } else {
+      done(legacyCopy());
+    }
+  });
+  $("#rv-save").addEventListener("click", function () {
+    var url = URL.createObjectURL(new Blob([buildExport()], { type: "text/markdown" }));
+    var a = el("a", { href: url, download: "review-" + D.slug + "-" + D.hash + ".md" });
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 0);
+    flash("Saved to your downloads.");
+  });
+  var clearArmed = null;
+  $("#rv-clear").addEventListener("click", function (e) {
+    var btn = e.currentTarget;
+    if (!clearArmed) {
+      btn.textContent = "Click again to clear";
+      clearArmed = setTimeout(function () { clearArmed = null; btn.textContent = "Clear"; }, 3000);
+      return;
+    }
+    clearTimeout(clearArmed); clearArmed = null; btn.textContent = "Clear";
+    state = { items: {}, verdict: "", general: "" };
+    try { localStorage.removeItem(KEY); } catch (err) { /* storage unavailable */ }
+    items.forEach(function (i) { i.ui.comment.value = ""; refresh(i); });
+    general.value = "";
+    refreshVerdict(); progress(); refreshExport();
+    flash("All marks cleared.");
+  });
+
+  // Keep the sticky bar from covering the end of the page.
+  function fitBar() { document.body.style.paddingBottom = ($("#rv-bar").offsetHeight + 16) + "px"; }
+  fitBar();
+  window.addEventListener("resize", fitBar);
+
+  // Print everything expanded.
+  var reopened = [];
+  window.addEventListener("beforeprint", function () {
+    reopened = $$("details:not([open])");
+    reopened.forEach(function (d) { d.open = true; });
+  });
+  window.addEventListener("afterprint", function () {
+    reopened.forEach(function (d) { d.open = false; });
+    reopened = [];
+  });
+})();
+</script>
+</body>
+</html>
