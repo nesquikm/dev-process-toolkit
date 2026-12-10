@@ -1058,7 +1058,8 @@ describe("AC-STE-931.13 — the plan names this test file, and it exists", () =>
   const NAME = "m_f406bd-ste-931-sibling-capture.test.ts";
 
   test("the STE-931 task in the plan names the file", () => {
-    const plan = readFileSync(join(REPO_ROOT, "specs", "plan", "M_f406bd.md"), "utf-8");
+    const live = join(REPO_ROOT, "specs", "plan", "M_f406bd.md");
+    const plan = readFileSync(existsSync(live) ? live : join(REPO_ROOT, "specs", "plan", "archive", "M_f406bd.md"), "utf-8"); // Amended by AC-STE-931.13 (release v3.19.0): the plan archives at ship
     const task = plan.split("\n").find((l) => l.includes("(STE-931)") && l.startsWith("- ["));
     expect(task).toBeDefined();
     const at = plan.indexOf(task!);

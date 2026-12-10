@@ -202,7 +202,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.18.0 — "Second Wind"** (M_29ab3f, a new app's first gates pass and driven runs keep going. A new project passes its first gate check, a milestone close commits on a green gate, a gate receipt counts when chained with `&&` or run after a `cd`, /tdd fork test runs go through the `bounded-run` wrapper and leave no processes behind, /setup accepts "no docs" at once, and a driven stage names the step it continues with)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.19.0 — "Page Turner"** (M_0351b8, documents reviewed as pages: /doc-review renders an FR or long document as a review page, opt-in and safe to open; plus the open-issue fixes of M_f406bd)
 
 ## Core Philosophy
 

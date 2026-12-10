@@ -1,10 +1,12 @@
 ---
 milestone: M_f406bd
-status: active
+status: archived
+archived_at: 2026-12-10T14:26:30Z
 kickoff_branch: null
 frozen_at: null
 migration: none
 codename: Loose Ends
+shipped_in: v3.19.0
 ---
 
 # Implementation Plan
@@ -35,21 +37,21 @@ codename: Loose Ends
 
 ### Tasks
 
-- [ ] `claimLock` drops the claimer line, the option and its reader (STE-930)
+- [x] `claimLock` drops the claimer line, the option and its reader (STE-930)
   verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-930-lock-no-email.test.ts` green
-- [ ] The capture takes `--for`, the refusals print the sibling route, and a foreign record is replaced (STE-931)
+- [x] The capture takes `--for`, the refusals print the sibling route, and a foreign record is replaced (STE-931)
   verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-931-sibling-capture.test.ts` green
-- [ ] `pytestCommandFor` finds `.venv` and `venv` interpreters (STE-932)
+- [x] `pytestCommandFor` finds `.venv` and `venv` interpreters (STE-932)
   verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-932-pytest-venv.test.ts` green; `tests/ste-895-pytest-lock-gate.test.ts` unmodified and green
-- [ ] `proposeVerification` lists drive skills and the `dev-up` target, and /setup step 8c offers adoption (STE-933)
+- [x] `proposeVerification` lists drive skills and the `dev-up` target, and /setup step 8c offers adoption (STE-933)
   verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-933-setup-adopts-drive.test.ts` green
-- [ ] The fork guard refuses pull, rebase and merge; the eight fork prompts and the hooks reference say so (STE-936)
+- [x] The fork guard refuses pull, rebase and merge; the eight fork prompts and the hooks reference say so (STE-936)
   verify: `plugins/dev-process-toolkit/tests/pre-fork-git-guard.test.ts` and `tests/fork-git-guard-contract.test.ts` green
-- [ ] The receipt near miss names `;` after `"$PWD"`, a `cd $VAR` door, and a variable target (STE-937)
+- [x] The receipt near miss names `;` after `"$PWD"`, a `cd $VAR` door, and a variable target (STE-937)
   verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-937-near-miss-wording.test.ts` green
-- [ ] The capture front door names a single-dash root, an empty argument, and an extra path beside `--for` (STE-938)
+- [x] The capture front door names a single-dash root, an empty argument, and an extra path beside `--for` (STE-938)
   verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-931-sibling-capture.test.ts` green; `tests/m136-ste-528-firing-caller.test.ts` unmodified and green
-- [ ] One full suite run per PR, then /gate-check
+- [x] One full suite run per PR, then /gate-check
   verify: 0 fail; skip identities equal main's baseline by name
 
 ### PR split
