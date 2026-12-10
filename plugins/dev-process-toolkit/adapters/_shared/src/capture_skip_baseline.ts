@@ -23,7 +23,7 @@
 //      the ratchet exists to detect; it must not be able to satisfy its own
 //      test.
 
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { declaredTestCommands, namedDeclaredCommands, runDeclaredTestCommands } from "./declared_test_commands";
@@ -238,15 +238,26 @@ export function runCapture(projectRoot: string, typedTarget?: string): CaptureRu
   };
 }
 
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(resolve(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The one place the front door's arguments are read. Refuses what it does not
- * know: a repeated `--for`, any other `--` token, and `--for` ahead of the
- * sibling path.
+ * know: a repeated `--for`, any other `--` token, a single-dash token, `--for`
+ * ahead of the sibling path, and a second positional that is an existing
+ * directory (a likely misplaced `--for` value). Any other extra positional is
+ * not refused: it comes back in `ignored` for the CLI to name on stderr.
  */
 export function parseCaptureArgs(
   rootArg: string | undefined,
   args: readonly string[],
-): { projectRoot: string | undefined; forValue: string | undefined } | { refusal: string } {
+): { projectRoot: string | undefined; forValue: string | undefined; ignored: string[] } | { refusal: string } {
+  const ignored: string[] = [];
   let projectRoot: string | undefined;
   let forValue: string | undefined;
   let sawFor = false;
@@ -274,11 +285,17 @@ export function parseCaptureArgs(
       if (token === "--for") i++;
     } else if (token.startsWith("--")) {
       return { refusal: `unknown option ${token}` };
+    } else if (token.startsWith("-")) {
+      return { refusal: `the only option is --for <checkout>, not ${token}` };
     } else if (projectRoot === undefined) {
       projectRoot = token;
+    } else if (isDirectory(token)) {
+      return { refusal: `unexpected second path ${token}; did you mean --for ${token}?` };
+    } else {
+      ignored.push(token);
     }
   }
-  return { projectRoot, forValue };
+  return { projectRoot, forValue, ignored };
 }
 
 // Read-only-to-the-operator CLI, mirroring `deliver_decision.ts`: imported by
@@ -296,6 +313,9 @@ if (import.meta.main) {
   if ("refusal" in parsed) {
     console.error(`capture_skip_baseline: ${parsed.refusal}`);
     process.exit(1);
+  }
+  for (const extra of parsed.ignored) {
+    console.error(`capture_skip_baseline: extra argument ${extra} ignored`);
   }
   const projectRoot = resolve(parsed.projectRoot ?? process.cwd());
   const forValue = parsed.forValue;

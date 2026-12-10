@@ -446,6 +446,60 @@ describe("AC-STE-931.4 — --for refuses before the gate runs, each with its own
     }, T);
   });
 
+  describe("amended: a single-dash token, a forgotten --for, a stray positional", () => {
+    for (const [label, tail] of [
+      ["-for <feature>", (f: string) => ["-for", f]],
+      ["-f", () => ["-f"]],
+    ] as const) {
+      test(`${label} after the sibling path refuses, names the token, and writes nothing`, () => {
+        const repo = makeRepo();
+        const sibling = detached(repo);
+        const feature = dirtyFeature(repo);
+        const marker = markerPath();
+        const featureBefore = readdirSync(feature).sort();
+        const args = tail(feature);
+        const run = runFor([sibling, ...args], marker);
+        const out = `${run.out}${run.err}`;
+
+        expect(run.code, `expected a refusal; output: ${out}`).not.toBe(0);
+        expect(out).toMatch(new RegExp(`(^|[\\s'"\`])${args[0]!.replace("-", "\\-")}([\\s'"\`.,:]|$)`));
+        expect(existsSync(marker), "the gate ran before the refusal").toBe(false);
+        expect(existsSync(join(sibling, ".dpt")), "a store was written under the sibling").toBe(false);
+        expect(existsSync(skipBaselinePath(feature)), "a store was written for the feature").toBe(false);
+        expect(readdirSync(feature).sort()).toEqual(featureBefore);
+      }, T);
+    }
+
+    test("a directory as second positional refuses with 'did you mean --for' and names it", () => {
+      const repo = makeRepo();
+      const sibling = detached(repo);
+      const feature = dirtyFeature(repo);
+      const marker = markerPath();
+      const run = runFor([sibling, feature], marker);
+      const out = `${run.out}${run.err}`;
+
+      expect(run.code, `expected a refusal; output: ${out}`).not.toBe(0);
+      expect(out).toContain("did you mean --for");
+      expect(out).toContain(feature);
+      expect(existsSync(marker), "the gate ran before the refusal").toBe(false);
+      expect(existsSync(join(sibling, ".dpt")), "a store was written under the sibling").toBe(false);
+      expect(existsSync(skipBaselinePath(feature)), "a store was written for the feature").toBe(false);
+    }, T);
+
+    test("any other second positional is ignored with a note and the plain capture goes on", () => {
+      const repo = makeRepo();
+      const sibling = detached(repo);
+      const run = runFor([sibling, "999"]);
+
+      expect(run.code, `stderr: ${run.err}; stdout: ${run.out}`).toBe(0);
+      expect(run.err).toContain("999");
+      expect(run.err).toMatch(/ignored/i);
+      const rec = storedRecord(sibling, repo.sha);
+      expect(rec.skipped).toBe(1);
+      expect(rec.measuredIn).toBeUndefined();
+    }, T);
+  });
+
   test("a sibling dirtied during the gate refuses without the --for remedy and writes nothing", () => {
     const repo = makeRepo();
     const sibling = detached(repo);
