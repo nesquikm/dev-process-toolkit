@@ -29,6 +29,9 @@ codename: Loose Ends
 | STE-931 | A dirty checkout gets its skip baseline from a clean sibling worktree | linear:`STE-931` |
 | STE-932 | The pytest gate runs through the project's .venv when it has no lockfile | linear:`STE-932` |
 | STE-933 | /setup adopts an existing drive skill instead of scaffolding a second one | linear:`STE-933` |
+| STE-936 | The fork git guard refuses pull, rebase and merge outright | linear:`STE-936` |
+| STE-937 | A gate-receipt near miss names the construct that matters | linear:`STE-937` |
+| STE-938 | The capture front door names three more argument mistakes | linear:`STE-938` |
 
 ### Tasks
 
@@ -40,6 +43,12 @@ codename: Loose Ends
   verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-932-pytest-venv.test.ts` green; `tests/ste-895-pytest-lock-gate.test.ts` unmodified and green
 - [ ] `proposeVerification` lists drive skills and the `dev-up` target, and /setup step 8c offers adoption (STE-933)
   verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-933-setup-adopts-drive.test.ts` green
+- [ ] The fork guard refuses pull, rebase and merge; the eight fork prompts and the hooks reference say so (STE-936)
+  verify: `plugins/dev-process-toolkit/tests/pre-fork-git-guard.test.ts` and `tests/fork-git-guard-contract.test.ts` green
+- [ ] The receipt near miss names `;` after `"$PWD"`, a `cd $VAR` door, and a variable target (STE-937)
+  verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-937-near-miss-wording.test.ts` green
+- [ ] The capture front door names a single-dash root, an empty argument, and an extra path beside `--for` (STE-938)
+  verify: `plugins/dev-process-toolkit/tests/m_f406bd-ste-931-sibling-capture.test.ts` green; `tests/m136-ste-528-firing-caller.test.ts` unmodified and green
 - [ ] One full suite run per PR, then /gate-check
   verify: 0 fail; skip identities equal main's baseline by name
 
@@ -48,11 +57,13 @@ codename: Loose Ends
 1. The spec commits, STE-930 and STE-932 (dpt#185).
 2. STE-931, after its route is redesigned: the review of dpt#185 found that the printed WIP-commit route cannot be followed under the toolkit's own commit hooks.
 3. STE-933 (dpt#163).
+4. STE-936, STE-937 and STE-938 (dpt#168, the last points of dpt#165, and the round-3 follow-ups from dpt#189).
 
 ### Dependency graph
 
 ```
-STE-930   STE-931   STE-932   STE-933
+STE-930   STE-931   STE-932   STE-933   STE-936   STE-937
+                    STE-938 (follows STE-931)
 ```
 
-All four are independent.
+All are independent, except that STE-938 refines STE-931's argument rules.

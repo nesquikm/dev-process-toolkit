@@ -5,7 +5,7 @@
 // operator's own subagents are never touched.
 
 import { describe, expect, test } from "bun:test";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const PLUGIN_ROOT = join(import.meta.dir, "..");
@@ -72,8 +72,8 @@ describe("dpt#157 — refused from a DPT fork", () => {
     "git -c core.pager=cat stash",
     "/usr/bin/git stash",
     // An autostash stashes the tree under another subcommand's name, and git
-    // turns it on from config the guard cannot see: pull, rebase and merge
-    // run only with `--no-autostash`, the one setting that overrides them all.
+    // turns it on from config the guard cannot see, so pull, rebase and merge
+    // are refused outright (STE-936); these rows stay refused either way.
     "git pull --autostash",
     "git rebase --autostash main",
     "git merge --autostash topic",
@@ -156,6 +156,43 @@ describe("dpt#157 — refused from a DPT fork", () => {
   });
 });
 
+describe("AC-STE-936.1 — pull, rebase and merge are refused outright, --no-autostash or not", () => {
+  const cases: Array<[string, string]> = [
+    ["git pull", "pull"],
+    ["git pull --no-autostash", "pull"],
+    ["git pull --rebase --no-autostash", "pull"],
+    ["git rebase --no-autostash main", "rebase"],
+    ["git merge --no-autostash topic", "merge"],
+    ["git -c rebase.autoStash=false rebase --no-autostash main", "rebase"],
+  ];
+  for (const [command, sub] of cases) {
+    test(`refuses ${JSON.stringify(command)} naming the subcommand and the shared tree`, () => {
+      const r = run(payload(command, DPT_FORK));
+      expect(r.exitCode).toBe(2);
+      expect(r.stderr).toContain(`\`git ${sub}\` rewrites the shared working tree`);
+    });
+  }
+
+  test("CONTROL — git merge-base is not git merge", () => {
+    expect(run(payload("git merge-base main topic", DPT_FORK)).exitCode).toBe(0);
+  });
+});
+
+describe("AC-STE-936.4 — one set lists every refused subcommand", () => {
+  const src = readFileSync(MODULE, "utf-8");
+  test("no autostash set and no --no-autostash branch in the guard module", () => {
+    expect(src).not.toMatch(/AUTOSTASHING/);
+    expect(src).not.toMatch(/--no-autostash/);
+  });
+  test("the MUTATING set lists pull, rebase and merge", () => {
+    const m = /const MUTATING = new Set\(\[([^\]]*)\]\)/.exec(src);
+    expect(m).not.toBeNull();
+    for (const sub of ["stash", "reset", "checkout", "switch", "restore", "clean", "pull", "rebase", "merge"]) {
+      expect(m![1]).toContain(`"${sub}"`);
+    }
+  });
+});
+
 describe("dpt#157 — allowed", () => {
   const readOnly = [
     "git stash list",
@@ -192,24 +229,22 @@ describe("dpt#157 — allowed", () => {
     expect(run(payload("git stash", { agentId: "a1", agentType: "dev-process-toolkit:code-reviewer" })).exitCode).toBe(2);
   });
 
-  test("pull, rebase and merge with --no-autostash pass, whatever the config says", () => {
+  test("--autostash outside pull, rebase and merge is not an option (no false positives)", () => {
     for (const command of [
-      "git pull --no-autostash",
-      "git pull --rebase --no-autostash",
-      "git rebase --no-autostash main",
-      "git merge --no-autostash topic",
-      "git -c rebase.autoStash=true rebase --no-autostash main",
-      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=rebase.autostash GIT_CONFIG_VALUE_0=true git rebase --no-autostash main",
-      "git rebase --autostash --no-autostash main",
+      "git log -1 -- --autostash",
+      "git commit -m --autostash",
+      "git merge-base main topic",
+      "git log --grep=--autostash",
+      "git status",
+      "git diff",
     ]) {
       expect(run(payload(command, DPT_FORK)).exitCode).toBe(0);
     }
   });
 
-  test("--autostash outside pull, rebase and merge is not an option (no false positives)", () => {
-    for (const command of ["git log -1 -- --autostash", "git commit -m --autostash", "git merge-base main topic", "git log --grep=--autostash"]) {
-      expect(run(payload(command, DPT_FORK)).exitCode).toBe(0);
-    }
+  test("an operator's own (non-fork) git pull passes", () => {
+    expect(run(payload("git pull")).exitCode).toBe(0);
+    expect(run(payload("git pull", { agentId: "a1", agentType: "general-purpose" })).exitCode).toBe(0);
   });
 
   test("a fork with no agent_type is not a DPT fork", () => {

@@ -40,9 +40,9 @@ describe("AC-STE-916.3 — every tdd fork file states the git rule", () => {
       expect(para!).toMatch(/git show/);
       expect(para!).toMatch(/worktree/);
       expect(para!).toMatch(/background/);
-      // pull, rebase and merge only with --no-autostash (an autostash is a stash).
+      // AC-STE-936.5: pull, rebase and merge are named outright, with no escape option.
       for (const sub of ["pull", "rebase", "merge"]) expect(para!).toMatch(new RegExp(`\\bgit ${sub}\\b`));
-      expect(para!).toMatch(/--no-autostash/);
+      expect(para!).not.toMatch(/--no-autostash/);
     });
   }
 
@@ -50,6 +50,18 @@ describe("AC-STE-916.3 — every tdd fork file states the git rule", () => {
     const planted = "Never run `git stash`, `git reset`, `git checkout`, `git switch` or `git restore`; read with `git show` or a worktree, never in the background.";
     const para = ruleParagraph(planted)!;
     expect(FORBIDDEN.every((s) => new RegExp(`\\b${s}\\b`).test(para))).toBe(false);
+  });
+});
+
+describe("AC-STE-936.5 — the paragraph is identical in all eight files", () => {
+  test("one distinct rule paragraph across the eight, none mentioning --no-autostash", () => {
+    const paras = FORK_FILES.map((rel) => ruleParagraph(read(rel)));
+    expect(paras.every((p) => p !== null)).toBe(true);
+    expect(new Set(paras).size).toBe(1);
+    expect(paras[0]!).not.toMatch(/--no-autostash/);
+  });
+  test("no fork file mentions --no-autostash anywhere", () => {
+    for (const rel of FORK_FILES) expect(read(rel)).not.toMatch(/--no-autostash/);
   });
 });
 
@@ -66,7 +78,9 @@ describe("AC-STE-916.4 — the hooks reference lists the guard", () => {
     for (const sub of FORBIDDEN) expect(section).toMatch(new RegExp(`\\b${sub}\\b`));
     expect(section).toMatch(/run_in_background/);
     expect(section).toMatch(/git show/);
-    expect(section).toMatch(/--no-autostash/);
+    // AC-STE-936.6: pull, rebase and merge are refused outright.
+    for (const sub of ["pull", "rebase", "merge"]) expect(section).toMatch(new RegExp(`\\bgit ${sub}\\b`));
+    expect(section).not.toMatch(/--no-autostash/);
   });
 });
 
