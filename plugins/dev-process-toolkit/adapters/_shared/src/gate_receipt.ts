@@ -911,7 +911,7 @@ export async function recordGateRun(skill: string, target: string): Promise<stri
       container: null,
       subject: gateSubject(skill),
       decision: GATE_RECEIPT_DECISION,
-      evidence,
+      evidence: { ...evidence, ...stagedTreeEvidence(root) },
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -924,6 +924,18 @@ export async function recordGateRun(skill: string, target: string): Promise<stri
   }
 }
 
+/**
+ * STE-934 — while a merge is in progress, the tree the receipt vouches for and
+ * whether the index matched the working tree. With no merge in progress it adds
+ * nothing, so every other receipt keeps the exact bytes it had before.
+ */
+function stagedTreeEvidence(root: string): { tree: string | null; index_matches_worktree: boolean } | Record<string, never> {
+  if (git(root, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]) === null) return {};
+  const tree = git(root, ["write-tree"]);
+  const diff = Bun.spawnSync(["git", "-C", root, "diff", "--quiet"], { stdout: "pipe", stderr: "pipe", env: process.env });
+  return { tree, index_matches_worktree: tree !== null && diff.exitCode === 0 };
+}
+
 function errorText(error: unknown): string {
   return oneLine(error instanceof Error ? error.message : String(error));
 }
@@ -933,7 +945,7 @@ function errorText(error: unknown): string {
  * module, so a hook importing this file statically never loads it. A load
  * failure reads as off; `onLoadError` sees the error first when given.
  */
-async function outcomesSwitchOn(root: string, onLoadError?: (error: unknown) => void): Promise<boolean> {
+export async function outcomesSwitchOn(root: string, onLoadError?: (error: unknown) => void): Promise<boolean> {
   try {
     const settings = await import("./project_settings");
     return settings.gateOutcomesSwitchOn(root);

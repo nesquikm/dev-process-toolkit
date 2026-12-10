@@ -198,3 +198,47 @@ export async function uncoveredOperation(
   const i = files.findIndex((f) => existsSync(absoluteGitPath(repoRoot, f)));
   return i === -1 ? null : markers[i]![1];
 }
+
+export type MergeClass = "incoming" | "auto" | "conflict-resolved" | "merge-adaptation";
+
+/** STE-934 — `git write-tree` of the index; null on a git failure (an unmerged index included). */
+export async function stagedTree(repoRoot: string): Promise<string | null> {
+  const out = await git(["write-tree"], repoRoot);
+  const tree = out?.trim() ?? "";
+  return SHA_RE.test(tree) ? tree : null;
+}
+
+/**
+ * STE-934 — the class of each of `paths` during a merge with exactly one
+ * MERGE_HEAD, computed from git alone; null when there is no such merge or any
+ * git call failed. `conflict-resolved` is exactly the set
+ * `git merge-tree --write-tree --name-only HEAD MERGE_HEAD` reports conflicted.
+ */
+export async function mergeDoorClasses(repoRoot: string, paths: string[]): Promise<Map<string, MergeClass> | null> {
+  const state = await mergeState(repoRoot);
+  if (state === null || state.rebase || state.heads.length !== 1) return null;
+  const head = state.heads[0]!;
+  const r = await gitRun(["merge-tree", "--write-tree", "--name-only", "HEAD", head], repoRoot);
+  if (r === null || (r.code !== 0 && r.code !== 1)) return null;
+  const lines = r.out.split("\n");
+  const tree = lines[0]?.trim() ?? "";
+  if (!SHA_RE.test(tree)) return null;
+  const conflicted = new Set<string>();
+  if (r.code === 1) {
+    for (const l of lines.slice(1)) {
+      if (l === "") break;
+      conflicted.add(l);
+    }
+  }
+  const fromHead = await stagedDiffersFrom(repoRoot, head);
+  const fromTree = await stagedDiffersFrom(repoRoot, tree);
+  if (fromHead === null || fromTree === null) return null;
+  const out = new Map<string, MergeClass>();
+  for (const p of paths) {
+    out.set(
+      p,
+      conflicted.has(p) ? "conflict-resolved" : !fromHead.has(p) ? "incoming" : !fromTree.has(p) ? "auto" : "merge-adaptation",
+    );
+  }
+  return out;
+}

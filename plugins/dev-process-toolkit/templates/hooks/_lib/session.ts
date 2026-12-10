@@ -1320,15 +1320,15 @@ function splitRepo(claim: string): ProofClaim {
  * EVERY occurrence, not just the first and not just the last: two honest proofs
  * in one assistant message share a JSONL line, and each covers its own paths.
  */
-function claimsOnLine(line: string): ProofClaim[] {
+function claimsOnLine(line: string, marker: string = RED_BEFORE_PROOF_MARKER): ProofClaim[] {
   const claims: ProofClaim[] = [];
   let from = 0;
   for (;;) {
-    const at = line.indexOf(RED_BEFORE_PROOF_MARKER, from);
+    const at = line.indexOf(marker, from);
     if (at === -1) {
       return claims;
     }
-    const start = at + RED_BEFORE_PROOF_MARKER.length;
+    const start = at + marker.length;
     let end = line.length;
     for (const terminator of CLAIM_TERMINATORS) {
       const hit = line.indexOf(terminator, start);
@@ -1426,6 +1426,19 @@ export function findRedBeforeProof(
   return proofCoverage(lines, requiredPaths, scope);
 }
 
+/** STE-934 — which of `paths` a `marker` claim in scope covers; a missing transcript covers nothing. */
+export function uncoveredByClaim(
+  payload: HookPayload,
+  paths: string[],
+  marker: string,
+  scope?: ProofScope,
+): string[] {
+  const lines = readTranscriptLines(payload);
+  if (lines === null) return paths;
+  const covered = new Set(paths.filter((p) => proofCoverage(lines, [p], scope, marker).found));
+  return paths.filter((p) => !covered.has(p));
+}
+
 /**
  * The red-before coverage of already-read transcript `lines` — the pure half of
  * `findRedBeforeProof`, so a caller that must not read the transcript twice
@@ -1435,13 +1448,14 @@ function proofCoverage(
   lines: string[],
   requiredPaths: string[],
   scope?: ProofScope,
+  marker: string = RED_BEFORE_PROOF_MARKER,
 ): { found: boolean; uncovered: string[] } {
   if (requiredPaths.length === 0) {
     return { found: false, uncovered: [] };
   }
   const covered = new Set<string>();
   for (const line of lines) {
-    for (const claim of claimsOnLine(line)) {
+    for (const claim of claimsOnLine(line, marker)) {
       if (!claimInScope(claim, scope)) {
         continue;
       }
