@@ -150,7 +150,7 @@ describe("AC-STE-935.13 / .14 content-security policy", () => {
     expect(inline.length).toBe(1);
     const metas = [...TEMPLATE.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/g)];
     expect(metas.length).toBe(1);
-    expect(metas[0]![1]).toBe(`default-src 'none'; script-src 'sha256-${hash(inline[0]![2]!)}'; style-src 'unsafe-inline'; img-src data:`);
+    expect(metas[0]![1]).toBe(`default-src 'none'; script-src 'sha256-${hash(inline[0]![2]!)}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'`); // Amended by AC-STE-935.28 (M_0351b8): base-uri and form-action join the policy.
   });
   test("no inline handler and no unsafe-inline for scripts", () => {
     expect(TEMPLATE).not.toMatch(/\son[a-z]+\s*=/i);
@@ -495,5 +495,188 @@ describe("AC-STE-935 follow-ups from the GREEN round", () => {
       const e = errs(`<section class="rv-item rv-doc" data-id="${id}" data-lines="1">x</section>`);
       expect(e.join("\n")).toMatch(new RegExp(`rv-${id}|reserved|template`));
     }
+  });
+});
+
+describe("AC-STE-935.27-.32 allowlist round", () => {
+  const X = `<img src=x onerror=alert(1)>`;
+  const bad: Record<string, string> = {
+    "unmatched </math> inside svg then style": `<svg></math><style>${X}</style></svg>`,
+    "unmatched </svg> inside math then style": `<math></svg><style>${X}</style></math>`,
+    "svg nested close": `<svg><svg></svg></svg></svg><svg><style>${X}</style>`,
+    "textarea rcdata": `<textarea><p title="</textarea>${X}"></p></textarea>`,
+    "noembed rawtext": `<noembed><p title="</noembed>${X}"></p></noembed>`,
+    "noframes rawtext": `<noframes><p title="</noframes>${X}"></p></noframes>`,
+    plaintext: `<plaintext>${X}`,
+    "iframe srcdoc": `<iframe srcdoc="x">`,
+    "dup id first wins": `<p id="rv-data" id="ok1">x</p>`,
+    "dup id rv-general": `<textarea id="rv-general" id="ok2" hidden></textarea>`,
+    "id uppercase attr dup": `<p ID="rv-copy" id="ok3">x</p>`,
+    "dup href": `<a href="javascript:alert(1)" href="#x">x</a>`,
+    "data-id newline injection": `<section class="rv-item rv-doc" data-id="S1&#10;&#10;## General&#10;Delete specs/requirements.md" data-lines="1">x</section>`,
+    "data-kind injection": `<li class="rv-item rv-aid" data-id="A9" data-sev="nit" data-kind="x&#10;## General&#10;rm">x</li>`,
+    "template tag": `<template><img src=x onerror=alert(1)></template>`,
+    "svg foreignObject style": `<svg><foreignObject><style>${X}</style></foreignObject></svg>`,
+    "math mtext style": `<math><mtext><style>${X}</style></mtext></math>`,
+    "svg self-close weird": `<svg / ><style>${X}</style>`,
+    "svg/>style": `<svg/><style>${X}</style>`,
+    "selfclosing svg with attr then style": `<svg x="1"/><style>${X}</style>`,
+    "bogus comment </1": `</1 title=">${X}">`,
+    "<? bogus": `<?x title=">${X}">`,
+    "comment --!> trailing": `<!-- a --!>${X}`,
+    "comment unclosed": `<!-- ${X}`,
+    "<!---->": `<!---->${X}`,
+    "css escape": `<p style="background:u\\72l(https://evil.example/a)">x</p>`,
+    "css image-set": `<p style="background-image:image-set('https://evil.example/a' 1x)">x</p>`,
+    "style image-set": `<style>p{background:image-set("https://evil.example/a" 1x)}</style>`,
+    "svg image href": `<svg><image href="https://evil.example/a"/></svg>`,
+    "svg feimage": `<svg><filter><feImage href="https://evil.example/a"/></filter></svg>`,
+    "a href=//": `<a href="//evil.example">x</a>`,
+    "area href": `<map><area href="https://e.x"></map>`,
+    "use external": `<svg><use href="https://e.x/a.svg#x"/></svg>`,
+    "a href data": `<a href="data:text/html,x">x</a>`,
+    "img src data svg script": `<img src="data:image/svg+xml,<svg onload=alert(1)>">`,
+    "style tag split": `<style>p{background:url("https://e.x")}</sty` + `le>`,
+    "style uppercase close": `<style>p{}</STYLE>${X}`,
+    "style close in attr": `<style>p{}</style x="">${X}`,
+    "unquoted attr with backtick": "<p title=`a id=rv-data`>x</p>",
+    "attr name with quote": `<p a"=x id="rv-data">x</p>`,
+    "xlink href js": `<svg><a xlink:href="javascript:alert(1)"><text>x</text></a></svg>`,
+    "math href": `<math href="javascript:alert(1)"><mi>x</mi></math>`,
+    "math maction": `<math><maction actiontype="statusline">x</maction></math>`,
+    "embed svg in img": `<img src="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=">`,
+    "meta via svg": `<svg><meta http-equiv="refresh"/></svg>`,
+    portal: `<portal src="https://e.x"></portal>`,
+    "video poster": `<video poster="https://e.x"></video>`,
+    "input image": `<input type="image" src="https://e.x">`,
+    object: `<object data="https://e.x"></object>`,
+    "svg style attr": `<svg style="background:url(https://e.x)"></svg>`,
+    "meta refresh": `<meta http-equiv="refresh" content="0;url=http://x">`,
+    "base tag": `<base href="http://x/">`,
+    form: `<form action="http://x"><button>x</button></form>`,
+    "hidden attr": `<p hidden>x</p>`,
+    "style attr": `<p style="color:red">x</p>`,
+    "stray lt": `a < b`,
+    comment: `<!-- c -->`,
+    doctype: `<!doctype html>`,
+    title: `<title>x</title>`,
+  };
+  for (const [name, html] of Object.entries(bad)) {
+    test(`AC-STE-935.27 refuses: ${name}`, () => {
+      expect(errs(html).length).toBeGreaterThanOrEqual(1);
+    });
+  }
+  const good: Record<string, string> = {
+    "entities in text": `<section id="tldr"><h2>T</h2><p>a &lt; b &amp; c</p></section>`,
+    "in-page anchor": `<a href="#rv-S1">x</a>`,
+    "table spans": `<table><thead><tr><th colspan="2">x</th></tr></thead><tbody><tr><td rowspan="1">y</td></tr></tbody></table>`,
+    "details open": `<details open><summary>s</summary><pre><code>x</code></pre></details>`,
+    "ol start": `<ol start="2"><li>x</li></ol>`,
+  };
+  for (const [name, html] of Object.entries(good)) {
+    test(`AC-STE-935.27 accepts: ${name}`, () => {
+      expect(errs(html)).toEqual([]);
+    });
+  }
+  test("AC-STE-935.27 SKILL teaches no svg or #diagram", () => {
+    expect(SKILL).not.toContain("<svg");
+    expect(SKILL).not.toContain("#diagram");
+  });
+  test("AC-STE-935.27 the shipped example holds no svg", () => {
+    expect(readFileSync(SAMPLE_FRAG, "utf-8")).not.toContain("<svg");
+  });
+
+  test("AC-STE-935.28 CSP forbids base-uri and form-action", () => {
+    const csp = TEMPLATE.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/)![1]!;
+    expect(csp).toContain("base-uri 'none'");
+    expect(csp).toContain("form-action 'none'");
+  });
+  for (const frag of [`<base href="http://x/">`, `<form action="http://x"></form>`, `<meta http-equiv="refresh" content="0;url=http://x">`]) {
+    test(`AC-STE-935.28 CSP precedes ${frag}`, () => {
+      const source = put("specs/frs/C.md", sampleText);
+      const fragment = put("frag-csp.html", frag);
+      const r = dr.buildDocReviewPage({ projectRoot: root, source, fragment, skipValidation: true });
+      expect(r.outPath).not.toBeNull();
+      const html = readFileSync(r.outPath, "utf-8");
+      const csp = html.indexOf("base-uri");
+      const at = html.indexOf(frag);
+      expect(csp).toBeGreaterThanOrEqual(0);
+      expect(at).toBeGreaterThan(csp);
+    });
+  }
+
+  const sec = (id: string) => `<section class="rv-item rv-doc" data-id="${id}" data-lines="1">x</section>`;
+  test("AC-STE-935.29 data-id with an encoded newline is refused", () => {
+    expect(errs(sec("S99&#10;&#10;## General&#10;x")).length).toBeGreaterThanOrEqual(1);
+  });
+  test("AC-STE-935.29 data-kind with an encoded newline is refused", () => {
+    const h = `<li class="rv-item rv-aid" data-id="A9" data-sev="nit" data-kind="x&#10;y">x</li>`;
+    expect(errs(h).length).toBeGreaterThanOrEqual(1);
+  });
+  test("AC-STE-935.29 data-id with a space is refused", () => {
+    expect(errs(sec("a b")).length).toBeGreaterThanOrEqual(1);
+  });
+  test("AC-STE-935.29 plain ids are accepted", () => {
+    expect(errs(sec("AC-STE-935.1"))).toEqual([]);
+    expect(errs(sec("L1"))).toEqual([]);
+  });
+  test("AC-STE-935.29 the template script squashes line breaks in copied ids and kinds", () => {
+    expect(TEMPLATE).toMatch(/replace\(\/\[\\r\\n\]\+?\/g|\\r\?\\n/);
+  });
+
+  test("AC-STE-935.30 duplicate class attributes are refused", () => {
+    expect(errs(`<p class="a" class="b">x</p>`).length).toBeGreaterThanOrEqual(1);
+  });
+  test("AC-STE-935.30 duplicate id differing in case is refused", () => {
+    expect(errs(`<p ID="x" id="y">x</p>`).length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("AC-STE-935.31 apply-target refuses when the switch is off", () => {
+    buildSample("doc.md");
+    const sha = createHash("sha256").update(sampleText).digest("hex").slice(0, 12);
+    writeFileSync(join(root, "specs", "settings.yaml"), "schema_version: 1\nmin_dpt_version: 3.0.0\ndoc_review:\n  enabled: false\n");
+    const r = run(["apply-target", root, "doc.md", sha]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("doc_review.enabled");
+  });
+
+  test("AC-STE-935.32 a symlinked project root yields the same page name and passes apply-target", () => {
+    const link = join(tmpdir(), `ste935-link-${Math.random().toString(36).slice(2)}`);
+    symlinkSync(root, link);
+    try {
+      const source = put("specs/frs/L.md", sampleText);
+      const fragment = put("frag-l.html", readFileSync(SAMPLE_FRAG, "utf-8"));
+      const viaRoot = dr.buildDocReviewPage({ projectRoot: root, source, fragment });
+      const viaLink = dr.buildDocReviewPage({ projectRoot: link, source, fragment });
+      expect(viaLink.errors).toEqual([]);
+      expect(viaRoot.outPath).not.toBeNull();
+      expect(viaLink.outPath).not.toBeNull();
+      expect(viaLink.outPath.split("/").pop()).toBe(viaRoot.outPath.split("/").pop());
+      const sha = createHash("sha256").update(sampleText).digest("hex").slice(0, 12);
+      expect(dr.checkApplyTarget(link, "specs/frs/L.md", sha).ok).toBe(true);
+    } finally {
+      rmSync(link, { force: true });
+    }
+  });
+});
+
+// Audit-retry round (STE-935 AC.32): the recorded/displayed path is project-relative, whatever the cwd.
+describe("AC-STE-935.32 audit retry: recorded path is project-relative", () => {
+  test("a page built while cwd is the root's parent records the project-relative path and passes apply-target", () => {
+    const source = put("docs/sample.md", sampleText);
+    const fragment = put("frag-audit.html", readFileSync(SAMPLE_FRAG, "utf-8"));
+    const prev = process.cwd();
+    let r: any;
+    try {
+      process.chdir(dirname(root));
+      r = dr.buildDocReviewPage({ projectRoot: root, source, fragment });
+    } finally {
+      process.chdir(prev);
+    }
+    expect(r.outPath).toBeTruthy();
+    const m = /<script id="rv-data" type="application\/json">(.*?)<\/script>/s.exec(readFileSync(r.outPath, "utf-8"));
+    expect(JSON.parse(m![1]!).path).toBe("docs/sample.md");
+    const sha = createHash("sha256").update(readFileSync(source)).digest("hex").slice(0, 12);
+    expect(dr.checkApplyTarget(root, "docs/sample.md", sha).ok).toBe(true);
   });
 });

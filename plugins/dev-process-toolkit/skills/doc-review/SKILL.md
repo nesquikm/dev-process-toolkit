@@ -100,12 +100,17 @@ how the change works. Shape the page around them and fold the rest.
   most five, weighted toward the focus. No nits.
 - **Omitted** (`#omitted`): frontmatter, Testing, Notes, Implementation notes and
   Token Stats, each with a one-line reason, unless the focus asks for them.
-- Skip `#hot` and `#diagram` unless the Technical Design describes a flow or states.
+- Skip `#hot` for short documents.
 
 ## Fragment contract
 
-Plain HTML. No `<html>`, `<head>`, `<body>`, `<script>`, external resources or event
-handlers (the build rejects them). Escape `<`, `>` and `&` in text taken from the
+Plain HTML from an allowlist; the build rejects everything else. Allowed tags:
+section, div, span, h2, h3, h4, p, ul, ol, li, table, thead, tbody, tr, th, td,
+details, summary, a, code, pre, em, strong, b, i, br, hr, blockquote, small, sub, sup,
+kbd. Allowed attributes: class, id, title and the `data-*` attributes this contract
+names, on any allowed tag; `href` (only `#id`) on `a`; `colspan` and `rowspan` on
+`th` and `td`; `open` on `details`; `start` on `ol`. No `style`, `hidden`, `src`,
+event handlers, comments, doctypes or SVG. Escape `<`, `>` and `&` in text taken from the
 source. Write the page in the language of the source and pass it as `--lang`.
 Each section starts with an `<h2>`. Order:
 
@@ -120,16 +125,11 @@ Each section starts with an `<h2>`. Order:
    assumption and estimate. Type is one of decision, requirement, assumption,
    estimate, fact. Supported is yes, partly or no: does the document itself justify it?
    The front door appends the Source and Review columns.
-4. `<section id="diagram">`: only if the document describes a flow, an architecture or
-   states. Inline `<svg viewBox="...">` with classes `rv-node`, `rv-edge`, `rv-arrow`
-   (marker path) and `rv-inferred` (dashed). Draw only what the document states; dash
-   what you inferred and explain it in `<p class="rv-legend">`. Size each box from its
-   label: at least 8px per character plus 32px.
-5. `<section id="doc">`: one `<section class="rv-item rv-doc" data-id="S3" data-lines="40-71">`
+4. `<section id="doc">`: one `<section class="rv-item rv-doc" data-id="S3" data-lines="40-71">`
    per source section (merge tiny ones, split huge ones). Inside: `<h3>`,
    `<p class="rv-summary">` with one line, then the key content. Put anything over
    ~200 words in `<details><summary>...</summary>...</details>`.
-6. `<section id="aids">` (required): `<ul class="rv-aids">` of
+5. `<section id="aids">` (required): `<ul class="rv-aids">` of
    `<li class="rv-item rv-aid" data-id="A1" data-sev="blocking" data-kind="contradiction" data-lines="8-9,36-37">`.
    `data-sev` is blocking, should-fix or nit. `data-lines` is optional (a gap has no
    lines). Each aid is at most 40 words. Blocking first, and weight toward the user's
@@ -142,7 +142,7 @@ Each section starts with an `<h2>`. Order:
      question, not as a fact;
    - `open-question`: left open by the document itself;
    - `not-checked`: something you could not verify.
-7. `<section id="omitted">`: `<li class="rv-omit" data-lines="1-3">reason</li>` for
+6. `<section id="omitted">`: `<li class="rv-omit" data-lines="1-3">reason</li>` for
    source lines you deliberately do not show.
 
 `data-lines` takes `12`, `12-14` or `12-14,40-42`, using source line numbers.

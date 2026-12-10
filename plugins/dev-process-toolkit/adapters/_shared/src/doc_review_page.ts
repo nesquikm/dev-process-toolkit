@@ -13,8 +13,11 @@
 //
 // Usage:
 //   bun run doc_review_page.ts <projectRoot> <source> <fragment> [--title TEXT] [--lang CODE]
+//       [--open] [--invocation-file PATH]
+//   bun run doc_review_page.ts apply-target <projectRoot> <path> <sha>
 //
-// The default output is `docReviewPagesDir(projectRoot)/<slug>.html`.
+// The page is always written to `docReviewPagesDir(projectRoot)/<slug>.html`;
+// there is no --out option. --open opens it when a person is at the terminal.
 // Exit status: 0 = page written (read the warnings), 1 = errors, nothing
 // written, 2 = usage error.
 
@@ -56,8 +59,6 @@ const FORBIDDEN_TAGS: Readonly<Record<string, string>> = {
   animatemotion: "SVG animation can rewrite a link at run time",
   animatetransform: "SVG animation can rewrite a link at run time",
 };
-const RESOURCE_ATTRS = new Set(["src", "poster", "data", "action", "formaction", "background"]);
-const CSS_EXTERNAL = /url\(\s*['"]?(?!data:|#)|@import/i;
 const LINES_SPEC = /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/;
 const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 const FENCE = /^\s*(```|~~~)/;
@@ -68,7 +69,19 @@ const SOURCE_NUMBER = /\d+(?:[.,:]\d+)*/g;
 const TEMPLATE_TOKEN = /__RV_(LANG|TITLE|META|CONTENT|COVERAGE|DATA)__/g;
 const WORDS_PER_MINUTE = 230;
 const MAX_LISTED = 15;
-const RAW_TEXT_TAGS = new Set(["style", "script"]);
+const CSS_EXTERNAL = /url\(\s*['"]?(?!data:|#)|@import/i;
+const ALLOWED_TAGS = new Set(
+  "section div span h2 h3 h4 p ul ol li table thead tbody tr th td details summary a code pre em strong b i br hr blockquote small sub sup kbd".split(" "),
+);
+const DATA_ATTRS = new Set(["data-id", "data-lines", "data-sev", "data-kind", "data-label", "data-status", "data-verdict"]);
+function attrAllowed(tag: string, name: string): boolean {
+  if (name === "class" || name === "id" || name === "title" || DATA_ATTRS.has(name)) return true;
+  if (name === "href") return tag === "a";
+  if (name === "colspan" || name === "rowspan") return tag === "th" || tag === "td";
+  if (name === "open") return tag === "details";
+  if (name === "start") return tag === "ol";
+  return false;
+}
 
 /** Ids the template's own elements own, read from the template so the list cannot drift. */
 function templateIds(): Set<string> {
@@ -185,19 +198,24 @@ export function parseFragment(html: string, nLines: number): Fragment {
     result.errors.push(`fragment line ${line}: ${message}`);
   };
 
-  const checkAttr = (tag: string, name: string, value: string): void => {
-    const lowered = value.trim().toLowerCase();
+  const badAttr = (tag: string, name: string, value: string): void => {
     if (name.startsWith("on")) error(`event handler ${name}= on <${tag}> is not allowed`);
-    else if (name === "ping" || name === "srcset") error(`${name}= on <${tag}> is not allowed`);
-    else if (RESOURCE_ATTRS.has(name) && !lowered.startsWith("data:")) {
-      error(`<${tag} ${name}="${value.slice(0, 60)}"> loads a resource; inline it as a data: URI or SVG`);
-    } else if (name === "href" || name === "xlink:href") {
-      // eslint-disable-next-line no-control-regex
-      const bare = value.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, "");
-      if (bare.toLowerCase().startsWith("javascript:")) error(`javascript: link on <${tag}>`);
-      else if (!bare.startsWith("#")) error(`<${tag} ${name}> must point inside the page (#id)`);
-      else result.links.push([bare.slice(1), line]);
+    else if (["src", "poster", "data", "action", "formaction", "background", "srcset", "ping"].includes(name)) {
+      error(`<${tag} ${name}="${value.slice(0, 60)}"> loads a resource; attribute ${name}= is not allowed`);
     } else if (name === "style" && CSS_EXTERNAL.test(value)) error(`style on <${tag}> references an external resource`);
+    else error(`attribute ${name}= is not allowed on <${tag}>`);
+  };
+
+  const checkAttr = (tag: string, name: string, value: string): void => {
+    // eslint-disable-next-line no-control-regex
+    if (name.startsWith("data-") && /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) error(`${name} on <${tag}> must be one line`);
+    if ((name === "data-id" || name === "data-kind") && !/^[A-Za-z0-9.-]{1,64}$/.test(value)) error(`${name}="${value.slice(0, 40)}" must match ^[A-Za-z0-9.-]{1,64}$`);
+    if (name !== "href") return;
+    // eslint-disable-next-line no-control-regex
+    const bare = value.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, "");
+    if (bare.toLowerCase().startsWith("javascript:")) error(`javascript: link on <${tag}>`);
+    else if (!bare.startsWith("#")) error(`<${tag} href> must point inside the page (#id)`);
+    else result.links.push([bare.slice(1), line]);
   };
 
   const registerItem = (tag: string, classes: Set<string>, values: Map<string, string>): void => {
@@ -225,10 +243,17 @@ export function parseFragment(html: string, nLines: number): Fragment {
   };
 
   const startTag = (tag: string, attrs: Array<[string, string]>): void => {
-    if (tag in FORBIDDEN_TAGS) error(`<${tag}> is not allowed: ${FORBIDDEN_TAGS[tag]}`);
     const values = new Map<string, string>();
     for (const [name, value] of attrs) {
+      if (values.has(name)) {
+        error(`duplicate attribute ${name}= on <${tag}>`);
+        continue;
+      }
       values.set(name, value);
+      if (!attrAllowed(tag, name)) {
+        badAttr(tag, name, value);
+        continue;
+      }
       checkAttr(tag, name, value);
     }
     const id = values.get("id");
@@ -254,50 +279,48 @@ export function parseFragment(html: string, nLines: number): Fragment {
     }
   };
 
-  const ATTR = /([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/y;
   let i = 0;
   let textStart = 0;
-  let foreign = 0; // depth inside <svg>/<math>, where <style> is not raw text
   const flushText = (end: number): void => {
     if (end > textStart) result.text.push(decodeEntities(html.slice(textStart, end)));
+  };
+  const OPEN = /<([a-zA-Z][a-zA-Z0-9]*)/y;
+  const CLOSE = /<\/([a-zA-Z][a-zA-Z0-9]*)\s*>/y;
+  const ATTR = /([a-zA-Z][a-zA-Z0-9-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/y;
+  const skipTag = (from: number): number => {
+    const close = html.indexOf(">", from);
+    return close < 0 ? html.length : close + 1;
   };
   while (i < html.length) {
     const lt = html.indexOf("<", i);
     if (lt < 0) break;
     line = lineAt(lt);
-    if (html.startsWith("<!--", lt)) {
-      flushText(lt);
-      if (html.startsWith("<!-->", lt) || html.startsWith("<!--->", lt)) error("abrupt comment is not allowed");
-      const close = html.indexOf("-->", lt + 4);
-      if (html.slice(lt + 4, close < 0 ? html.length : close).includes("--!>")) error("comment closed by --!> is not allowed");
-      i = textStart = close < 0 ? html.length : close + 3;
-      continue;
-    }
-    if (html.startsWith("<![CDATA[", lt)) error("CDATA sections are not allowed");
-    if (html[lt + 1] === "!" || html[lt + 1] === "?") {
-      flushText(lt);
-      const close = html.indexOf(">", lt);
-      i = textStart = close < 0 ? html.length : close + 1;
-      continue;
-    }
-    const end = /^<\/([a-zA-Z][^\s\/>]*)[^>]*>/.exec(html.slice(lt));
+    flushText(lt);
+    CLOSE.lastIndex = lt;
+    const end = CLOSE.exec(html);
     if (end) {
-      flushText(lt);
-      if (end[1]!.toLowerCase() === "svg" || end[1]!.toLowerCase() === "math") foreign = Math.max(0, foreign - 1);
+      const name = end[1]!.toLowerCase();
+      if (!ALLOWED_TAGS.has(name)) error(`</${name}> is not an allowed tag`);
       i = textStart = lt + end[0].length;
       continue;
     }
-    const open = /^<([a-zA-Z][^\s\/>]*)/.exec(html.slice(lt));
+    OPEN.lastIndex = lt;
+    const open = OPEN.exec(html);
     if (!open) {
-      i = lt + 1; // a bare "<" is text
+      error(html.startsWith("<!--", lt) ? "HTML comments are not allowed" : html.startsWith("<![CDATA[", lt) ? "CDATA sections are not allowed" : html.startsWith("<!", lt) ? "doctypes and declarations are not allowed" : "a '<' in text must be written &lt;");
+      i = textStart = html.startsWith("<!", lt) || html.startsWith("<?", lt) || html.startsWith("</", lt) ? skipTag(lt) : lt + 1;
       continue;
     }
-    flushText(lt);
     const tag = open[1]!.toLowerCase();
     let j = lt + open[0].length;
     const attrs: Array<[string, string]> = [];
-    while (j < html.length) {
-      while (j < html.length && /\s/.test(html[j]!)) j++;
+    let ok = true;
+    while (true) {
+      const ws = /\s*/y;
+      ws.lastIndex = j;
+      ws.exec(html);
+      const hadSpace = ws.lastIndex > j;
+      j = ws.lastIndex;
       if (html[j] === ">") {
         j++;
         break;
@@ -306,32 +329,29 @@ export function parseFragment(html: string, nLines: number): Fragment {
         j += 2;
         break;
       }
-      if (html[j] === "/") {
-        j++;
-        continue;
-      }
       ATTR.lastIndex = j;
-      const m = ATTR.exec(html);
+      const m = hadSpace ? ATTR.exec(html) : null;
       if (!m) {
-        j++;
-        continue;
+        error(`malformed <${tag}> tag`);
+        j = skipTag(j);
+        ok = false;
+        break;
       }
       attrs.push([m[1]!.toLowerCase(), decodeEntities(m[2] ?? m[3] ?? m[4] ?? "")]);
       j = ATTR.lastIndex;
     }
-    startTag(tag, attrs);
-    if (foreign > 0 && tag === "style") error("<style> inside <svg> or <math> is not allowed");
-    if ((tag === "svg" || tag === "math") && !html.startsWith("/>", j - 2)) foreign++;
     i = textStart = j;
-    if (RAW_TEXT_TAGS.has(tag)) {
-      const close = html.toLowerCase().indexOf(`</${tag}`, j);
-      const body = html.slice(j, close < 0 ? html.length : close);
-      if (tag === "style" && CSS_EXTERNAL.test(body)) {
-        line = lineAt(j);
-        error("<style> references an external resource");
+    if (!ok) continue;
+    if (!ALLOWED_TAGS.has(tag)) {
+      error(`<${tag}> is not allowed${FORBIDDEN_TAGS[tag] ? `: ${FORBIDDEN_TAGS[tag]}` : ""}`);
+      for (const [name, value] of attrs) attrAllowed(tag, name) || badAttr(tag, name, value);
+      if (tag === "style") {
+        const body = html.slice(j, Math.max(j, html.toLowerCase().indexOf("</style", j) < 0 ? html.length : html.toLowerCase().indexOf("</style", j)));
+        if (CSS_EXTERNAL.test(body)) error("<style> references an external resource");
       }
-      i = textStart = close < 0 ? html.length : close;
+      continue;
     }
+    startTag(tag, attrs);
   }
   flushText(html.length);
   return result;
@@ -472,8 +492,8 @@ function stamp(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-function displayPath(path: string): string {
-  const rel = relative(process.cwd(), path);
+function displayPath(rootReal: string, path: string): string {
+  const rel = relative(rootReal, realpathSync(path));
   return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : path;
 }
 
@@ -547,7 +567,7 @@ export function buildDocReviewPage(opts: BuildOptions): BuildResult {
   const pageTitle = opts.title || firstH1 || parse(source).name;
   const digest = createHash("sha256").update(raw).digest("hex").slice(0, 12);
   const slug = slugify(parse(source).name);
-  const shownPath = displayPath(source);
+  const shownPath = displayPath(rootReal, source);
   const minutes = Math.max(1, Math.round((text.match(/[\p{L}\p{N}_]+/gu)?.length ?? 0) / WORDS_PER_MINUTE));
   const modified = stamp(statSync(source).mtime);
   const generated = stamp(opts.now ?? new Date());
@@ -572,7 +592,11 @@ export function buildDocReviewPage(opts: BuildOptions): BuildResult {
   }
   const page = template.replace(TEMPLATE_TOKEN, (_whole, key: string) => values[key]!);
 
-  const out = join(docReviewPagesDir(resolve(opts.projectRoot)), `${slugify(relative(resolve(opts.projectRoot), resolve(source)))}.html`);
+  const out = join(docReviewPagesDir(resolve(opts.projectRoot)), `${slugify(relative(rootReal, realpathSync(source)))}.html`);
+  let anc = dirname(out);
+  while (!existsSync(anc) && dirname(anc) !== anc) anc = dirname(anc);
+  const ancRel = relative(rootReal, realpathSync(anc));
+  if (ancRel.startsWith("..") || isAbsolute(ancRel)) return fail(`page directory ${dirname(out)} resolves outside the project root`);
   mkdirSync(dirname(out), { recursive: true });
   const dirRel = relative(rootReal, realpathSync(dirname(out)));
   if (dirRel.startsWith("..") || isAbsolute(dirRel)) return fail(`page directory ${dirname(out)} resolves outside the project root`);
@@ -599,8 +623,31 @@ export function buildDocReviewPage(opts: BuildOptions): BuildResult {
   return { errors: [], warnings, summary, outPath: out };
 }
 
+function switchRefusal(projectRoot: string): string | null {
+  if (loadProjectSection(projectRoot, "doc_review")?.enabled === true) return null;
+  return nfr10Message(
+    "Refusing: doc review is switched off: `doc_review.enabled` is not `true`.",
+    "set `doc_review.enabled: true` under a `doc_review:` section in specs/settings.yaml, then run again.",
+    "helper=doc_review_page, phase=switch-check",
+  );
+}
+
+function sameFile(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === b;
+  } catch {
+    return false;
+  }
+}
+
 /** Round 2 gate: the path is inside the project, a page records it, and the file still has the reviewed sha. */
 export function checkApplyTarget(projectRoot: string, path: string, sha: string): { ok: boolean; reason: string } {
+  try {
+    const off = switchRefusal(projectRoot);
+    if (off !== null) return { ok: false, reason: off };
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+  }
   const root = resolve(projectRoot);
   const abs = resolve(root, path);
   const rel = relative(root, abs);
@@ -613,7 +660,9 @@ export function checkApplyTarget(projectRoot: string, path: string, sha: string)
   } catch {
     return { ok: false, reason: `${path} does not exist` };
   }
-  const page = join(docReviewPagesDir(root), `${slugify(rel)}.html`);
+  const rootReal = realpathSync(root);
+  const realBase = relative(rootReal, real);
+  const page = join(docReviewPagesDir(root), `${slugify(realBase)}.html`);
   let recorded: unknown = null;
   try {
     const m = /<script id="rv-data" type="application\/json">(.*?)<\/script>/s.exec(readFileSync(page, "utf-8"));
@@ -621,7 +670,7 @@ export function checkApplyTarget(projectRoot: string, path: string, sha: string)
   } catch {
     // no readable page
   }
-  if (typeof recorded !== "string" || resolve(root, recorded) !== abs) return { ok: false, reason: `no page records ${rel}` };
+  if (typeof recorded !== "string" || !sameFile(resolve(root, recorded), real)) return { ok: false, reason: `no page records ${rel}` };
   const current = createHash("sha256").update(readFileSync(real)).digest("hex").slice(0, 12);
   if (current !== sha) return { ok: false, reason: `sha mismatch: the file is ${current}, the review was of ${sha}` };
   return { ok: true, reason: "" };
@@ -649,6 +698,16 @@ export function main(argv: readonly string[], write: (s: string) => void = (s) =
     if (argv.length !== 4) {
       write("usage: bun run doc_review_page.ts apply-target <projectRoot> <path> <sha>\n");
       return 2;
+    }
+    try {
+      const off = switchRefusal(argv[1]!);
+      if (off !== null) {
+        write(off + "\n");
+        return 1;
+      }
+    } catch (e) {
+      write(`${e instanceof Error ? e.message : String(e)}\n`);
+      return 1;
     }
     const r = checkApplyTarget(argv[1]!, argv[2]!, argv[3]!);
     write(r.ok ? "apply-target: ok\n" : `refused: ${r.reason}\n`);
@@ -692,14 +751,9 @@ export function main(argv: readonly string[], write: (s: string) => void = (s) =
     return 2;
   }
   try {
-    if (loadProjectSection(projectRoot, "doc_review")?.enabled !== true) {
-      write(
-        nfr10Message(
-          "Refusing: doc review is switched off: `doc_review.enabled` is not `true`.",
-          "set `doc_review.enabled: true` under a `doc_review:` section in specs/settings.yaml, then run again.",
-          "helper=doc_review_page, phase=switch-check",
-        ) + "\n",
-      );
+    const off = switchRefusal(projectRoot);
+    if (off !== null) {
+      write(off + "\n");
       return 1;
     }
   } catch (e) {

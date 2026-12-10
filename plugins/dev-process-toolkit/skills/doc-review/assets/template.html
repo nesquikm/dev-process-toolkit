@@ -2,7 +2,7 @@
 <html lang="__RV_LANG__">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-UQ0eo8h5WNPUj1K3c7KJLj8cUIsgo6Sf/j/C3unWPo0='; style-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-a8whM/dyOkTe2G/OEs0g1nWNGnzUCj1exGGv6XtXrzs='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__RV_TITLE__ · review</title>
 <style>
@@ -455,25 +455,26 @@ __RV_CONTENT__
   });
 
   // Export.
+  function flat(v) { return String(v).replace(/[\r\n]+/g, " "); }
   function indent(text) { return String(text).trim().replace(/\n/g, "\n  "); }
   function ref(item) {
-    var parts = [item.id];
-    if (item.isAid) parts.push("reviewer aid: " + [item.node.getAttribute("data-sev"), item.node.getAttribute("data-kind")].filter(Boolean).join(" "));
+    var parts = [flat(item.id)];
+    if (item.isAid) parts.push("reviewer aid: " + [item.node.getAttribute("data-sev"), item.node.getAttribute("data-kind")].filter(Boolean).map(flat).join(" "));
     parts.push(anchorText(item.ranges));
     return "[" + parts.join(" · ") + "]";
   }
   function line(item, fallback) {
     var c = squash(st(item).comment) ? indent(st(item).comment) : fallback;
-    var subject = item.isAid ? "\"" + item.text.slice(0, 300) + "\"" : item.label;
+    var subject = item.isAid ? "\"" + flat(item.text.slice(0, 300)) + "\"" : flat(item.label);
     return "- " + ref(item) + " " + subject + " — " + c;
   }
-  function ids(list) { return list.length ? list.map(function (i) { return i.id; }).join(", ") : "none"; }
+  function ids(list) { return list.length ? list.map(function (i) { return flat(i.id); }).join(", ") : "none"; }
   function buildExport() {
     var by = function (status, aid) {
       return items.filter(function (i) { return st(i).status === status && (aid === undefined || i.isAid === aid); });
     };
     var out = [
-      "Apply this review to " + D.path + " (sha " + D.hash + "). Edit the source document only.",
+      "Apply this review to " + flat(D.path) + " (sha " + flat(D.hash) + "). Edit the source document only.",
       "First answer every item under Questions in chat; do not edit what a question touches until I reply.",
       "Then apply every item under Change. Leave items marked OK and dismissed reviewer aids untouched.",
       "Reply with one line per item: what you changed.",
