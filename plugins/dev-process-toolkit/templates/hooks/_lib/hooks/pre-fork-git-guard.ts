@@ -42,16 +42,8 @@ export function dptAgentNames(root: string = PLUGIN_ROOT): Set<string> {
  */
 const VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"]);
 
-/** Subcommands that rewrite the working tree or index. */
-const MUTATING = new Set(["stash", "reset", "checkout", "switch", "restore", "clean"]);
-
-/**
- * Subcommands that stash the tree first when an autostash is on. Git turns it
- * on from many channels (git config, `-c`, `--config-env`, `GIT_CONFIG_*`, an
- * abbreviated `--autost`, any boolean spelling), and `--no-autostash` on the
- * command line overrides them all. So a fork may run these only with it.
- */
-const AUTOSTASHING = new Set(["pull", "rebase", "merge"]);
+/** Subcommands that rewrite the working tree or index (pull, rebase and merge may also autostash it). */
+const MUTATING = new Set(["stash", "reset", "checkout", "switch", "restore", "clean", "pull", "rebase", "merge"]);
 
 /**
  * The git subcommand after git's global options, and its remaining words.
@@ -84,15 +76,6 @@ function refusal(inv: ShellInvocation): string | null {
   if (!argv0Is(argv0, "git")) return null;
   const { sub, rest } = gitSubcommand(inv.argv);
   if (sub === undefined) return null;
-  // Under an autostash these stash the tree first: the dpt#157 failure under another name.
-  if (AUTOSTASHING.has(sub)) {
-    const end = rest.indexOf("--");
-    const options = end < 0 ? rest : rest.slice(0, end);
-    // The last autostash word wins in git, abbreviations included (`--autost`), so `--no-autostash` must be it.
-    const last = options.filter((w) => w.startsWith("--auto") || w.startsWith("--no-auto")).at(-1);
-    if (last === "--no-autostash") return null;
-    return `\`git ${sub}\` without \`--no-autostash\` may autostash the shared working tree`;
-  }
   if (!MUTATING.has(sub)) return null;
   if (sub === "stash" && (rest[0] === "list" || rest[0] === "show")) return null;
   return `\`git ${sub}\` rewrites the shared working tree`;
@@ -269,8 +252,7 @@ const BOUNDED_RUN = join(PLUGIN_ROOT, "adapters", "_shared", "bin", "bounded-run
 
 const GIT_REMEDY =
   "read an old version with `git show <rev>:<path>`, or check it out into a temporary worktree outside the checkout " +
-  "(`git worktree add <dir outside the checkout> <rev>`); never stash, reset, checkout, switch, restore or clean in a fork, " +
-  "and never pull, rebase or merge without `--no-autostash` on the command line.";
+  "(`git worktree add <dir outside the checkout> <rev>`); never stash, reset, checkout, switch, restore, clean, pull, rebase or merge in a fork.";
 
 if (import.meta.main) {
   const payload = parseHookPayload(await Bun.stdin.text());

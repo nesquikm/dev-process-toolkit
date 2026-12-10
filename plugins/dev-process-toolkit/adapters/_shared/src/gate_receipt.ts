@@ -141,13 +141,17 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
       const physical = existingDirRealpath(cdDir);
       if (physical !== null) module = resolve(physical, module);
     }
+    // STE-937: a relative door behind a `cd` into some other variable cannot be resolved, but it is named for the variable.
+    if (!module.startsWith("/") && cdDir === null && /^\s*cd\s+(?!')\S*\$/.test(command.slice(0, Math.max(0, command.indexOf("&&"))))
+      && module.split("/").pop() === "gate_receipt.ts") return "variable";
     if (!module.startsWith("/") || realpathOr(module) !== OWN_FRONT_DOOR) continue;
     // STE-909: `cd ${CLAUDE_PLUGIN_ROOT} && …` is named for its variable, not its `&&`.
     if (rootCd !== null) return "variable";
     if (cd !== null) {
       const problem = cdDirProblem(cd.dir);
       if (problem !== null) return problem;
-      const construct = nonPlainConstruct(rest);
+      // STE-937: a `$PWD` target behind a literal `cd` is the accepted form; read past it.
+      const construct = nonPlainConstruct(rest.replace(/(^|\s)(?:"\$(?:\{PWD\}|PWD)"|\$(?:\{PWD\}|PWD))(?=$|[\s;&|)])/g, "$1x"));
       if (construct !== null) return construct;
       // Only what the bare grammar tolerates is left here (nonPlainConstruct(rest) is null), and
       // the cd form refuses it: a line break, then the plugin-root variable.
@@ -334,6 +338,15 @@ export function receiptTargetRoots(command: string, cwd?: string): Set<string> |
     if (root !== null) roots.add(root);
   }
   return roots;
+}
+
+/** STE-937 — true when the command's front-door calls all target a `$` variable other than `$PWD`. */
+function targetsOnlyVariable(command: string, cwd?: string): boolean {
+  const calls = frontDoorCalls(command, cwd);
+  return (
+    calls.length > 0 &&
+    calls.every((c) => c.target !== undefined && c.target.includes("$") && c.target !== "$PWD" && c.target !== "${PWD}")
+  );
 }
 
 /**
@@ -1256,6 +1269,7 @@ export type GateEvidenceReason =
   | "announcement-unreadable"
   | "announcement-foreign-store"
   | "announcement-unbound"
+  | "announcement-variable-target"
   | "run-announced-many"
   | "run-announced-none"
   | "nothing-announced"
@@ -1475,7 +1489,7 @@ function announcedRoot(path: string, sessionId: string): string | null {
  * bare `continue`s, so the only trace a drop left was the output being shorter
  * than the input, and the caller had nothing to read but `announced.length`.
  */
-type AnnouncementDrop = "tampered" | "unreadable" | "foreign-store" | "unbound";
+type AnnouncementDrop = "tampered" | "unreadable" | "foreign-store" | "unbound" | "unbound-variable";
 
 /** What `announcedRoots` measured: what survived, and why the rest did not. */
 interface AnnouncedReading {
@@ -1523,7 +1537,8 @@ function announcedRoots(
     // STE-926: a line in the result of a non-plain command may have been printed beside the call.
     const bound = a.command === undefined ? null : receiptTargetRoots(a.command, a.cwd);
     if (bound !== null && !bound.has(root)) {
-      dropped.push({ drop: "unbound", line: a.line, path: a.path });
+      const drop = a.command !== undefined && targetsOnlyVariable(a.command, a.cwd) ? "unbound-variable" : "unbound";
+      dropped.push({ drop, line: a.line, path: a.path });
       continue;
     }
     kept.push({ root, line: a.line, digest: a.digest, path: resolve(a.path) });
@@ -1886,6 +1901,7 @@ export function gateReceiptEvidence(
   if (drops.has("unreadable")) return miss("announcement-unreadable", countOf("unreadable"));
   if (drops.has("foreign-store")) return miss("announcement-foreign-store", countOf("foreign-store"));
   if (drops.has("unbound")) return miss("announcement-unbound", countOf("unbound"));
+  if (drops.has("unbound-variable")) return miss("announcement-variable-target", countOf("unbound-variable"));
   // No announcement reached the filter at all. Upstream, a result read as a
   // front-door run that did not carry exactly one line announced nothing — and
   // that is not the same session as one where no command was read as a run.
@@ -2176,6 +2192,15 @@ const MISS_PROSE: Readonly<
       : `the only receipt a run in this session announced names a checkout that ` +
         `no front-door call in its command targets, so that line was printed ` +
         `beside the call rather than by it, ${NOTHING_SHOWS}`) +
+    ` A front-door call in a Bash call of its own, with a literal checkout path, is always read.`,
+
+  // STE-937 — the only front-door call targets a `$` variable: its value cannot
+  // be read, so the announced line is not bound to the call.
+  "announcement-variable-target": (w) =>
+    UNVOUCHED(w) +
+    ((w.dropCount ?? 1) > 1
+      ? `${w.dropCount} receipts runs in this session announced name a checkout, and the only front-door call in each command targets a \`$\` variable, whose value is not read, ${NOTHING_SHOWS}`
+      : `the only receipt a run in this session announced names a checkout, and the only front-door call in its command targets a \`$\` variable, whose value is not read, ${NOTHING_SHOWS}`) +
     ` A front-door call in a Bash call of its own, with a literal checkout path, is always read.`,
 
   // A command WAS read as a front-door run; its result carried several
