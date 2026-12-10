@@ -25,8 +25,12 @@ function defectBase(): string {
 
 // An AC id names one directory under the base: a letter or digit first, then letters, digits, `.`,
 // `_` or `-`, and never `..`. So `.`, `..`, a path and an option-looking word are all refused.
+function isAcId(acId: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(acId) && !acId.includes("..");
+}
+
 function checkAcId(acId: string): void {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(acId) || acId.includes("..")) throw new Error(`invalid AC id: ${JSON.stringify(acId)}`);
+  if (!isAcId(acId)) throw new Error(`invalid AC id: ${JSON.stringify(acId)}`);
 }
 
 export function cleanAc(acId: string): void {
@@ -45,7 +49,10 @@ export function defectCheckPaths(acId: string, file: string): { backup: string; 
   // the common git dir, wherever they live (review r3 of dpt#207).
   const within = (dir: string) => abs === dir || abs.startsWith(`${dir}/`);
   const gitDirs = [git(["rev-parse", "--absolute-git-dir"]), git(["rev-parse", "--path-format=absolute", "--git-common-dir"])].map(real);
-  if (rel === ".git" || rel.startsWith(`.git/`) || gitDirs.some(within)) throw new Error(`file inside the git dir: ${file}`);
+  // Any `.git` segment, in any letter case, is git's own state: a nested repository's `n/.git/...`
+  // or a submodule's `m/.git` gitfile as much as the top-level one (review r4 of dpt#207).
+  const gitSegment = rel.split(/[\\/]/).some((seg) => seg.toLowerCase() === ".git");
+  if (gitSegment || gitDirs.some(within)) throw new Error(`file inside a git dir: ${file}`);
   const base = join(defectBase(), acId, rel);
   return { backup: `${base}.bak`, plant1: `${base}.plant1`, plant2: `${base}.plant2` };
 }
@@ -76,6 +83,12 @@ export function sweep(acId?: string): number {
   let kept = 0;
   for (const ac of readdirSync(base).sort()) {
     if (acId !== undefined && ac !== acId) continue;
+    // A name no AC id can have was not written by this helper: name it, leave it, and keep it out
+    // of the exit code, so it cannot turn every later sweep into exit 4 (review r4 of dpt#207).
+    if (!isAcId(ac)) {
+      console.log(`skipped ${ac} (not an AC directory)`);
+      continue;
+    }
     const dir = join(base, ac);
     let found: string[];
     try {

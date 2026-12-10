@@ -459,3 +459,48 @@ describe("AC-STE-939.1 path refuses anything inside the git dir (review r3)", ()
     expect(run(repo, ["path", "AC-1.1", ".gitignore"]).code).toBe(0);
   });
 });
+
+// Review r4 of dpt#207 (follow-up B): the git-dir refusal covered only the top-level `.git`, so a
+// nested repository's `n/.git/config` and a submodule's `m/.git` gitfile still got backup paths.
+describe("AC-STE-939.1 path refuses any path with a .git segment (review r4)", () => {
+  for (const bad of ["n/.git/config", "m/.git", "N/.GIT/config", "deep/a/.Git/HEAD"]) {
+    test(`${bad} is refused`, () => {
+      const { repo } = mkRepo();
+      put(join(repo, bad), "x\n");
+      const r = run(repo, ["path", "AC-1.1", bad]);
+      expect(r.code, r.out).toBe(2);
+      expect(r.err).toContain("Refusing:");
+    });
+  }
+  for (const ok of ["src/.gitkeep", "src/a.git", "docs/.github/x.yml"]) {
+    test(`${ok} is still accepted`, () => {
+      const { repo } = mkRepo();
+      put(join(repo, ok), "x\n");
+      expect(run(repo, ["path", "AC-1.1", ok]).code).toBe(0);
+    });
+  }
+});
+
+// Review r4 of dpt#207 (follow-up C): an entry in the base whose name is not AC-shaped (a dangling
+// "-junk" link, say) was kept on every run, so every sweep exited 4, and `clean` refused its name.
+// Such an entry is not one of ours: the sweep names it as skipped and it does not move the exit code.
+describe("AC-STE-939.2 an entry that is not AC-shaped is skipped, not kept (review r4)", () => {
+  test("a dangling '-junk' link is reported as skipped and the sweep exits 0", () => {
+    const { repo, gitDir } = mkRepo();
+    mkdirSync(join(gitDir, "dpt-defect-check"), { recursive: true });
+    symlinkSync(join(gitDir, "no-such-dir"), join(gitDir, "dpt-defect-check", "-junk"));
+    const r = run(repo, ["sweep"]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("skipped -junk (not an AC directory)");
+    expect(r.out).not.toContain("kept");
+  });
+
+  test("a dangling AC-shaped link is still kept, and `clean` removes it", () => {
+    const { repo, gitDir } = mkRepo();
+    mkdirSync(join(gitDir, "dpt-defect-check"), { recursive: true });
+    symlinkSync(join(gitDir, "no-such-dir"), join(gitDir, "dpt-defect-check", "AC-0.1"));
+    expect(run(repo, ["sweep"]).code).toBe(4);
+    expect(run(repo, ["clean", "AC-0.1"]).code).toBe(0);
+    expect(run(repo, ["sweep"]).code).toBe(0);
+  });
+});
