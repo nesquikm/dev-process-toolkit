@@ -273,7 +273,7 @@ describe("AC-STE-900.3 — the branching section is registered", () => {
   test("AC-STE-900.3: `get nosuch` lists ..., video, branching, optimizations.", () => {
     const r = run([SETTINGS_MODULE, "get", "nosuch", noneTree()]);
     expect(r.code).toBe(1);
-    expect(r.stderr).toContain("get one of: task_tracking, verification, docs, orchestration, tracking, close_out, retro, release, video, branching, optimizations.");
+    expect(r.stderr).toContain("get one of: task_tracking, verification, docs, orchestration, tracking, close_out, retro, doc_review, release, video, branching, optimizations."); // Amended by AC-STE-935.25 (M_0351b8): doc_review joins TOP_KEYS immediately after retro.
   });
 });
 

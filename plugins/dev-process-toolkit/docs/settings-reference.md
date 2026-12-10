@@ -151,7 +151,7 @@ Optional key, not written by `/setup`: `docs.changelog_unversioned` (default `fa
 
 | Key | Type | Default | Replaces |
 | --- | --- | --- | --- |
-| `doc_review.enabled` | boolean | `false` | new (STE-935), no legacy home; absent means off. The switch for the `/doc-review` skill; the key set is closed |
+| `doc_review.enabled` | boolean | `false` | new, no legacy home; absent means off. The switch for the `/doc-review` skill; the key set is closed |
 
 ### `branching`
 
