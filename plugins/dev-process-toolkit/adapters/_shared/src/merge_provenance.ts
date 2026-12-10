@@ -58,6 +58,27 @@ async function stagedDiffersFrom(repoRoot: string, rev: string): Promise<Set<str
   return out === null ? null : new Set(out.split("\0").filter(Boolean));
 }
 
+/** Every staged path read without rename detection (a rename is a deletion plus an addition); null on a git failure. */
+export async function stagedPathsNoRenames(repoRoot: string): Promise<string[] | null> {
+  const out = await git(["diff", "--cached", "--name-only", "--no-renames", "-z"], repoRoot);
+  return out === null ? null : out.split("\0").filter(Boolean);
+}
+
+/**
+ * The paths that keep the working tree from matching the index: unstaged
+ * changes and untracked files git does not ignore, in git's order. These are
+ * what make a gate receipt record `index_matches_worktree: false`. `null`
+ * when git fails.
+ */
+export async function worktreeDivergence(repoRoot: string): Promise<string[] | null> {
+  const out = await git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], repoRoot);
+  if (out === null) return null;
+  return out
+    .split("\0")
+    .filter((entry) => entry.length > 3 && entry[1] !== " ")
+    .map((entry) => entry.slice(3));
+}
+
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /**
@@ -197,4 +218,48 @@ export async function uncoveredOperation(
   if (files.length !== markers.length) return null;
   const i = files.findIndex((f) => existsSync(absoluteGitPath(repoRoot, f)));
   return i === -1 ? null : markers[i]![1];
+}
+
+export type MergeClass = "incoming" | "auto" | "conflict-resolved" | "merge-adaptation";
+
+/** STE-934 — `git write-tree` of the index; null on a git failure (an unmerged index included). */
+export async function stagedTree(repoRoot: string): Promise<string | null> {
+  const out = await git(["write-tree"], repoRoot);
+  const tree = out?.trim() ?? "";
+  return SHA_RE.test(tree) ? tree : null;
+}
+
+/**
+ * STE-934 — the class of each of `paths` during a merge with exactly one
+ * MERGE_HEAD, computed from git alone; null when there is no such merge or any
+ * git call failed. `conflict-resolved` is exactly the set
+ * `git merge-tree --write-tree --name-only HEAD MERGE_HEAD` reports conflicted.
+ */
+export async function mergeDoorClasses(repoRoot: string, paths: string[]): Promise<Map<string, MergeClass> | null> {
+  const state = await mergeState(repoRoot);
+  if (state === null || state.rebase || state.heads.length !== 1) return null;
+  const head = state.heads[0]!;
+  const r = await gitRun(["merge-tree", "--write-tree", "--name-only", "HEAD", head], repoRoot);
+  if (r === null || (r.code !== 0 && r.code !== 1)) return null;
+  const lines = r.out.split("\n");
+  const tree = lines[0]?.trim() ?? "";
+  if (!SHA_RE.test(tree)) return null;
+  const conflicted = new Set<string>();
+  if (r.code === 1) {
+    for (const l of lines.slice(1)) {
+      if (l === "") break;
+      conflicted.add(l);
+    }
+  }
+  const fromHead = await stagedDiffersFrom(repoRoot, head);
+  const fromTree = await stagedDiffersFrom(repoRoot, tree);
+  if (fromHead === null || fromTree === null) return null;
+  const out = new Map<string, MergeClass>();
+  for (const p of paths) {
+    out.set(
+      p,
+      conflicted.has(p) ? "conflict-resolved" : !fromHead.has(p) ? "incoming" : !fromTree.has(p) ? "auto" : "merge-adaptation",
+    );
+  }
+  return out;
 }

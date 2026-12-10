@@ -34,9 +34,13 @@
 
 import {
   emitNFR10,
+  findRedBeforeProof,
+  findSkillToolUse,
   harnessAbsent,
   parseHookPayload,
+  relayedAnnouncements,
   requireTddEvidence,
+  uncoveredByClaim,
 } from "../session.ts";
 import {
   buildLayoutPredicates,
@@ -46,10 +50,16 @@ import {
 } from "../../../../adapters/_shared/src/stack_layout.ts";
 import { resolveCommitTargetFromPayload } from "../../../../adapters/_shared/src/commit_target_repo.ts";
 import {
+  GATE_OUTCOME_KIND,
+  GATE_RECEIPT_KIND,
   checkoutRootOf,
   gateEvidenceTarget,
+  gateSubject,
+  outcomesSwitchOn,
+  sessionReceiptFiles,
 } from "../../../../adapters/_shared/src/gate_receipt.ts";
-import { uncoveredOperation, waivedMergePaths } from "../../../../adapters/_shared/src/merge_provenance.ts";
+import { mergeDoorClasses, stagedPathsNoRenames, stagedTree, uncoveredOperation, waivedMergePaths, worktreeDivergence } from "../../../../adapters/_shared/src/merge_provenance.ts";
+import { receiptDigest } from "../../../../adapters/_shared/src/tracker_receipts.ts";
 import { isSpecPath } from "../../../../adapters/_shared/src/archive_only_change.ts";
 
 // ---------------------------------------------------------------------------
@@ -426,6 +436,141 @@ if (import.meta.main) {
       "nothing to do when this is a merge of shipped work; a file edited by hand during the " +
         "merge still needs /dev-process-toolkit:tdd evidence.",
     );
+  }
+
+  // STE-934 — the merge door: a resolved merge commits on a gate receipt that
+  // names the staged tree. Only while a one-head merge is in progress, and only
+  // when neither of today's doors is open: the door is additive, so it never
+  // refuses a commit that the /tdd run or a red-before proof would let through.
+  const doorRoot = checkoutRootOf(repoRoot) ?? repoRoot;
+  const doorSessionRoot = payload.cwd ? checkoutRootOf(payload.cwd) : null;
+  const todaysDoorOpen = () =>
+    findSkillToolUse("dev-process-toolkit:tdd", payload).found ||
+    findRedBeforeProof(payload, graded, { targetRoot: doorRoot, sessionRoot: doorSessionRoot }).found;
+  if (graded.length > 0 && payload.session_id && !todaysDoorOpen()) {
+    // Production code is what the stack calls source. Docs, a changelog or
+    // config edited outside the conflicts are not guarded here.
+    const { isSource } = predicatesFor(entry!);
+    const plainStaged = await stagedPathsNoRenames(repoRoot);
+    const production = (plainStaged ?? []).filter((p) => isSource(p) && !isTest(p) && !unexempt.includes(p));
+    const all = plainStaged === null ? null : await mergeDoorClasses(repoRoot, [...unexempt, ...production]);
+    const classes = all === null ? null : new Map([...all].filter(([p]) => unexempt.includes(p)));
+    const tree = classes === null ? null : await stagedTree(repoRoot);
+    if (classes !== null && tree !== null) {
+      const root = doorRoot;
+      // Only a receipt whose digest a gate-check front-door run announced,
+      // after a gate-check Skill call, counts: read by the same reader the
+      // sibling gate-check hook trusts (`relayedAnnouncements`), so an echo, a
+      // hand-written receipt file or another gate's run opens no door. An
+      // unreadable transcript announces nothing.
+      const relayed = payload.transcript_path
+        ? relayedAnnouncements(
+            "dev-process-toolkit:gate-check",
+            payload.transcript_path,
+            gateEvidenceTarget("dev-process-toolkit:gate-check", payload.session_id, { roots: [root], sessionRoot: doorSessionRoot }),
+          )
+        : null;
+      const announced = new Set<string>((relayed ?? []).map((a) => a.digest));
+      let opened = false;
+      let otherTree: string | null = null;
+      let outcomesRecorded = false;
+      let unpassed = false;
+      // A receipt naming the staged tree but minted while the working tree
+      // differed from the index (unstaged changes or untracked files): the
+      // tree is not stale, so it gets its own refusal, not the stale-tree one.
+      let mintedDirty = false;
+      try {
+        const outcomesOn = await outcomesSwitchOn(root);
+        const stored = sessionReceiptFiles(root, payload.session_id);
+        const passed = new Set(
+          stored.filter((s) => s.record.kind === GATE_OUTCOME_KIND && s.record.decision === "pass").map((s) => s.record.evidence?.run),
+        );
+        for (const s of stored) {
+          const r = s.record;
+          const ev = r.evidence as { tree?: unknown; index_matches_worktree?: unknown } | null;
+          if (r.kind !== GATE_RECEIPT_KIND || r.subject !== gateSubject("gate-check")) continue;
+          if (!announced.has(receiptDigest(s.bytes))) continue;
+          if (ev?.tree === tree && ev?.index_matches_worktree === true) {
+            if (!outcomesOn || passed.has(receiptDigest(s.bytes))) opened = true;
+            else unpassed = true;
+          } else if (ev?.tree === tree) mintedDirty = true;
+          else if (typeof ev?.tree === "string") otherTree = ev.tree;
+        }
+        outcomesRecorded = outcomesOn;
+      } catch {
+        opened = false;
+      }
+      if (!opened && mintedDirty) {
+        const stray = (await worktreeDivergence(root)) ?? [];
+        const shown = stray.slice(0, 5).join(", ");
+        const listed = stray.length === 0
+          ? ""
+          : `: ${shown}${stray.length > 5 ? `, and ${stray.length - 5} more` : ""}`;
+        emitNFR10(
+          "Refusing",
+          `the gate receipt for the staged tree ${tree} was minted while the working tree had unstaged changes or untracked files${listed}.`,
+          "stage, ignore or remove them, then run /dev-process-toolkit:gate-check again.",
+          "dev-process-toolkit:tdd",
+          "pre-commit-tdd-orchestrator",
+        );
+        process.exit(2);
+      }
+      if (!opened && otherTree !== null) {
+        emitNFR10(
+          "Refusing",
+          `the staged tree ${tree} is not the tree ${otherTree} the gate receipt vouches for; something was staged after the gate ran.`,
+          "re-stage the receipt's tree, or run /dev-process-toolkit:gate-check again on the staged tree.",
+          "dev-process-toolkit:tdd",
+          "pre-commit-tdd-orchestrator",
+        );
+        process.exit(2);
+      }
+      if (!opened && outcomesRecorded && unpassed) {
+        emitNFR10(
+          "Refusing",
+          "the gate receipt for the staged tree has no passing outcome recorded.",
+          "run /dev-process-toolkit:gate-check on the staged tree until it passes and record the pass.",
+          "dev-process-toolkit:tdd",
+          "pre-commit-tdd-orchestrator",
+        );
+        process.exit(2);
+      }
+      if (opened) {
+        const smuggled = production.filter((p) => all!.get(p) === "merge-adaptation");
+        if (smuggled.length > 0) {
+          emitNFR10(
+            "Refusing",
+            `${smuggled.join(", ")} differs from both sides of the merge and from git's merge result, and it is outside the conflicted set.`,
+            "restore the path to git's merge result, or commit the production change outside the merge.",
+            "dev-process-toolkit:tdd",
+            "pre-commit-tdd-orchestrator",
+          );
+          process.exit(2);
+        }
+        const adapted = [...classes].filter(([, c]) => c === "merge-adaptation").map(([p]) => p);
+        const unclaimed = uncoveredByClaim(
+          payload,
+          adapted,
+          "dpt-merge-red:",
+          { targetRoot: root, sessionRoot: doorSessionRoot },
+        );
+        if (unclaimed.length > 0) {
+          emitNFR10(
+            "Refusing",
+            `${unclaimed.join(", ")} was adapted by hand during the merge and no in-scope dpt-merge-red: claim covers it.`,
+            "run the test as git merged it, before your edit, and see it red; then record `dpt-merge-red: repo=<checkout root> <path>` in the session.",
+            "dev-process-toolkit:tdd",
+            "pre-commit-tdd-orchestrator",
+          );
+          process.exit(2);
+        }
+        process.stderr.write([...classes].map(([p, c]) => `  ${p}: ${c}\n`).join(""));
+        remind(
+          `the /tdd guard let this merge commit through in ${repoRoot} on a gate receipt for tree ${tree}${outcomesRecorded ? "" : " (the pass was not recorded: tracking.gate_outcomes is off)"}; each graded path is classed above.`,
+          "nothing to do for a merge of shipped work; a hand-made merge can forge this evidence.",
+        );
+      }
+    }
   }
 
   // STE-598 — EITHER door satisfies: the per-FR orchestrator's Skill tool_use,
