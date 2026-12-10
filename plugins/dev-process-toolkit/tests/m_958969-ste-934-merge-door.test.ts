@@ -1132,4 +1132,86 @@ describe("AC-STE-934.11 — the docs say what announces a receipt", () => {
     expect(s).toMatch(/untracked/);
     expect(s).toMatch(/exact path/);
   });
+
+  test("names the dirty-worktree refusal and the hand-run front door's trust", () => {
+    const s = tddHookSection();
+    expect(s).toMatch(/stage, ignore or remove them and run gate-check again/);
+    expect(s).toMatch(/by hand, on a new tree/);
+    expect(s).toMatch(/same trust the gate-check commit hook gives it/);
+  });
+});
+
+describe("AC-STE-934.3 / .8 — a receipt naming the staged tree but minted on a dirty worktree says so", () => {
+  const dirtyRefusal = (r: RunResult, tree: string): void => {
+    expect(r.exitCode, show(r)).toBe(2);
+    expect(r.stderr).toContain("Refusing:");
+    expect(r.stderr).not.toContain("Reminder:");
+    expect(r.stderr).toMatch(/unstaged changes or untracked files/);
+    expect(r.stderr).toMatch(/stage, ignore or remove them, then run \/dev-process-toolkit:gate-check again/);
+    // The tree is not stale: the message must not name one tree as two.
+    expect(r.stderr).not.toContain("is not the tree");
+    expect(r.stderr).not.toContain("re-stage the receipt's tree");
+    expect(count(r.stderr, tree), show(r)).toBeLessThanOrEqual(1);
+  };
+
+  test("[review B4] untracked mergetool backups at mint time: the refusal names the cause and the paths, not a stale tree", async () => {
+    const { dir } = mergeScenario();
+    put(dir, "tests/k.test.ts.orig", "// mergetool backup\n");
+    put(dir, "notes.txt", "scratch\n");
+    const m = mint(dir);
+    const tree = writeTree(dir);
+    expect(m.receipt.evidence.tree).toBe(tree);
+    expect(m.receipt.evidence.index_matches_worktree).toBe(false);
+    const r = await runHook(dir, sessionWith(dir, m));
+    dirtyRefusal(r, tree);
+    expect(r.stderr).toContain("tests/k.test.ts.orig");
+    expect(r.stderr).toContain("notes.txt");
+  }, T);
+
+  test("[review B4] an unstaged change at mint time is named the same way", async () => {
+    const { dir } = mergeScenario();
+    put(dir, "tests/k.test.ts", "// k edited after staging, never staged\n");
+    const m = mint(dir);
+    const tree = writeTree(dir);
+    expect(m.receipt.evidence.tree).toBe(tree);
+    const r = await runHook(dir, sessionWith(dir, m));
+    dirtyRefusal(r, tree);
+    expect(r.stderr).toContain("tests/k.test.ts");
+  }, T);
+
+  test("[review B4] many stray files: the first five are named and the rest are counted", async () => {
+    const { dir } = mergeScenario();
+    for (const i of [1, 2, 3, 4, 5, 6, 7]) put(dir, `stray-${i}.orig`, "x\n");
+    const m = mint(dir);
+    const r = await runHook(dir, sessionWith(dir, m));
+    dirtyRefusal(r, writeTree(dir));
+    const named = [1, 2, 3, 4, 5, 6, 7].filter((i) => r.stderr.includes(`stray-${i}.orig`));
+    expect(named.length, show(r)).toBe(5);
+    expect(r.stderr).toContain("and 2 more");
+  }, T);
+
+  test("[review B4] permit twin — remove the stray files, run gate-check again, and the door opens", async () => {
+    const { dir } = mergeScenario();
+    put(dir, "tests/k.test.ts.orig", "// mergetool backup\n");
+    const dirty = mint(dir);
+    dirtyRefusal(await runHook(dir, sessionWith(dir, dirty)), writeTree(dir));
+    rmSync(join(dir, "tests/k.test.ts.orig"));
+    const clean = mint(dir);
+    expect(clean.receipt.evidence.index_matches_worktree).toBe(true);
+    const r = await runHook(dir, transcriptFor({ mints: [dirty, clean], roots: [dir, dir] }));
+    expectDoorPass(r);
+  }, T);
+
+  test("a genuinely stale tree still gets the stale-tree refusal naming both trees", async () => {
+    const { dir } = mergeScenario();
+    const m = mint(dir);
+    const receiptTree = writeTree(dir);
+    put(dir, "tests/k.test.ts", "// k resolved by hand\n// and again\n");
+    git(dir, "add", "--", "tests/k.test.ts");
+    const r = await runHook(dir, sessionWith(dir, m));
+    expect(r.exitCode, show(r)).toBe(2);
+    expect(r.stderr).toContain("is not the tree");
+    expect(r.stderr).toContain(receiptTree);
+    expect(r.stderr).not.toMatch(/unstaged changes or untracked files/);
+  }, T);
 });

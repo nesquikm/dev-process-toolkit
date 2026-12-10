@@ -58,7 +58,7 @@ import {
   outcomesSwitchOn,
   sessionReceiptFiles,
 } from "../../../../adapters/_shared/src/gate_receipt.ts";
-import { mergeDoorClasses, stagedPathsNoRenames, stagedTree, uncoveredOperation, waivedMergePaths } from "../../../../adapters/_shared/src/merge_provenance.ts";
+import { mergeDoorClasses, stagedPathsNoRenames, stagedTree, uncoveredOperation, waivedMergePaths, worktreeDivergence } from "../../../../adapters/_shared/src/merge_provenance.ts";
 import { receiptDigest } from "../../../../adapters/_shared/src/tracker_receipts.ts";
 import { isSpecPath } from "../../../../adapters/_shared/src/archive_only_change.ts";
 
@@ -475,6 +475,10 @@ if (import.meta.main) {
       let otherTree: string | null = null;
       let outcomesRecorded = false;
       let unpassed = false;
+      // A receipt naming the staged tree but minted while the working tree
+      // differed from the index (unstaged changes or untracked files): the
+      // tree is not stale, so it gets its own refusal, not the stale-tree one.
+      let mintedDirty = false;
       try {
         const outcomesOn = await outcomesSwitchOn(root);
         const stored = sessionReceiptFiles(root, payload.session_id);
@@ -489,11 +493,27 @@ if (import.meta.main) {
           if (ev?.tree === tree && ev?.index_matches_worktree === true) {
             if (!outcomesOn || passed.has(receiptDigest(s.bytes))) opened = true;
             else unpassed = true;
-          } else if (typeof ev?.tree === "string") otherTree = ev.tree;
+          } else if (ev?.tree === tree) mintedDirty = true;
+          else if (typeof ev?.tree === "string") otherTree = ev.tree;
         }
         outcomesRecorded = outcomesOn;
       } catch {
         opened = false;
+      }
+      if (!opened && mintedDirty) {
+        const stray = (await worktreeDivergence(root)) ?? [];
+        const shown = stray.slice(0, 5).join(", ");
+        const listed = stray.length === 0
+          ? ""
+          : `: ${shown}${stray.length > 5 ? `, and ${stray.length - 5} more` : ""}`;
+        emitNFR10(
+          "Refusing",
+          `the gate receipt for the staged tree ${tree} was minted while the working tree had unstaged changes or untracked files${listed}.`,
+          "stage, ignore or remove them, then run /dev-process-toolkit:gate-check again.",
+          "dev-process-toolkit:tdd",
+          "pre-commit-tdd-orchestrator",
+        );
+        process.exit(2);
       }
       if (!opened && otherTree !== null) {
         emitNFR10(

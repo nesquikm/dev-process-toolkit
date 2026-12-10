@@ -64,6 +64,21 @@ export async function stagedPathsNoRenames(repoRoot: string): Promise<string[] |
   return out === null ? null : out.split("\0").filter(Boolean);
 }
 
+/**
+ * The paths that keep the working tree from matching the index: unstaged
+ * changes and untracked files git does not ignore, in git's order. These are
+ * what make a gate receipt record `index_matches_worktree: false`. `null`
+ * when git fails.
+ */
+export async function worktreeDivergence(repoRoot: string): Promise<string[] | null> {
+  const out = await git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], repoRoot);
+  if (out === null) return null;
+  return out
+    .split("\0")
+    .filter((entry) => entry.length > 3 && entry[1] !== " ")
+    .map((entry) => entry.slice(3));
+}
+
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /**
