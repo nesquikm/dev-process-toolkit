@@ -509,7 +509,8 @@ describe("AC-STE-395.5 — the 9 mid-run recovery remedies stay byte-unchanged",
   test("skills/upgrade/SKILL.md keeps exactly its two recovery remedies", () => {
     const body = read(upgradeSkillPath);
     expect(body).toContain(
-      "Remedy: commit or stash the offenders below, then re-run `/dev-process-toolkit:upgrade`",
+      // Amended by AC-STE-931.12: the remedy no longer offers a stash (dpt#162).
+      "Remedy: commit the offenders below (never `git stash`: every worktree shares the stash), then re-run `/dev-process-toolkit:upgrade`",
     );
     expect(body).toContain(
       "Remedy: fix the unreadable path (permissions, broken symlink), then re-run `/dev-process-toolkit:upgrade`",

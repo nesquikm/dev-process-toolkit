@@ -800,7 +800,8 @@ describe("AC-STE-528.4 — both ordering surfaces order a RUNNABLE COMMAND FENCE
 // ===========================================================================
 
 describe("AC-STE-528.5 — the count is DERIVED, never accepted from argv", () => {
-  test("ALREADY LANDED (STE-530) — the module reads no argv position past the project root", () => {
+  // Amended by AC-STE-931.4: the title said no argv position past the root is read; --for and its path are read now, and the pin's subject is the count.
+  test("ALREADY LANDED (STE-530) — the module reads no argv position as a count", () => {
     const source = read(CAPTURE_MODULE);
     expect(source, "the entry point must read argv[2] as the project root").toContain(
       "process.argv[2]",

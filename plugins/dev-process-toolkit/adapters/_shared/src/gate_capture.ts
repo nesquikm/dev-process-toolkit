@@ -203,18 +203,15 @@ if (import.meta.main) {
     // STE-895: unreadable table totals name the escape hatch. Never moves the exit code.
     // The example is the detected gate as one `{ stack, command }` entry, in JSON flow
     // form, which is valid YAML: a value the settings loader accepts as written.
+    // Only what is printed is relative: an interpreter inside the project reads as a path from the root.
+    const shownArgv = gate.command.map((arg, i) => {
+      if (i !== 0) return arg;
+      const rel = relative(resolve(projectRoot), arg);
+      return rel !== "" && !rel.startsWith("..") && resolve(arg) === arg ? rel : arg;
+    });
+    const shownCommand = shownArgv.join(" ");
     if (!deriveRunCounts(captured).ok) {
-      const example = JSON.stringify([
-        {
-          stack: gate.stack,
-          // Only the printed example is relative: an interpreter inside the project reads as a path from the root.
-          command: gate.command.map((arg, i) => {
-            if (i !== 0) return arg;
-            const rel = relative(resolve(projectRoot), arg);
-            return rel !== "" && !rel.startsWith("..") && resolve(arg) === arg ? rel : arg;
-          }),
-        },
-      ]);
+      const example = JSON.stringify([{ stack: gate.stack, command: shownArgv }]);
       console.log(
         "gate_capture: to fix, declare the gate in specs/settings.yaml " +
           `verification.test_commands, one { stack, command } entry per runner, whose command is an argv that prints the runner's summary line; the example that follows is the entry's shape, not a drop-in — e.g. test_commands: ${example}`,
@@ -230,18 +227,18 @@ if (import.meta.main) {
       // report, so the run says nothing about identities. Silence here would be
       // indistinguishable from "nothing was skipped".
       console.log(
-        `gate_capture: \`${captured.command}\` (${gate.stack}) names no skips — ` +
+        `gate_capture: \`${shownCommand}\` (${gate.stack}) names no skips — ` +
           `this runner writes no machine-readable report`,
       );
     } else if (names === null) {
       console.log(
-        `gate_capture: \`${captured.command}\` (${gate.stack}) could not name its skips — ` +
+        `gate_capture: \`${shownCommand}\` (${gate.stack}) could not name its skips — ` +
           `the report was missing, unreadable, or not a report`,
       );
       process.exitCode = 1;
     } else {
       console.log(
-        `gate_capture: ${names.length} skip(s) named by \`${captured.command}\` (${gate.stack})`,
+        `gate_capture: ${names.length} skip(s) named by \`${shownCommand}\` (${gate.stack})`,
       );
       for (const name of names) console.log(`  ${name}`);
     }

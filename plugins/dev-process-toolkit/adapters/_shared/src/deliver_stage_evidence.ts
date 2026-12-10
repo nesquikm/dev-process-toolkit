@@ -53,6 +53,10 @@ import {
 } from "./skip_baseline";
 import { parseTestOutput, type Stack } from "./test_count_parser";
 
+// Local on purpose: the AC-STE-530.4 harness grafts a stub over the
+// `./skip_baseline` import and re-exports only the names it knows of.
+const SIBLING_MEASURED_NOTE = "baseline measured in a sibling worktree";
+
 /** The evidence sections, in THE fixed order they render in. */
 export const EVIDENCE_SECTIONS = ["gate", "drive", "e2e"] as const;
 
@@ -191,10 +195,11 @@ function countsLine(
   counts: EvidenceCounts,
   section: EvidenceSection,
   countOnly: boolean,
+  sibling = false,
 ): string {
   const head = `  - pass ${counts.pass}, fail ${counts.fail}, skip ${counts.skip}`;
   if (section !== "gate") return head;
-  const note = countOnly ? `; ${COUNT_ONLY_NOTE}` : "";
+  const note = (countOnly ? `; ${COUNT_ONLY_NOTE}` : "") + (sibling ? `; ${SIBLING_MEASURED_NOTE}` : "");
   if (counts.baseline === null || counts.delta === null) {
     // Never a silent zero: an unmeasured baseline says so in words.
     return `${head}, baseline unmeasured${note}`;
@@ -236,6 +241,7 @@ export function renderStageEvidence(input: StageEvidenceInput): RenderedStageEvi
   // Never inferred from the counts: equal-looking numbers are produced by both
   // a set comparison and a scalar one, which is the whole reason for the flag.
   let gateCountOnly = false;
+  let gateSibling = false;
   const counts: Record<EvidenceSection, EvidenceCounts | null> = {
     gate: null,
     drive: null,
@@ -286,6 +292,7 @@ export function renderStageEvidence(input: StageEvidenceInput): RenderedStageEvi
         baseline = verdict.baseline;
         delta = verdict.delta;
         gateCountOnly = verdict.countOnly === true;
+        gateSibling = verdict.measuredInSibling === true;
         if (verdict.outcome === "unmeasured" && isRequired) {
           reasons.push(
             "`gate`: the skip baseline is unmeasured for this branch — a missing " +
@@ -356,7 +363,7 @@ export function renderStageEvidence(input: StageEvidenceInput): RenderedStageEvi
     lines.push(
       sectionCounts === null
         ? NONE_FOUND
-        : countsLine(sectionCounts, section, section === "gate" && gateCountOnly),
+        : countsLine(sectionCounts, section, section === "gate" && gateCountOnly, section === "gate" && gateSibling),
     );
   }
 

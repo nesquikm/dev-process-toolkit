@@ -23,12 +23,12 @@
 //      the ratchet exists to detect; it must not be able to satisfy its own
 //      test.
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { declaredTestCommands, namedDeclaredCommands, runDeclaredTestCommands } from "./declared_test_commands";
 import { runGateNamingSkips } from "./gate_identity_run";
-import { assertCapturable, captureSkipBaseline, resolveTrunkSha, type CaptureResult } from "./skip_baseline";
+import { assertCapturable, captureSkipBaseline, readSkipBaseline, resolveTrunkSha, type CaptureResult } from "./skip_baseline";
 import { skipNamesSource } from "./skip_identities";
 import {
   STACK_LAYOUTS,
@@ -84,6 +84,35 @@ export interface CaptureRun {
   readonly gate: string;
   readonly skipped: number;
   readonly result: CaptureResult;
+  /** STE-931.16: the top level a `--for` record was written under; absent without `--for`. */
+  readonly recordedFor?: string;
+}
+
+function gitPath(tree: string, flag: string): string | null {
+  const proc = Bun.spawnSync(["git", "-C", tree, "rev-parse", flag], { stdout: "pipe", stderr: "pipe" });
+  if (proc.exitCode !== 0) return null;
+  const out = proc.stdout.toString().trim();
+  if (out.length === 0) return null;
+  return realpathSync(resolve(tree, out));
+}
+
+/** STE-931: the `--for` refusals that need no gate and no trunk; each reads differently. */
+function refuseUnusableTarget(measuring: string, target: string): void {
+  const inside = Bun.spawnSync(["git", "-C", target, "rev-parse", "--is-inside-work-tree"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (inside.exitCode !== 0 || inside.stdout.toString().trim() !== "true") {
+    throw new Error(`--for target ${target} is not a git work tree, so no record can be kept for it`);
+  }
+  if (gitPath(measuring, "--show-toplevel") === gitPath(target, "--show-toplevel")) {
+    throw new Error(`--for target ${target} is the measuring tree itself; --for names a different checkout`);
+  }
+  if (gitPath(measuring, "--git-common-dir") !== gitPath(target, "--git-common-dir")) {
+    throw new Error(
+      `--for target ${target} and ${measuring} belong to different repositories, so the count would describe another project`,
+    );
+  }
 }
 
 /**
@@ -96,7 +125,7 @@ export interface CaptureRun {
  * paths. The HEAD/clean-tree check runs again inside `captureSkipBaseline`
  * after the gate, since the run itself could have dirtied the tree.
  */
-export function runCapture(projectRoot: string): CaptureRun {
+export function runCapture(projectRoot: string, typedTarget?: string): CaptureRun {
   if (!existsSync(projectRoot)) {
     throw new Error(`no such project root: ${projectRoot}`);
   }
@@ -106,17 +135,36 @@ export function runCapture(projectRoot: string): CaptureRun {
     throw new Error(`${projectRoot} is not a git checkout git can name a branch for`);
   }
 
+  if (typedTarget !== undefined) refuseUnusableTarget(projectRoot, typedTarget);
+  // STE-931.16: a path below the checkout's top level stands for that top level.
+  const target = typedTarget === undefined ? undefined : (gitPath(typedTarget, "--show-toplevel") ?? typedTarget);
+
   // The store is keyed by the TRUNK COMMIT, never by the branch name
   // (AC-STE-527.1): the sha is resolved here rather than accepted, for the same
   // reason no argv position carries a count.
-  const sha = resolveTrunkSha(projectRoot);
+  const sha = resolveTrunkSha(target ?? projectRoot);
   if (sha === null) {
-    throw new Error(`${projectRoot} carries no protected trunk to measure a baseline against`);
+    throw new Error(`${target ?? projectRoot} carries no protected trunk to measure a baseline against`);
   }
+
+  // STE-931.5: --for never replaces a record the target can read.
+  if (target !== undefined) {
+    const standing = readSkipBaseline(target);
+    if (standing.status === "ok") {
+      throw new Error(
+        `--for target ${target} already holds a readable baseline for ${sha}, captured ${standing.record.capturedAt} with ${standing.record.skipped} skip(s); --for does not replace it`,
+      );
+    }
+  }
+
+  // STE-931: with a target, the record is stored under the target and the tree
+  // measured is `projectRoot`; the store root and the measured tree differ.
+  const storeRoot = target ?? projectRoot;
+  const measured = target === undefined ? undefined : { measuredIn: projectRoot };
 
   // Refuse an off-trunk HEAD or a dirty tree BEFORE the gate runs (AC-STE-662.1):
   // the same check `captureSkipBaseline` repeats after it, never a second copy.
-  assertCapturable(projectRoot, sha);
+  assertCapturable(projectRoot, sha, target);
 
   // STE-730: a declared `verification.test_commands` list replaces the table —
   // every entry runs, in order, and the table's command never does.
@@ -130,9 +178,14 @@ export function runCapture(projectRoot: string): CaptureRun {
       stack: declared[0]!.stack,
       gate: summed.commands.join(", "),
       skipped: summed.skip,
-      result: captureSkipBaseline(projectRoot, sha, summed.skip, {
-        namesSource: `declared test commands ${named} — count-only, no machine-readable skip report`,
-      }),
+      recordedFor: target,
+      result: captureSkipBaseline(
+        storeRoot,
+        sha,
+        summed.skip,
+        { namesSource: `declared test commands ${named} — count-only, no machine-readable skip report` },
+        measured,
+      ),
     };
   }
 
@@ -172,32 +225,119 @@ export function runCapture(projectRoot: string): CaptureRun {
     stack: gate.stack,
     gate: gate.command.join(" "),
     skipped: parsed.count.skipped,
+    recordedFor: target,
     // `namesSource` is written whether or not names were obtained — the degrade
     // is a fact in the record (AC-STE-529.8), not a missing key.
-    result: captureSkipBaseline(projectRoot, sha, parsed.count.skipped, {
-      names: identityNames,
-      namesSource: skipNamesSource(gate.stack),
-    }),
+    result: captureSkipBaseline(
+      storeRoot,
+      sha,
+      parsed.count.skipped,
+      { names: identityNames, namesSource: skipNamesSource(gate.stack) },
+      measured,
+    ),
   };
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(resolve(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The one place the front door's arguments are read. Refuses what it does not
+ * know: a repeated `--for`, any other `--` token, a single-dash token, `--for`
+ * ahead of the sibling path, and a second positional that is an existing
+ * directory (a likely misplaced `--for` value). Any other extra positional is
+ * not refused: it comes back in `ignored` for the CLI to name on stderr.
+ */
+export function parseCaptureArgs(
+  rootArg: string | undefined,
+  args: readonly string[],
+): { projectRoot: string | undefined; forValue: string | undefined; ignored: string[] } | { refusal: string } {
+  const ignored: string[] = [];
+  let projectRoot: string | undefined;
+  let forValue: string | undefined;
+  let sawFor = false;
+  if (rootArg !== undefined) {
+    if (rootArg === "--for" || rootArg.startsWith("--for=")) {
+      return { refusal: "--for must come after the sibling path: <sibling> --for <checkout>" };
+    }
+    if (rootArg.startsWith("--")) return { refusal: `unknown option ${rootArg}` };
+    projectRoot = rootArg;
+  }
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    const isFor = token === "--for" || token.startsWith("--for=");
+    if (isFor) {
+      if (sawFor) return { refusal: "--for was given more than once; give it once" };
+      if (projectRoot === undefined) {
+        return { refusal: "--for must come after the sibling path: <sibling> --for <checkout>" };
+      }
+      sawFor = true;
+      const value = token === "--for" ? args[i + 1] : token.slice("--for=".length);
+      if (value === undefined || value === "" || value.startsWith("-")) {
+        return { refusal: "--for needs a checkout path" };
+      }
+      forValue = value;
+      if (token === "--for") i++;
+    } else if (token.startsWith("--")) {
+      return { refusal: `unknown option ${token}` };
+    } else if (token.startsWith("-")) {
+      return { refusal: `the only option is --for <checkout>, not ${token}` };
+    } else if (projectRoot === undefined) {
+      projectRoot = token;
+    } else if (isDirectory(token)) {
+      return { refusal: `unexpected second path ${token}; did you mean --for ${token}?` };
+    } else {
+      ignored.push(token);
+    }
+  }
+  return { projectRoot, forValue, ignored };
 }
 
 // Read-only-to-the-operator CLI, mirroring `deliver_decision.ts`: imported by
 // tests and by consumers wanting `runCapture`, `import.meta.main` is false and
 // this block never runs, so the module is side-effect-free at import. Usage:
 //
-//   bun run capture_skip_baseline.ts [projectRoot]
+//   bun run capture_skip_baseline.ts [projectRoot] [--for <checkout> | --for=<checkout>]
 //
-// `projectRoot` defaults to `process.cwd()`. There is deliberately no count
+// `projectRoot` defaults to `process.cwd()`. With `--for`, `projectRoot` is the
+// sibling that is measured and `<checkout>` the tree the record is kept for
+// (STE-931); `parseCaptureArgs` refuses any other option. There is deliberately no count
 // positional — see rule 1 at the top of this file.
 if (import.meta.main) {
-  const projectRoot = resolve(process.argv[2] ?? process.cwd());
+  const parsed = parseCaptureArgs(process.argv[2], process.argv.slice(3));
+  if ("refusal" in parsed) {
+    console.error(`capture_skip_baseline: ${parsed.refusal}`);
+    process.exit(1);
+  }
+  for (const extra of parsed.ignored) {
+    console.error(`capture_skip_baseline: extra argument ${extra} ignored`);
+  }
+  const projectRoot = resolve(parsed.projectRoot ?? process.cwd());
+  const forValue = parsed.forValue;
+  const target = forValue === undefined ? undefined : resolve(forValue);
   try {
-    const run = runCapture(projectRoot);
+    const run = runCapture(projectRoot, target);
     const verb = run.result.written ? "captured" : "already recorded";
+    const where =
+      target === undefined
+        ? ""
+        : ` measured in ${realpathSync(projectRoot)}, recorded for ${run.recordedFor ?? realpathSync(target)}` +
+          (run.recordedFor !== undefined && realpathSync(target) !== run.recordedFor ? ` (typed ${target})` : "");
     console.log(
       `skip baseline ${verb} for ${run.sha}: ${run.result.record.skipped} skip(s) ` +
-        `via \`${run.gate}\` (${run.stack})`,
+        `via \`${run.gate}\` (${run.stack})${where}`,
     );
+    const gone = run.result.displaced;
+    if (gone !== undefined) {
+      console.log(
+        `displaced an unreadable record for ${run.sha}: checkout ${gone.checkoutId}, captured ${gone.capturedAt}, ${gone.skipped} skip(s)`,
+      );
+    }
   } catch (error) {
     console.error(`capture_skip_baseline: ${(error as Error).message}`);
     process.exitCode = 1;

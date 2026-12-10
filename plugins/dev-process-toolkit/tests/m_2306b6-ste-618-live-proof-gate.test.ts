@@ -1238,11 +1238,15 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
   // two admitted regions above step 1) is step 7's universal pre-commit branch gate
   // sentence, rewritten in place to pass the effective `trunkOkTypes` list from
   // `trunk_ok.ts` (AC-STE-900.8). Admitted as these exact bytes only, never a range:
-  // the freeze is exactly {9, 91, 151, 163, 200, 265}; a seventh line needs a fresh ruling.
+  // the freeze is exactly {9, 75, 91, 151, 163, 200, 265} as of AC-STE-931.12; an eighth line needs a fresh ruling.
   const SHIP_TRUNK_OK_GATE_LINE = 200;
   const SHIP_TRUNK_OK_GATE_TEXT =
     "**Universal pre-commit branch gate (STE-228):** it runs FIRST, with the effective `trunkOkTypes` list from `trunk_ok.ts`, before the rewrites below put a single byte on disk — the write depends on nothing this gate produces, so ordering it after would leave a declined run with bumped files it cannot take back. Call `requireCommittableBranch({ commitType: \"chore\", proposedBranchName, currentBranch, isAutoMode, trunkOkTypes })` from `adapters/_shared/src/require_committable_branch.ts`, with `trunkOkTypes` set to the `trunk_ok_types:` list that `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` prints and `proposedBranchName` returned by `branchNameFor({ version })` from `skills/ship-milestone/branch_name_for.ts` (release shape → `release/v<X.Y.Z>`; collision-suffix per STE-228 AC-STE-228.11 is exceedingly rare for this skill). On `created` / `edited` the gate runs `git checkout -b <branchName>` so the release commit lands on the new branch; `declined` exits non-zero before any release file is rewritten — no release file is touched, nothing is staged, nothing is written, and the tree is left exactly as the run found it, so a re-run reads the un-bumped version at step 2 instead of double-bumping and inserting a second CHANGELOG section; `no-op` (off-trunk OR `commitType` in that effective list, which is `[\"ci\"]` unless `branching.trunk_ok_types` widens it) is silent. Auto-mode default-apply uses the `<dpt:auto-approve>v1</dpt:auto-approve>` marker per STE-226. See STE-228 § Branch-name canonical table for the full builder catalogue.";
-  const SHIP_PERMITTED = [SHIP_PERMITTED_LINE, SHIP_EPIC_CLOSE_LINE, ...SHIP_SETTINGS_HOME_LINES, SHIP_TRUNK_OK_GATE_LINE];
+  // Amended by AC-STE-931.12 (the orchestrator approved under the owner's delegation, 2026-12-10, dpt#162): base line 75 is refusal #1's dirty-tree remedy, rewritten in place so that it no longer offers a stash. Admitted as these exact bytes only, never a range; a further line needs a fresh ruling.
+  const SHIP_DIRTY_TREE_REMEDY_LINE = 75;
+  const SHIP_DIRTY_TREE_REMEDY_TEXT =
+    "   Remedy: commit unrelated changes (never `git stash`: every worktree shares the stash), then re-run /ship-milestone. Release commits must not bundle unrelated work.";
+  const SHIP_PERMITTED = [SHIP_PERMITTED_LINE, SHIP_EPIC_CLOSE_LINE, ...SHIP_SETTINGS_HOME_LINES, SHIP_TRUNK_OK_GATE_LINE, SHIP_DIRTY_TREE_REMEDY_LINE];
 
   // RULING (STE-670, M_1e0717, operator 2026-10-12): the ONE admitted new
   // region is the `### 9b. Explainer video offer` section, from its heading up
@@ -1403,7 +1407,13 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     if (f.error) return [f.error];
     const s = stripAdmitted9b(f.text);
     if (s.error) return [s.error];
-    return driftBeyond(before, s.text, SHIP_PERMITTED);
+    const out = driftBeyond(before, s.text, SHIP_PERMITTED);
+    if (out.length > 0 && out[0]!.startsWith("line count")) return out;
+    // Base line 75 is admitted by its exact bytes only (AC-STE-931.12), never by its number.
+    const was = before.split("\n")[SHIP_DIRTY_TREE_REMEDY_LINE - 1];
+    const is = s.text.split("\n")[SHIP_DIRTY_TREE_REMEDY_LINE - 1];
+    if (is !== was && is !== SHIP_DIRTY_TREE_REMEDY_TEXT) out.push(`line ${SHIP_DIRTY_TREE_REMEDY_LINE}`);
+    return out.sort((x, y) => Number(x.slice(5)) - Number(y.slice(5)));
   }
 
   /** The live skill with both STE-887 regions present: synthesised where they have not landed yet. */
@@ -1419,7 +1429,7 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
       : [...withExt.slice(0, f + 1), `${SHIP_BREAKING_BULLET} synthesised.`, `${SHIP_FRONT_DOOR_BULLET} synthesised.`, ...withExt.slice(f + 1)];
   }
 
-  test("skills/ship-milestone/SKILL.md differs from the 134fe2e6 base only on lines 9, 91, 151, 163 and 265, each rewritten in place, plus the admitted 9b section", () => {
+  test("skills/ship-milestone/SKILL.md differs from the 134fe2e6 base only on lines 9, 75, 91, 151, 163, 200 and 265, each rewritten in place, plus the admitted 9b section", () => {
     const now = readFileSync(join(REPO, SHIP), "utf-8");
     const then = shipKickoff(SHIP);
     expect(shipDrift(then, now)).toEqual([]);
@@ -1472,7 +1482,7 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     expect(line, "and no longer tells a Linear child to follow `endCursor` at top level").not.toMatch(/previous page's `endCursor`/);
   });
 
-  test("NEGATIVE CONTROL — a changed line in ship-milestone outside {9, 91, 151, 163, 265}, or an added line outside the 9b or Unversioned-run regions, fails the guard", () => {
+  test("NEGATIVE CONTROL — a changed line in ship-milestone outside {9, 75, 91, 151, 163, 200, 265}, or an added line outside the 9b or Unversioned-run regions, fails the guard", () => {
     const now = readFileSync(join(REPO, SHIP), "utf-8");
     const then = shipKickoff(SHIP);
     const lines = now.split("\n");
@@ -1539,6 +1549,26 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     // The region moved away from directly before step 1 is not the admitted hunk.
     const moved = [...lines.slice(0, uStart), ...lines.slice(uStart + 2, ten2), lines[uStart]!, "", ...lines.slice(ten2)];
     expect(shipDrift(then, moved.join("\n"))).toHaveLength(1);
+  });
+
+  test("AC-STE-931.12 — the live skill's base line 75 is the dirty-tree remedy in its exact bytes, and the freeze still holds", () => {
+    const now = readFileSync(join(REPO, SHIP), "utf-8");
+    const then = shipKickoff(SHIP);
+    expect(shipAboveBase(now).split("\n")[SHIP_DIRTY_TREE_REMEDY_LINE - 1], "base line 75 is the STE-931 remedy, exact bytes").toBe(SHIP_DIRTY_TREE_REMEDY_TEXT);
+    expect(then.split("\n")[SHIP_DIRTY_TREE_REMEDY_LINE - 1]!.startsWith("   Remedy: commit or stash unrelated changes"), "base line 75 offered a stash at the kickoff").toBe(true);
+    expect(shipDrift(then, now)).toEqual([]);
+  });
+
+  test("NEGATIVE CONTROL — STE-931: the freeze guard reports base line 75 carrying any other bytes as drift", () => {
+    const now = readFileSync(join(REPO, SHIP), "utf-8");
+    const then = shipKickoff(SHIP);
+    expect(shipDrift(then, now), "control: the live skill passes the guard").toEqual([]);
+    const lines = now.split("\n");
+    const at = lines.indexOf(SHIP_DIRTY_TREE_REMEDY_TEXT);
+    expect(at, "the live remedy line is present, once").toBeGreaterThanOrEqual(0);
+    const altered = [...lines];
+    altered[at] = `${SHIP_DIRTY_TREE_REMEDY_TEXT} extra`;
+    expect(shipDrift(then, altered.join("\n")).length, "line 75 with other bytes must be drift").toBeGreaterThan(0);
   });
 
   test("AC-STE-887.5 — the live skill carries the External-run paragraph and the two front-door bullets, each admitted whole, and the freeze still holds", () => {

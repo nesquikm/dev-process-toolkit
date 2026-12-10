@@ -7,12 +7,13 @@
 // AC-STE-932.4 (the full-suite run) is the orchestrator's gate run.
 // AC-STE-932.5: a directory or a non-executable file at bin/python is passed over.
 // AC-STE-932.6: the unreadable-totals hint shows the interpreter relative to the root.
+// AC-STE-932.7: the gate_capture status lines naming the gate command do the same.
 //
 // detectGate is graded in-process on temp trees; the hint is read from a real
 // gate_capture run. All names are synthetic.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -102,5 +103,45 @@ describe("AC-STE-932.6 — the unreadable-totals hint names the interpreter rela
     expect(hint.length, show(r)).toBe(1);
     expect(hint[0], show(r)).toContain('"command":[".venv/bin/python","-m","pytest"]');
     expect(hint[0], show(r)).not.toContain(root);
+  });
+});
+
+describe("AC-STE-932.7 — the status lines naming the gate command print the interpreter relative to the root", () => {
+  // pytest writes no machine-readable report, so only the "names no skips" line is
+  // reachable here; "could not name its skips" and "N skip(s) named by" need a stack
+  // whose runner writes a report (bun), which has no .venv interpreter to relativise.
+  function venvProject(label: string): string {
+    const root = makeProject(label, { marker: "pytest.ini", settings: null });
+    mkdirSync(join(root, ".venv", "bin"), { recursive: true });
+    writeFileSync(join(root, ".venv", "bin", "python"), "#!/bin/sh\necho '============ 3 passed in 0.10s ============'\nexit 0\n", { mode: 0o755 });
+    return root;
+  }
+
+  test("the names-no-skips line shows .venv/bin/python -m pytest", () => {
+    const bin = makeBin("ste932-status", []);
+    const root = venvProject("ste932-status");
+    const r = runGateCapture(SHIPPED_SRC, root, bin);
+    const line = r.stdout.split("\n").filter((l) => l.startsWith("gate_capture:") && l.includes("names no skips"));
+    expect(line.length, show(r)).toBe(1);
+    expect(line[0], show(r)).toContain("`.venv/bin/python -m pytest` (pytest) names no skips");
+  });
+
+  test("no gate_capture line contains the project's absolute path, as given or real", () => {
+    const bin = makeBin("ste932-abs", []);
+    const root = venvProject("ste932-abs");
+    const alias = join(mkdtempSync(join(tmpdir(), "dpt-ste932-alias-")), "proj");
+    temps.push(join(alias, ".."));
+    symlinkSync(root, alias);
+    for (const given of [root, alias, realpathSync(root)]) {
+      const r = runGateCapture(SHIPPED_SRC, given, bin);
+      const lines = r.stdout.split("\n").filter((l) => l.startsWith("gate_capture:"));
+      expect(lines.length, show(r)).toBeGreaterThan(0);
+      for (const l of lines) {
+        expect(l, show(r)).not.toContain(root);
+        expect(l, show(r)).not.toContain(alias);
+        expect(l, show(r)).not.toContain(realpathSync(root));
+      }
+      expect(r.stdout, show(r)).toContain("`.venv/bin/python -m pytest` (pytest)");
+    }
   });
 });
