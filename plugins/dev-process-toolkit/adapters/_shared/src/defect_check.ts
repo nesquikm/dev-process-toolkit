@@ -188,6 +188,8 @@ export function scratchClear(name: string): string {
         // a writer raced the delete; the next pass retries
       }
     }
+    // Prunes the repository's stale entries; locked and initializing ones are kept. A fork may not
+    // run `git worktree prune` itself (the pre-fork-git-guard refuses it); this helper does it for the fork.
     gitArgv(["worktree", "prune"]);
     Bun.sleepSync(SCRATCH_SETTLE_MS);
     if (!present(dir)) return dir;
@@ -196,9 +198,12 @@ export function scratchClear(name: string): string {
 }
 
 export function scratchAdd(name: string, rev = "HEAD"): string {
+  // Review r6: a <rev> is never an option (`-Bother-wip` reset a branch, `--orphan` made one), and
+  // the tree is added detached, after `--`, so no branch is made or moved.
+  if (rev === "" || rev.startsWith("-")) throw new Error(`the <rev> ${JSON.stringify(rev)} is option-shaped; give a commit, a tag or a branch name`);
   scratchPath(name, true);
   const dir = scratchClear(name);
-  const r = gitArgv(["worktree", "add", "-f", "-f", dir, rev]);
+  const r = gitArgv(["worktree", "add", "-f", "-f", "--detach", "--", dir, rev]);
   if (r.code !== 0) throw new Error(`git worktree add failed: ${r.err}`);
   return dir;
 }

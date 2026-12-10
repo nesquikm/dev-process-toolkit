@@ -363,7 +363,9 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
       for (const command of [
         `git worktree add ${s}/tdd-implementer-AC-1.1 HEAD`,
         `git worktree add -f -f ${s}/tdd-implementer-AC-1.1 HEAD`,
-        `git worktree add -b scratch-br ${s}/tdd-implementer-AC-1.1 HEAD`,
+        // Amended by review r6 of dpt#207: `-b scratch-br` makes a branch and is now refused (see the
+        // r6 refuse list); the permitted add is detached.
+        `git worktree add --detach ${s}/tdd-implementer-AC-1.1 HEAD`,
         `git worktree remove -f -f ${s}/tdd-implementer-AC-1.1`,
         `git worktree move ${s}/a ${s}/b`,
         `git -C ${repo} worktree add ${s}/tdd-implementer-AC-1.1 HEAD`,
@@ -427,6 +429,102 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
     } finally {
       cleanup();
     }
+  });
+
+  // Review r6 of dpt#207: git matches a non-absolute `remove|move` argument against the trailing
+  // components of every registered worktree, so a bare name is never read as a path; branch-making
+  // `add` options and an option-shaped <rev> are refused; `~` is pinned where the base is the cwd.
+  test("the guard refuses a fork's worktree command that git could read as another worktree or a branch (review r6)", () => {
+    try {
+      const { wt, ws } = mkLinked();
+      sh(wt, `mkdir -p "${ws}"`);
+      for (const command of [
+        `cd ${ws} && git worktree remove -f -f victim-wt`,
+        `git -C ${ws} worktree remove -f -f victim-wt`,
+        `cd ${ws} && git worktree move victim-wt ${ws}/stolen`,
+        `cd ${ws} && git worktree remove -f -f ./a`,
+        `cd ${ws} && git worktree add ~/x HEAD`,
+        `cd ${ws} && git worktree remove -f -f ~/victim`,
+        `git worktree add -f -f ${ws}/x -Bmain`,
+        `git worktree add -b br ${ws}/x HEAD`,
+        `git worktree add -B br ${ws}/x HEAD`,
+        `git worktree add --orphan br ${ws}/x`,
+        `git worktree add -fB br ${ws}/x HEAD`,
+        `git worktree add --track -b br ${ws}/x origin/main`,
+        `git worktree add ${ws}/x`,
+      ]) {
+        const r = guard(wt, command);
+        expect(r.code, `${command}\n${r.err}`).toBe(2);
+        expect(r.err).toContain("dpt-scratch");
+      }
+      for (const command of [
+        `git worktree add -f -f --detach -- ${ws}/a HEAD`,
+        `git worktree add --detach ${ws}/a`,
+        `git worktree remove -f -f ${ws}/a`,
+        `git worktree move ${ws}/a ${ws}/b`,
+      ]) {
+        const r = guard(wt, command);
+        expect(r.code, `${command}\n${r.err}`).toBe(0);
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("`scratch add` refuses an option-shaped <rev>, adds detached, and leaves every branch where it was (review r6)", () => {
+    try {
+      const { repo } = mkRepo();
+      sh(repo, "git branch other-wip && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m two");
+      const before = sh(repo, "git rev-parse other-wip").stdout.toString().trim();
+      for (const rev of ["-Bother-wip", "--orphan", "-b", "--detach"]) {
+        const r = helper(repo, ["scratch", "add", "tdd-implementer-AC-1.1", rev]);
+        expect(r.code, `${rev}\n${r.err}`).toBe(2);
+        expect(r.err).toContain("Refusing:");
+        expect(r.err).toContain("option-shaped");
+      }
+      expect(sh(repo, "git rev-parse other-wip").stdout.toString().trim()).toBe(before);
+      const ok = helper(repo, ["scratch", "add", "tdd-implementer-AC-1.1", "other-wip"]);
+      expect(ok.code, ok.err).toBe(0);
+      const dir = ok.out.trim().replace(/^scratch=/, "");
+      expect(sh(dir, "git symbolic-ref -q HEAD").exitCode).not.toBe(0);
+      expect(sh(repo, "git rev-parse other-wip").stdout.toString().trim()).toBe(before);
+      expect(helper(repo, ["scratch", "clear", "tdd-implementer-AC-1.1"]).code).toBe(0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("`scratch clear` waits out a writer that recreates the directory after a pause (the settle interval, review r6)", () => {
+    try {
+      const { repo, gd } = mkRepo();
+      const d = join(gd, "dpt-scratch", "tdd-implementer-AC-1.1");
+      sh(repo, `mkdir -p "${d}"`);
+      const writer = Bun.spawn(
+        ["bash", "-c", `end=$((SECONDS+1)); while [ $SECONDS -lt $end ]; do if [ ! -d "${d}" ]; then sleep 0.04; mkdir -p "${d}" 2>/dev/null; fi; sleep 0.005; done`],
+        { stdout: "ignore", stderr: "ignore" },
+      );
+      const c = helper(repo, ["scratch", "clear", "tdd-implementer-AC-1.1"]);
+      // A clear that returned while the writer was still recreating the directory leaves it back
+      // within the writer's 40 ms pause; the settle interval is what waits that out.
+      Bun.sleepSync(150);
+      writer.kill();
+      expect(c.code, c.err).toBe(0);
+      expect(existsSync(d)).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("docs/hooks-reference.md names the worktree rules and the helper verbs, and no longer sends forks outside the checkout (review r6)", () => {
+    const doc = read("docs/hooks-reference.md");
+    const sec = doc.slice(doc.indexOf("### pre-fork-git-guard"), doc.indexOf("### run-start-snapshot"));
+    expect(sec).toContain("`git worktree prune`, always");
+    expect(sec).toContain("resolves under `<git-dir>/dpt-scratch` of the checkout the fork runs in");
+    expect(sec).toContain("A `remove` or `move` argument must be absolute");
+    expect(sec).toContain("must pass `--detach`");
+    expect(sec).toContain("`defect_check.ts scratch add <role>-<id> [<rev>]`");
+    expect(sec).toContain("`scratch clear <role>-<id>`");
+    expect(sec).not.toContain("outside the checkout");
   });
 
   test("the guard's remedy names the helper verbs and the one place", () => {

@@ -73,12 +73,13 @@ function gitSubcommand(argv: readonly string[]): { sub: string | undefined; rest
  * Review r5 of dpt#207 (STE-940): a fork may change a worktree only inside its own scratch place.
  * `git worktree add|remove|move` pass only when every path they name resolves under
  * `<git-dir>/dpt-scratch` of the checkout the fork runs in (review r5b: not another worktree's or repository's); `prune` touches every worktree's
- * registration and is refused outright (the `defect_check.ts scratch` verbs prune for the fork).
+ * stale registrations and is refused outright (the `defect_check.ts scratch` verbs prune the repository's stale entries for the fork).
  * A path the reader cannot pin down — a `$` word, a `~`, an unread directory, `--git-dir` or
  * `--work-tree` — is refused, never guessed.
  */
 const WORKTREE_MUTATING = new Set(["add", "remove", "move", "prune"]);
 const WORKTREE_VALUE_OPTIONS = new Set(["-b", "-B", "--reason"]);
+const BRANCH_OPTIONS = /^--(orphan|track|guess-remote)(=|$)/;
 
 function globalOptions(argv: readonly string[]): { dirs: string[]; unreadable: boolean } {
   const dirs: string[] = [];
@@ -127,7 +128,7 @@ function worktreeRefusal(inv: ShellInvocation, rest: string[], forkCwd: string):
   if (verb === undefined || !WORKTREE_MUTATING.has(verb)) return null;
   const refuse = (why: string) =>
     `\`git worktree ${verb}\` ${why}; a fork changes a worktree only under \`<git-dir>/dpt-scratch\`, through \`defect_check.ts scratch add|clear\``;
-  if (verb === "prune") return refuse("prunes every worktree's registration");
+  if (verb === "prune") return refuse("prunes the repository's worktree registrations, which only the helper does for a fork");
   const { dirs, unreadable } = globalOptions(inv.argv);
   if (unreadable || inv.dir === null) return refuse("runs where the guard cannot read the repository");
   let cwd = inv.dir;
@@ -138,20 +139,36 @@ function worktreeRefusal(inv: ShellInvocation, rest: string[], forkCwd: string):
   if (base === null) return refuse("runs in a repository whose git dir could not be read, or whose dpt-scratch is a symlink");
   if (scratchBaseOf(cwd) !== base) return refuse(`runs in \`${cwd}\`, not in the checkout the fork runs in`);
   const paths: string[] = [];
+  let detached = false;
+  let endOfOptions = false;
   for (let i = 1; i < rest.length; i++) {
     const w = rest[i]!;
-    if (WORKTREE_VALUE_OPTIONS.has(w)) {
-      i++;
+    if (!endOfOptions && w === "--") {
+      endOfOptions = true;
       continue;
     }
-    if (w.startsWith("-")) continue;
+    if (!endOfOptions && w.startsWith("-")) {
+      // Review r6: `add` must not make or move a branch. `-b`, `-B`, `--orphan`, `--track` and
+      // `--guess-remote` do, in any spelling (`-Bmain`, `-fB`, `--orphan=x`).
+      if (verb === "add" && (BRANCH_OPTIONS.test(w) || (!w.startsWith("--") && /[bB]/.test(w)))) {
+        return refuse(`passes \`${w}\`, which makes or moves a branch; a fork adds with \`--detach\``);
+      }
+      if (w === "--detach" || (!w.startsWith("--") && w.includes("d"))) detached = true;
+      if (WORKTREE_VALUE_OPTIONS.has(w)) i++;
+      continue;
+    }
     paths.push(w);
   }
+  // Without a commit-ish or `--detach`, git names a new branch after the path's last component.
+  if (verb === "add" && paths.length < 2 && !detached) return refuse("would create a branch named after the path; a fork adds with `--detach`");
   // `add <path> [<commit-ish>]`: only the first word is a path; `remove` and `move` name paths only.
   const named = verb === "add" ? paths.slice(0, 1) : paths;
   if (named.length === 0) return refuse("names no path");
   for (const p of named) {
     if (p.includes("$") || p.includes("`") || p.startsWith("~")) return refuse(`names \`${p}\`, which the guard cannot resolve`);
+    // Review r6: git reads a non-absolute `remove`/`move` argument as a suffix of any registered
+    // worktree before it reads it as a path, so only an absolute path names what the guard checks.
+    if (verb !== "add" && !isAbsolute(p)) return refuse(`names \`${p}\`, which git may match against another registered worktree; give the absolute path`);
     const real = realOrSelf(isAbsolute(p) ? resolve(p) : resolve(cwd, p));
     if (!real.startsWith(`${base}/`)) return refuse(`names \`${p}\`, outside \`${base}\``);
   }
