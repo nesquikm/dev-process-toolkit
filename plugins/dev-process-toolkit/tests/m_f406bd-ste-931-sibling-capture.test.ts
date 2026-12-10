@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { renderStageEvidence } from "../adapters/_shared/src/deliver_stage_evidence";
-import { runCapture } from "../adapters/_shared/src/capture_skip_baseline";
+import { parseCaptureArgs, runCapture } from "../adapters/_shared/src/capture_skip_baseline";
 import { captureSkipBaseline } from "../adapters/_shared/src/skip_baseline";
 import { skipBaselinePath } from "../adapters/_shared/src/dpt_paths";
 import {
@@ -1067,5 +1067,112 @@ describe("AC-STE-931.13 — the plan names this test file, and it exists", () =>
 
   test("the named file exists", () => {
     expect(existsSync(join(PLUGIN_ROOT, "tests", NAME))).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// STE-938 — the front door names three more argument mistakes
+// ---------------------------------------------------------------------------
+
+/** Run the CLI from inside `cwd`, so a capture that wrongly goes ahead would land there. */
+function runIn(cwd: string, args: string[], marker: string): { code: number | null; out: string; err: string } {
+  const proc = Bun.spawnSync(["bun", "run", CLI, ...args], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 120_000,
+    env: { ...process.env, GATE_MARKER: marker },
+  });
+  return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
+}
+
+describe("AC-STE-938.1 — a single-dash first token is named for what it is", () => {
+  test("parseCaptureArgs('-f', []) refuses with the single-dash text", () => {
+    expect(parseCaptureArgs("-f", [])).toEqual({ refusal: "the only option is --for <checkout>, not -f" });
+  });
+
+  test("parseCaptureArgs('-x', ['--for', dir]) refuses with the single-dash text", () => {
+    const dir = tempDir("938-1");
+    expect(parseCaptureArgs("-x", ["--for", dir])).toEqual({ refusal: "the only option is --for <checkout>, not -x" });
+  });
+
+  test("the CLI exits 1 with that text and writes nothing", () => {
+    const repo = makeRepo();
+    const cwd = detached(repo);
+    const marker = markerPath();
+    const run = runIn(cwd, ["-f"], marker);
+
+    expect(run.code, `stdout: ${run.out}; stderr: ${run.err}`).toBe(1);
+    expect(run.err).toContain("the only option is --for <checkout>, not -f");
+    expect(existsSync(marker), "the gate ran before the refusal").toBe(false);
+    expect(existsSync(join(cwd, ".dpt")), "a store was written under the working tree").toBe(false);
+  }, T);
+});
+
+describe("AC-STE-938.2 — an empty argument is refused by name", () => {
+  test("parseCaptureArgs('', []) names an empty argument", () => {
+    const r = parseCaptureArgs("", []);
+    expect(r).toHaveProperty("refusal");
+    expect((r as { refusal: string }).refusal).toMatch(/empty argument/i);
+  });
+
+  test("parseCaptureArgs(sib, ['']) names an empty argument", () => {
+    const r = parseCaptureArgs(tempDir("938-2a"), [""]);
+    expect(r).toHaveProperty("refusal");
+    expect((r as { refusal: string }).refusal).toMatch(/empty argument/i);
+  });
+
+  test("parseCaptureArgs(sib, ['--for', dir, '']) names an empty argument", () => {
+    const r = parseCaptureArgs(tempDir("938-2b"), ["--for", tempDir("938-2c"), ""]);
+    expect(r).toHaveProperty("refusal");
+    expect((r as { refusal: string }).refusal).toMatch(/empty argument/i);
+  });
+
+  for (const [label, build] of [
+    ["an empty first argument", () => [""]],
+    ["an empty argument after the sibling", (sibling: string) => [sibling, ""]],
+  ] as const) {
+    test(`the CLI exits 1 on ${label} and writes nothing`, () => {
+      const repo = makeRepo();
+      const cwd = detached(repo);
+      const marker = markerPath();
+      const run = runIn(cwd, [...build(cwd)], marker);
+
+      expect(run.code, `stdout: ${run.out}; stderr: ${run.err}`).toBe(1);
+      expect(run.err).toMatch(/empty argument/i);
+      expect(existsSync(marker), "the gate ran before the refusal").toBe(false);
+      expect(existsSync(join(cwd, ".dpt")), "a store was written under the working tree").toBe(false);
+    }, T);
+  }
+});
+
+describe("AC-STE-938.3 — with --for on the line, an extra existing directory is ignored out loud", () => {
+  test("sib --for dir <existing dir> returns the parse with the extra in ignored", () => {
+    const sib = tempDir("938-3a");
+    const feat = tempDir("938-3b");
+    const extra = tempDir("938-3c");
+    expect(parseCaptureArgs(sib, ["--for", feat, extra])).toEqual({ projectRoot: sib, forValue: feat, ignored: [extra] });
+  });
+
+  test("sib <existing dir> --for dir returns the parse with the extra in ignored", () => {
+    const sib = tempDir("938-3d");
+    const feat = tempDir("938-3e");
+    const extra = tempDir("938-3f");
+    expect(parseCaptureArgs(sib, [extra, "--for", feat])).toEqual({ projectRoot: sib, forValue: feat, ignored: [extra] });
+  });
+});
+
+describe("AC-STE-938.4 — without --for the did-you-mean refusal and the ignored note stay", () => {
+  test("a second positional that is an existing directory still gets did-you-mean", () => {
+    const sib = tempDir("938-4a");
+    const extra = tempDir("938-4b");
+    expect(parseCaptureArgs(sib, [extra])).toEqual({
+      refusal: `unexpected second path ${extra}; did you mean --for ${extra}?`,
+    });
+  });
+
+  test("a non-directory extra is still ignored out loud", () => {
+    const sib = tempDir("938-4c");
+    expect(parseCaptureArgs(sib, ["999"])).toEqual({ projectRoot: sib, forValue: undefined, ignored: ["999"] });
   });
 });

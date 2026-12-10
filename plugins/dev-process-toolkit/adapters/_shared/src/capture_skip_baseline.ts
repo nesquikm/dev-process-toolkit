@@ -261,15 +261,19 @@ export function parseCaptureArgs(
   let projectRoot: string | undefined;
   let forValue: string | undefined;
   let sawFor = false;
+  const forOnLine = args.some((a) => a === "--for" || a.startsWith("--for="));
   if (rootArg !== undefined) {
+    if (rootArg === "") return { refusal: "empty argument; give a path or leave it out" };
     if (rootArg === "--for" || rootArg.startsWith("--for=")) {
       return { refusal: "--for must come after the sibling path: <sibling> --for <checkout>" };
     }
     if (rootArg.startsWith("--")) return { refusal: `unknown option ${rootArg}` };
+    if (rootArg.startsWith("-")) return { refusal: `the only option is --for <checkout>, not ${rootArg}` };
     projectRoot = rootArg;
   }
   for (let i = 0; i < args.length; i++) {
     const token = args[i]!;
+    if (token === "") return { refusal: "empty argument; give a path or leave it out" };
     const isFor = token === "--for" || token.startsWith("--for=");
     if (isFor) {
       if (sawFor) return { refusal: "--for was given more than once; give it once" };
@@ -289,7 +293,7 @@ export function parseCaptureArgs(
       return { refusal: `the only option is --for <checkout>, not ${token}` };
     } else if (projectRoot === undefined) {
       projectRoot = token;
-    } else if (isDirectory(token)) {
+    } else if (!forOnLine && isDirectory(token)) {
       return { refusal: `unexpected second path ${token}; did you mean --for ${token}?` };
     } else {
       ignored.push(token);
