@@ -421,3 +421,41 @@ describe("AC-STE-939.2 / .5 an unreadable entry is named, and the sweep goes on 
     expect(line).toMatch(/stop/i);
   });
 });
+
+// Review r3 of dpt#207 (nit 7): `path` gave a backup path to files inside the git dir. A plant
+// there would edit git's own state, so any path inside the git dir is refused: `.git/...` in a
+// primary checkout, the `.git` gitfile of a linked worktree, and anything under the dir it names.
+describe("AC-STE-939.1 path refuses anything inside the git dir (review r3)", () => {
+  test("a file under .git/ in a primary checkout is refused, nothing written", () => {
+    const { repo, gitDir } = mkRepo();
+    const r = run(repo, ["path", "AC-1.1", ".git/config"]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("Refusing:");
+    expect(r.out).toBe("");
+    expect(existsSync(join(gitDir, "dpt-defect-check"))).toBe(false);
+  });
+
+  test("in a linked worktree, the .git gitfile and a file under its git dir are refused", () => {
+    const { repo } = mkRepo();
+    sh(repo, ["git", "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A"]);
+    sh(repo, ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"]);
+    const wt = join(repo, "linked");
+    sh(repo, ["git", "worktree", "add", "-q", wt, "HEAD"]);
+    const wtGitDir = sh(wt, ["git", "rev-parse", "--absolute-git-dir"]);
+    expect(run(wt, ["path", "AC-1.1", ".git"]).code).toBe(2);
+    expect(run(wt, ["path", "AC-1.1", join(wtGitDir, "HEAD")]).code).toBe(2);
+    expect(run(wt, ["path", "AC-1.1", "src/a.txt"]).code).toBe(0);
+  });
+
+  test("from a subdirectory, a path into .git is still refused", () => {
+    const { repo } = mkRepo();
+    expect(run(join(repo, "src"), ["path", "AC-1.1", "../.git/config"]).code).toBe(2);
+    expect(run(join(repo, "src"), ["path", "AC-1.1", "a.txt"]).code).toBe(0);
+  });
+
+  test("an ordinary file whose name starts with .git is still accepted", () => {
+    const { repo } = mkRepo();
+    writeFileSync(join(repo, ".gitignore"), "x\n");
+    expect(run(repo, ["path", "AC-1.1", ".gitignore"]).code).toBe(0);
+  });
+});

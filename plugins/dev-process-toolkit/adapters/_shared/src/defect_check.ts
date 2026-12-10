@@ -37,8 +37,15 @@ export function cleanAc(acId: string): void {
 export function defectCheckPaths(acId: string, file: string): { backup: string; plant1: string; plant2: string } {
   checkAcId(acId);
   const root = checkoutRoot();
-  const rel = relative(root, real(file));
+  const abs = real(file);
+  const rel = relative(root, abs);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) throw new Error(`file outside the checkout: ${file}`);
+  // A plant inside git's own state would edit the repository, not the source: refuse `.git` (a
+  // primary checkout's directory or a linked worktree's gitfile) and anything under the git dir or
+  // the common git dir, wherever they live (review r3 of dpt#207).
+  const within = (dir: string) => abs === dir || abs.startsWith(`${dir}/`);
+  const gitDirs = [git(["rev-parse", "--absolute-git-dir"]), git(["rev-parse", "--path-format=absolute", "--git-common-dir"])].map(real);
+  if (rel === ".git" || rel.startsWith(`.git/`) || gitDirs.some(within)) throw new Error(`file inside the git dir: ${file}`);
   const base = join(defectBase(), acId, rel);
   return { backup: `${base}.bak`, plant1: `${base}.plant1`, plant2: `${base}.plant2` };
 }
