@@ -720,30 +720,30 @@ describe("AC-STE-669.7 — skill counts and reachability", () => {
   const README = (): string => read(join(REPO_ROOT, "README.md"));
   const CLAUDE_MD = (): string => read(join(REPO_ROOT, "CLAUDE.md"));
 
-  test("on disk: 30 skills, 21 user-invocable, 9 dispatch", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("on disk: 30 skills, 21 user-invocable, 9 dispatch", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     const { userInvocable, dispatch } = readShippedSkills(PLUGIN_ROOT);
-    expect(userInvocable.length + dispatch.length).toBe(30); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-    expect(userInvocable.length).toBe(21); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+    expect(userInvocable.length + dispatch.length).toBe(30); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(userInvocable.length).toBe(21); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     expect(dispatch.length).toBe(9);
   });
 
-  test("CLAUDE.md: 30 slash commands (21 user-invocable + 9 dispatch", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-    expect(CLAUDE_MD()).toMatch(/30\s+slash commands\s+\(21\s+user-invocable\s+\+\s+9\s+dispatch/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("CLAUDE.md: 30 slash commands (21 user-invocable + 9 dispatch", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(CLAUDE_MD()).toMatch(/30\s+slash commands\s+\(21\s+user-invocable\s+\+\s+9\s+dispatch/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
   });
 
-  test("README: `21 commands, 8 agents` and the `30 (21 + 9)` repo-tree row", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("README: `21 commands, 8 agents` and the `30 (21 + 9)` repo-tree row", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     const body = README();
-    expect(body.split("\n")[2] ?? "").toMatch(/21\s+commands?,\s+8\s+agents?/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-    expect(body).toMatch(/30\s*\(21\s*\+\s*9\)/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-    expect(body).toMatch(/\(21 user-invocable \+ 9 internal forks\)/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+    expect(body.split("\n")[2] ?? "").toMatch(/21\s+commands?,\s+8\s+agents?/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(body).toMatch(/30\s*\(21\s*\+\s*9\)/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(body).toMatch(/\(21 user-invocable \+ 9 internal forks\)/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
   });
 
-  test("specs/technical-spec.md: 21 user-invocable SKILL.md files", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-    expect(read(join(REPO_ROOT, "specs", "technical-spec.md"))).toMatch(/21 user-invocable SKILL\.md files/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("specs/technical-spec.md: 21 user-invocable SKILL.md files", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(read(join(REPO_ROOT, "specs", "technical-spec.md"))).toMatch(/21 user-invocable SKILL\.md files/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
   });
 
-  test("specs/testing-spec.md: all 30 skills", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-    expect(read(join(REPO_ROOT, "specs", "testing-spec.md"))).toMatch(/all 30 skills/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("specs/testing-spec.md: all 30 skills", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(read(join(REPO_ROOT, "specs", "testing-spec.md"))).toMatch(/all 30 skills/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
   });
 
   test("the README reaches /video — a diagram node or named in the carve-out prose", () => {

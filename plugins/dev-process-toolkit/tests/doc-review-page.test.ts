@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -53,12 +53,14 @@ const fragmentFile = (html: string): string => {
   return p;
 };
 const build = (html: string) =>
-  buildDocReviewPage({ projectRoot: dir, source, fragment: fragmentFile(html), out: join(dir, "out", "page.html") });
+  buildDocReviewPage({ projectRoot: dir, source, fragment: fragmentFile(html) });
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "doc-review-"));
   source = join(dir, "notes.md");
   writeFileSync(source, SOURCE);
+  mkdirSync(join(dir, "specs"), { recursive: true });
+  writeFileSync(join(dir, "specs", "settings.yaml"), "schema_version: 1\nmin_dpt_version: 3.0.0\ndoc_review:\n  enabled: true\n"); // AC-STE-935.25
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -94,7 +96,7 @@ describe("AC-DOCREVIEW.1 errors write no page", () => {
       const r = build(html);
       expect(r.outPath).toBeNull();
       expect(r.errors.some((e) => pattern.test(e))).toBe(true);
-      expect(existsSync(join(dir, "out", "page.html"))).toBe(false);
+      expect(existsSync(docReviewPagesDir(dir))).toBe(false);
     });
   }
 
@@ -106,9 +108,9 @@ describe("AC-DOCREVIEW.1 errors write no page", () => {
 
   test("the CLI exits 1 on errors, 0 on success, 2 on usage", () => {
     const out: string[] = [];
-    expect(main([dir, source, fragmentFile(GOOD + "<script></script>"), "--out", join(dir, "x.html")], (s) => out.push(s))).toBe(1);
+    expect(main([dir, source, fragmentFile(GOOD + "<script></script>")], (s) => out.push(s))).toBe(1);
     expect(out.join("")).toContain("page NOT written");
-    expect(main([dir, source, fragmentFile(GOOD), "--out", join(dir, "x.html")], () => {})).toBe(0);
+    expect(main([dir, source, fragmentFile(GOOD)], () => {})).toBe(0);
     expect(main([dir, source], () => {})).toBe(2);
   });
 });
@@ -138,7 +140,7 @@ describe("AC-DOCREVIEW.4 the page", () => {
     const page = readFileSync(r.outPath!, "utf-8");
     const sha = createHash("sha256").update(SOURCE).digest("hex").slice(0, 12);
     expect(page).toContain(`sha ${sha}`);
-    const json = /<script type="application\/json" id="rv-data">(.*?)<\/script>/s.exec(page)![1]!;
+    const json = /<script id="rv-data" type="application\/json">(.*?)<\/script>/s.exec(page)![1]!;
     expect(json).not.toContain("<breaks>");
     const data = JSON.parse(json);
     expect(data.lines).toEqual(SOURCE.replace(/\n$/, "").split("\n"));
@@ -148,9 +150,11 @@ describe("AC-DOCREVIEW.4 the page", () => {
 });
 
 describe("AC-DOCREVIEW.5 default output path", () => {
-  test("without --out the page lands at docReviewPagesDir/<slug>.html", () => {
+  test("AC-STE-935.5/.18 the page lands under docReviewPagesDir, named from the project-relative path", () => {
     const r = buildDocReviewPage({ projectRoot: dir, source, fragment: fragmentFile(GOOD) });
-    expect(r.outPath).toBe(join(docReviewPagesDir(dir), "notes.html"));
+    expect(r.outPath).not.toBeNull();
+    expect(r.outPath!.startsWith(docReviewPagesDir(dir) + "/")).toBe(true);
+    expect(r.outPath).not.toBe(join(docReviewPagesDir(dir), "notes.html"));
     expect(existsSync(r.outPath!)).toBe(true);
   });
 
@@ -165,12 +169,12 @@ describe("AC-DOCREVIEW.5 default output path", () => {
 
 describe("AC-DOCREVIEW.6 the shipped example", () => {
   test("builds with zero errors and zero warnings", () => {
-    const r = buildDocReviewPage({
-      projectRoot: dir,
-      source: join(SKILL_DIR, "examples", "sample.md"),
-      fragment: join(SKILL_DIR, "examples", "sample.content.html"),
-      out: join(dir, "sample.html"),
-    });
+    // Amended by AC-STE-935.17 (M_0351b8): the example is copied into the project, since sources outside it are refused.
+    const source = join(dir, "sample.md");
+    const fragment = join(dir, "sample.content.html");
+    writeFileSync(source, readFileSync(join(SKILL_DIR, "examples", "sample.md"), "utf-8"));
+    writeFileSync(fragment, readFileSync(join(SKILL_DIR, "examples", "sample.content.html"), "utf-8"));
+    const r = buildDocReviewPage({ projectRoot: dir, source, fragment });
     expect(r.errors).toEqual([]);
     expect(r.warnings).toEqual([]);
   });

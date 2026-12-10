@@ -223,7 +223,7 @@ Violations are review-blocking: a canonical reference doc that includes LLM-inve
 
 ## 5. Out of Scope
 
-- ~~No new slash commands (depth over breadth)~~ — superseded in v3.2.0 (2026-11-04 ruling): /retro (STE-719) ships as the 20th user-invocable command. Any later command needs its own note here. /doc-review (proposed from outside, pending the maintainer's ruling) ships as the 21st: it renders an FR as a review page and changes nothing but that page.
+- ~~No new slash commands (depth over breadth)~~ — superseded in v3.2.0 (2026-11-04 ruling): /retro (STE-719) ships as the 20th user-invocable command. Any later command needs its own note here. /doc-review (STE-935, accepted by the maintainer on 2026-12-10, subject to review) ships as the 21st: it renders a document as a review page and edits only the reviewed FR when its feedback is applied.
 - No fast-track workflow skipping ceremony — still in force (v3.2.0): /retro reads the record and changes a setting only on explicit approval (STE-728), and v3.3.0 reuse, only when its knob is on, shortens a gate run that really happens; neither skips a gate, a review or an approval.
 - ~~No hooks/bin/.lsp.json in the plugin~~ — superseded in v3.1.0: hooks ship in hooks/hooks.json since STE-289, and v3.1.0 adds an opt-in tool-call capture hook that only an approved settings change registers. bin/ and .lsp.json stay out of scope.
 - ~~No multi-agent orchestration~~ — superseded in v3.2.0: /tdd forks four subagents (STE-225) and /deliver drives spawned workers (STE-464); /retro grades only what their parent session can see.

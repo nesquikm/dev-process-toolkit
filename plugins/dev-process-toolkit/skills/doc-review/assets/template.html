@@ -2,6 +2,7 @@
 <html lang="__RV_LANG__">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-UQ0eo8h5WNPUj1K3c7KJLj8cUIsgo6Sf/j/C3unWPo0='; style-src 'unsafe-inline'; img-src data:">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__RV_TITLE__ · review</title>
 <style>
@@ -179,6 +180,8 @@ summary { cursor: pointer; color: var(--accent); }
     Your marks are kept in this browser.</p>
 </header>
 
+<script id="rv-data" type="application/json">__RV_DATA__</script>
+
 __RV_CONTENT__
 
 <section id="rv-finish">
@@ -208,11 +211,10 @@ __RV_CONTENT__
   <span id="rv-flash" role="status" aria-live="polite"></span>
 </div>
 
-<script type="application/json" id="rv-data">__RV_DATA__</script>
 <script>
 (function () {
   "use strict";
-  var D = JSON.parse(document.getElementById("rv-data").textContent);
+  var D = JSON.parse(document.querySelector('script#rv-data[type="application/json"]').textContent);
   var KEY = "doc-review:" + D.path + ":" + D.hash;
   var VERDICTS = { approve: "Approve", changes: "Approve with changes", rework: "Rework" };
   var LABELS = {

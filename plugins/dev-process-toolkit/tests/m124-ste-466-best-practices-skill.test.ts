@@ -172,19 +172,19 @@ describe("AC-STE-466.1 — /deps idiom mirror: router + four subcommand sections
   });
 });
 
-describe("AC-STE-466.1 — on-disk ground truth: 30 skill dirs, 21 user-invocable", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-  test("30 skill directories, best-practices among them", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+describe("AC-STE-466.1 — on-disk ground truth: 30 skill dirs, 21 user-invocable", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+  test("30 skill directories, best-practices among them", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     const dirs = skillDirs();
-    expect(dirs.length).toBe(30); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+    expect(dirs.length).toBe(30); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     expect(dirs).toContain("best-practices");
   });
 
-  test("exactly 21 skills are user-invocable, best-practices among them; the fork/dispatch set is 9 (M125)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("exactly 21 skills are user-invocable, best-practices among them; the fork/dispatch set is 9 (M125)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     const dirs = skillDirs();
     const userInvocable = dirs.filter(
       (dir) => !declaresNonUserInvocable(readFileSync(join(SKILLS_DIR, dir, "SKILL.md"), "utf-8")),
     );
-    expect(userInvocable.length).toBe(21); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+    expect(userInvocable.length).toBe(21); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     expect(userInvocable).toContain("best-practices");
     expect(dirs.length - userInvocable.length).toBe(9);
   });
@@ -193,9 +193,9 @@ describe("AC-STE-466.1 — on-disk ground truth: 30 skill dirs, 21 user-invocabl
 describe("AC-STE-466.1 — README count surfaces (probe #57's exact lines)", () => {
   const readmeLines = (): string[] => mustRead(README).split("\n");
 
-  test("line 3 pitch reads `21 commands, 8 agents` (probe #57 parses line index 2)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("line 3 pitch reads `21 commands, 8 agents` (probe #57 parses line index 2)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     const line3 = readmeLines()[2] ?? "";
-    expect(line3).toMatch(/21\s+commands?,\s+8\s+agents?/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+    expect(line3).toMatch(/21\s+commands?,\s+8\s+agents?/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
   });
 
   test("the lifecycle prose states the DIAGRAM's node count, derived", () => {
@@ -205,16 +205,16 @@ describe("AC-STE-466.1 — README count surfaces (probe #57's exact lines)", () 
     const body = mustRead(README);
     expect(readDiagramIntroCount(body)).toBe(readDiagramNodes(body).length);
     expect(onlyLine(body, /^A Claude Code plugin that adds/)).toMatch(
-      /\b21 commands\b/, // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+      /\b21 commands\b/, // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     );
   });
 
-  test("the repo-tree skills row reads `30 (21 + 9)` with `(21 user-invocable + 9 internal forks)`", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("the repo-tree skills row reads `30 (21 + 9)` with `(21 user-invocable + 9 internal forks)`", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     const rows = readmeLines().filter((l) => l.includes("── skills/"));
     expect(rows).toHaveLength(1);
     const row = rows[0]!;
-    expect(row).toMatch(/30\s+\(21\s*\+\s*9\)/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-    expect(row).toMatch(/\(21 user-invocable \+ 9 internal forks\)/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+    expect(row).toMatch(/30\s+\(21\s*\+\s*9\)/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(row).toMatch(/\(21 user-invocable \+ 9 internal forks\)/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
   });
 
   test("`Nine additional skills` — the dispatch count moved with setup-template (M125)", () => {
@@ -223,7 +223,7 @@ describe("AC-STE-466.1 — README count surfaces (probe #57's exact lines)", () 
 });
 
 describe("AC-STE-466.1 — CLAUDE.md count surfaces (probe #57 reads them by content)", () => {
-  test("the skills row: 30 slash commands (21 user-invocable + 9 dispatch …)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("the skills row: 30 slash commands (21 user-invocable + 9 dispatch …)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
     // Content-anchored, not `split("\\n")[14]`. Probe #57 read this row off a
     // fixed index until STE-567 de-anchored it; a pin on the index outlived
     // the coupling it recorded.
@@ -233,8 +233,8 @@ describe("AC-STE-466.1 — CLAUDE.md count surfaces (probe #57 reads them by con
     expect(rows).toHaveLength(1);
     const line15 = rows[0]!;
     expect(line15).toMatch(/^├── skills\//);
-    expect(line15).toMatch(/30\s+slash commands?/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-    expect(line15).toMatch(/\(21\s+user-invocable\s*\+\s*9\s+dispatch/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+    expect(line15).toMatch(/30\s+slash commands?/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(line15).toMatch(/\(21\s+user-invocable\s*\+\s*9\s+dispatch/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
   });
 
   test("the agents row is untouched: 8 subagent templates", () => {
@@ -243,27 +243,27 @@ describe("AC-STE-466.1 — CLAUDE.md count surfaces (probe #57 reads them by con
 });
 
 describe("AC-STE-466.1 — remaining count surfaces", () => {
-  test("specs/technical-spec.md skills row: 21 user-invocable SKILL.md files", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-    expect(mustRead(TECH_SPEC)).toMatch(/21 user-invocable SKILL\.md files/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("specs/technical-spec.md skills row: 21 user-invocable SKILL.md files", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(mustRead(TECH_SPEC)).toMatch(/21 user-invocable SKILL\.md files/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
   });
 
-  test("specs/testing-spec.md v2-minimal row: all 30 skills", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-    expect(mustRead(TESTING_SPEC)).toMatch(/all 30 skills/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("specs/testing-spec.md v2-minimal row: all 30 skills", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(mustRead(TESTING_SPEC)).toMatch(/all 30 skills/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
   });
 
-  test("docs/skill-anatomy.md canonical-example line: the other 29 skills", () => { // Amended by AC-STE-719.14 (M_d1b4b7): 27 -> 28, /retro carries no allowed-tools — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+  test("docs/skill-anatomy.md canonical-example line: the other 29 skills", () => { // Amended by AC-STE-719.14 (M_d1b4b7): 27 -> 28, /retro carries no allowed-tools — Amended by AC-STE-935.8: one more user-invocable skill
     const lines = mustRead(SKILL_ANATOMY)
       .split("\n")
       .filter((l) => l.includes("canonical read-only example"));
     expect(lines).toHaveLength(1);
-    expect(lines[0]!).toMatch(/the other 29 skills/); // Amended by AC-STE-719.14 (M_d1b4b7): 27 -> 28, /retro carries no allowed-tools — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+    expect(lines[0]!).toMatch(/the other 29 skills/); // Amended by AC-STE-719.14 (M_d1b4b7): 27 -> 28, /retro carries no allowed-tools — Amended by AC-STE-935.8: one more user-invocable skill
   });
 });
 
 // Meta-meta pins — house M108→M109→M123 pattern: the shipped count-pin
 // suites must be RE-KEYED to the new 18 / 26 forms, not deleted and not left
 // green on stale numbers. Substring pins sidestep regex double-escaping.
-describe("AC-STE-466.1 — shipped count-pin suites re-key to the 21 / 30 forms (M_1e0717)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+describe("AC-STE-466.1 — shipped count-pin suites re-key to the 21 / 30 forms (M_1e0717)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
   const testSrc = (name: string): string => mustRead(join(import.meta.dir, name));
 
   for (const suite of [
@@ -273,9 +273,9 @@ describe("AC-STE-466.1 — shipped count-pin suites re-key to the 21 / 30 forms 
   ]) {
     test(`${suite} carries the new live-tree literals`, () => {
       const src = testSrc(suite);
-      expect(src).toContain("21 commands"); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-      expect(src).toContain("all 30 skills"); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
-      expect(src).toContain("the other 29 skills"); // Amended by AC-STE-719.14 (M_d1b4b7): 27 -> 28, /retro carries no allowed-tools — Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+      expect(src).toContain("21 commands"); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+      expect(src).toContain("all 30 skills"); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+      expect(src).toContain("the other 29 skills"); // Amended by AC-STE-719.14 (M_d1b4b7): 27 -> 28, /retro carries no allowed-tools — Amended by AC-STE-935.8: one more user-invocable skill
     });
   }
 });

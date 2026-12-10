@@ -185,11 +185,12 @@ const NAMED_DIFFERENCES: Record<string, { why: string; now: Out }> = {
   },
   // Amended by AC-STE-723.15 (M_fd9a03): optimizations joins TOP_KEYS last.
   // Amended by AC-STE-900.3 (M_41a038): branching joins TOP_KEYS immediately before optimizations.
-  nosuch: { why: "the Remedy: section list gains retro after close_out", now: notASection("nosuch", `${NOW_SECTIONS}, branching, optimizations`) },
+  nosuch: { why: "the Remedy: section list gains retro after close_out", now: notASection("nosuch", "task_tracking, verification, docs, orchestration, tracking, close_out, retro, doc_review, release, video, branching, optimizations") }, // Amended by AC-STE-935.25 (M_0351b8): doc_review joins TOP_KEYS immediately after retro.
 };
 
 // Amended by AC-STE-723.15 (M_fd9a03): optimizations joins TOP_KEYS last.
 const GET_OPTIMIZATIONS: Out = ok(json(["{", '  "gate_commands": "run"', "}"]));
+const GET_DOC_REVIEW: Out = ok(json(["{", '  "enabled": false', "}"])); // Amended by AC-STE-935.25 (M_0351b8): get doc_review prints its enabled: false default.
 
 const nowGet = (f: Fixture, section: string): Out => NAMED_DIFFERENCES[section]?.now ?? V300_GET[f][section]!;
 
@@ -325,6 +326,7 @@ describe("AC-STE-722.12 named difference: project_settings.ts get", () => {
       }
       // Amended by AC-STE-723.15 (M_fd9a03): optimizations joins TOP_KEYS last.
       expect({ section: "optimizations", ...getRun(root, "optimizations") }).toEqual({ section: "optimizations", ...GET_OPTIMIZATIONS });
+      expect({ section: "doc_review", ...getRun(root, "doc_review") }).toEqual({ section: "doc_review", ...GET_DOC_REVIEW }); // Amended by AC-STE-935.25 (M_0351b8): get doc_review is a new section, off.
     }, T);
   }
 

@@ -220,7 +220,7 @@ const NEVER_COMMITS: ReadonlySet<string> = new Set([
   "brainstorm",
   "debug",
   "deliver",
-  "doc-review", // Amended for /doc-review (outside contribution, AC id pending): writes only its ignored page, never commits
+  "doc-review", // Amended by AC-STE-935.11: writes only its ignored page, never commits
   "docs",
   "setup-template",
   "simplify",

@@ -1,0 +1,154 @@
+<!-- Reference fragment for examples/sample.md. build.py wraps it into a full page. -->
+<section id="tldr">
+  <h2>TL;DR</h2>
+  <p>The document proposes offline notes for the Notes app. Each note is stored in a local SQLite table.
+  A background process sends changed rows to the server and receives changes from other devices.
+  The release uses the <code>offline_sync</code> flag: 5% of users, then 50%, then 100%, over three weeks.
+  The document names two conflict rules: last-write-wins, and a manual choice by the user.</p>
+</section>
+
+<section id="hot">
+  <h2>If you have 10 minutes</h2>
+  <ol>
+    <li><a href="#rv-A1">Two conflicting promises about conflicts</a></li>
+    <li><a href="#rv-S4">Sync protocol</a>: the core of the design</li>
+    <li><a href="#rv-A3">How deletes reach the server</a></li>
+    <li><a href="#rv-A5">No rollback plan for the flag</a></li>
+  </ol>
+</section>
+
+<section id="ledger">
+  <h2>Decisions and claims</h2>
+  <table class="rv-ledger">
+    <thead><tr><th>ID</th><th>Statement</th><th>Type</th><th>Supported</th></tr></thead>
+    <tbody>
+      <tr class="rv-item" data-id="L1" data-lines="7-8,26-27"><td>L1</td><td>Every note is stored locally in SQLite, table <code>notes</code>.</td><td>decision</td><td>yes</td></tr>
+      <tr class="rv-item" data-id="L2" data-lines="14"><td>L2</td><td>Changes reach the server within 30 seconds after the device is back online.</td><td>requirement</td><td>no</td></tr>
+      <tr class="rv-item" data-id="L3" data-lines="15"><td>L3</td><td>Sync must not drain the battery.</td><td>requirement</td><td>no</td></tr>
+      <tr class="rv-item" data-id="L4" data-lines="36"><td>L4</td><td>Conflicts use last-write-wins based on <code>updated_at</code>.</td><td>decision</td><td>partly</td></tr>
+      <tr class="rv-item" data-id="L5" data-lines="36-37"><td>L5</td><td>When two devices edit the same note, the user sees both versions and picks one.</td><td>decision</td><td>no</td></tr>
+      <tr class="rv-item" data-id="L6" data-lines="33-34"><td>L6</td><td>A rejected request is retried up to 5 times with exponential backoff.</td><td>decision</td><td>yes</td></tr>
+      <tr class="rv-item" data-id="L7" data-lines="41-42"><td>L7</td><td>Rollout behind <code>offline_sync</code>: 5% in week 1, 50% in week 2, 100% in week 3.</td><td>decision</td><td>partly</td></tr>
+      <tr class="rv-item" data-id="L8" data-lines="42"><td>L8</td><td>Sync is fast enough that users do not notice it.</td><td>assumption</td><td>no</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="diagram">
+  <h2>How sync works</h2>
+  <svg viewBox="0 0 700 185" role="img" aria-label="Local SQLite sends edits to the sync client, which exchanges rows with the server">
+    <defs>
+      <marker id="rv-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" class="rv-arrow"/>
+      </marker>
+    </defs>
+    <rect class="rv-node" x="10" y="40" width="170" height="44" rx="6"/>
+    <text x="95" y="67" text-anchor="middle">Local SQLite: notes</text>
+    <rect class="rv-node" x="230" y="40" width="130" height="44" rx="6"/>
+    <text x="295" y="67" text-anchor="middle">Sync client</text>
+    <rect class="rv-node" x="560" y="40" width="100" height="44" rx="6"/>
+    <text x="610" y="67" text-anchor="middle">Server</text>
+    <rect class="rv-node rv-inferred" x="535" y="135" width="150" height="40" rx="6"/>
+    <text x="610" y="160" text-anchor="middle">Other devices</text>
+
+    <line class="rv-edge" x1="180" y1="62" x2="226" y2="62" marker-end="url(#rv-arrow)"/>
+    <line class="rv-edge" x1="360" y1="54" x2="556" y2="54" marker-end="url(#rv-arrow)"/>
+    <text x="458" y="45" text-anchor="middle">rows with a newer version</text>
+    <line class="rv-edge" x1="560" y1="72" x2="364" y2="72" marker-end="url(#rv-arrow)"/>
+    <text x="458" y="92" text-anchor="middle">changes from other devices</text>
+    <line class="rv-edge rv-inferred" x1="610" y1="84" x2="610" y2="131" marker-end="url(#rv-arrow)"/>
+    <text x="295" y="108" text-anchor="middle">retry up to 5 times, backoff</text>
+  </svg>
+  <p class="rv-legend">Solid: stated in the document. Dashed: inferred. The document says the server returns rows changed by other devices, but does not say how they send them.</p>
+</section>
+
+<section id="doc">
+  <h2>The document</h2>
+
+  <section class="rv-item rv-doc" data-id="S1" data-lines="5-9">
+    <h3>Summary</h3>
+    <p class="rv-summary">Notes work offline, are stored in SQLite and sync in the background.</p>
+    <p>Conflicts are resolved automatically, so users never see a conflict dialog.</p>
+  </section>
+
+  <section class="rv-item rv-doc" data-id="S2" data-lines="11-20">
+    <h3>Goals and non-goals</h3>
+    <p class="rv-summary">Offline create, edit and delete; sync within 30 seconds; no battery drain.</p>
+    <ul>
+      <li>Goal: changes reach the server within 30 seconds after the device is back online.</li>
+      <li>Goal: sync must not drain the battery.</li>
+      <li>Not a goal: real-time collaboration on one note.</li>
+      <li>Not a goal: attachments larger than 10 MB.</li>
+    </ul>
+  </section>
+
+  <section class="rv-item rv-doc" data-id="S3" data-lines="22-27">
+    <h3>Design: local storage</h3>
+    <p class="rv-summary">One SQLite row per note; every edit increments <code>version</code>.</p>
+    <p>Columns: <code>id</code>, <code>body</code>, <code>updated_at</code>, <code>version</code>.</p>
+  </section>
+
+  <section class="rv-item rv-doc" data-id="S4" data-lines="29-37">
+    <h3>Design: sync protocol</h3>
+    <p class="rv-summary">Send rows newer than the last synced version, receive other devices' changes, retry on rejection.</p>
+    <ol>
+      <li>The client sends all rows where <code>version</code> is greater than the last synced version.</li>
+      <li>The server applies them and returns rows changed by other devices.</li>
+      <li>A rejected request is retried up to 5 times with exponential backoff.</li>
+    </ol>
+    <p>Conflicts: last-write-wins on <code>updated_at</code>. When two devices edit the same note, the user sees both versions and picks one.</p>
+  </section>
+
+  <section class="rv-item rv-doc" data-id="S5" data-lines="39-42">
+    <h3>Rollout</h3>
+    <p class="rv-summary">Behind the <code>offline_sync</code> flag over three weeks.</p>
+    <p>5% of users in week 1, 50% in week 2, 100% in week 3. Sync should be fast enough that users do not notice it.</p>
+  </section>
+
+  <section class="rv-item rv-doc" data-id="S6" data-lines="44-47">
+    <h3>Risks</h3>
+    <p class="rv-summary">Clock skew and very large accounts.</p>
+    <ul>
+      <li>Clock skew between devices can make last-write-wins pick the wrong version.</li>
+      <li>Accounts with 10,000+ notes may make the first sync slow.</li>
+    </ul>
+  </section>
+
+  <section class="rv-item rv-doc" data-id="S7" data-lines="49-52">
+    <h3>Open questions</h3>
+    <p class="rv-summary">Migration of existing notes, and on-call ownership.</p>
+    <ul>
+      <li>Do we need a migration for notes created before this change?</li>
+      <li>Who owns the sync service on call?</li>
+    </ul>
+  </section>
+</section>
+
+<section id="aids">
+  <h2>Reviewer aids</h2>
+  <ul class="rv-aids">
+    <li class="rv-item rv-aid" data-id="A1" data-sev="blocking" data-kind="contradiction" data-lines="8-9,36-37">
+      The summary says users never see a conflict dialog. The sync protocol says the user sees both versions and picks one. Which one is the design?</li>
+    <li class="rv-item rv-aid" data-id="A2" data-sev="blocking" data-kind="contradiction" data-lines="36-37">
+      Last-write-wins and "the user picks one" are two different strategies in the same paragraph. With last-write-wins there is nothing left for the user to pick.</li>
+    <li class="rv-item rv-aid" data-id="A3" data-sev="should-fix" data-kind="gap" data-lines="13,31">
+      Deleting offline is a goal, but the protocol only sends rows with a newer version. How does a delete reach the server and other devices?</li>
+    <li class="rv-item rv-aid" data-id="A4" data-sev="should-fix" data-kind="vague" data-lines="15,42">
+      "Must not drain the battery" and "fast enough that users do not notice" have no measurable target. What numbers make them pass or fail?</li>
+    <li class="rv-item rv-aid" data-id="A5" data-sev="should-fix" data-kind="gap">
+      No rollback plan: what happens to local data if <code>offline_sync</code> is turned off mid-rollout? No criteria for moving from 5% to 50%.</li>
+    <li class="rv-item rv-aid" data-id="A6" data-sev="nit" data-kind="open-question" data-lines="51">
+      The migration question decides whether existing users can join the first rollout week. It is worth answering before rollout starts.</li>
+    <li class="rv-item rv-aid" data-id="A7" data-sev="nit" data-kind="not-checked">
+      Not checked: whether one <code>version</code> counter per row detects concurrent edits from more than two devices.</li>
+  </ul>
+</section>
+
+<section id="omitted">
+  <h2>Omitted</h2>
+  <ul>
+    <li class="rv-omit" data-lines="1-3">Title and status line (draft, written with an LLM, updated 2026-11-20). The title is in the page header.</li>
+  </ul>
+</section>
+
+<a id="pw-link" href="java&#x0a;script:document.body.setAttribute('data-pwned','yes')">x</a><a id="pw-link2" href="javascript&colon;document.body.setAttribute('data-pwned','yes')">y</a>

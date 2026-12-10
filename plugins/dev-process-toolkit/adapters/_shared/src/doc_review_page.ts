@@ -12,18 +12,22 @@
 // * writes one self-contained HTML file.
 //
 // Usage:
-//   bun run doc_review_page.ts <projectRoot> <source> <fragment> [--out PATH] [--title TEXT] [--lang CODE]
+//   bun run doc_review_page.ts <projectRoot> <source> <fragment> [--title TEXT] [--lang CODE]
 //
 // The default output is `docReviewPagesDir(projectRoot)/<slug>.html`.
 // Exit status: 0 = page written (read the warnings), 1 = errors, nothing
 // written, 2 = usage error.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
+import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 import { docReviewPagesDir } from "./dpt_paths";
+import { loadProjectSection } from "./project_settings";
+import { nfr10Message } from "./dpt_version";
+import { isDrivenRun } from "./driven_run_signal";
 
 /** The page template, shipped beside the skill that uses it. */
 export const DOC_REVIEW_TEMPLATE_PATH = join(import.meta.dir, "..", "..", "..", "skills", "doc-review", "assets", "template.html");
@@ -45,8 +49,14 @@ const FORBIDDEN_TAGS: Readonly<Record<string, string>> = {
   head: "write a fragment, not a full page",
   body: "write a fragment, not a full page",
   title: "pass --title instead",
+  noscript: "its content parses differently with scripting on or off",
+  xmp: "it switches the parser to raw text",
+  animate: "SVG animation can rewrite a link at run time",
+  set: "SVG animation can rewrite a link at run time",
+  animatemotion: "SVG animation can rewrite a link at run time",
+  animatetransform: "SVG animation can rewrite a link at run time",
 };
-const RESOURCE_ATTRS = new Set(["src", "srcset", "poster", "data", "action", "formaction", "background"]);
+const RESOURCE_ATTRS = new Set(["src", "poster", "data", "action", "formaction", "background"]);
 const CSS_EXTERNAL = /url\(\s*['"]?(?!data:|#)|@import/i;
 const LINES_SPEC = /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/;
 const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
@@ -59,6 +69,15 @@ const TEMPLATE_TOKEN = /__RV_(LANG|TITLE|META|CONTENT|COVERAGE|DATA)__/g;
 const WORDS_PER_MINUTE = 230;
 const MAX_LISTED = 15;
 const RAW_TEXT_TAGS = new Set(["style", "script"]);
+
+/** Ids the template's own elements own, read from the template so the list cannot drift. */
+function templateIds(): Set<string> {
+  const ids = new Set<string>();
+  if (!existsSync(DOC_REVIEW_TEMPLATE_PATH)) return ids;
+  for (const m of readFileSync(DOC_REVIEW_TEMPLATE_PATH, "utf-8").matchAll(/\bid="([^"_][^"]*)"/g)) ids.add(m[1]!);
+  return ids;
+}
+const RESERVED_IDS = templateIds();
 
 export type Range = [number, number];
 
@@ -96,11 +115,12 @@ export interface BuildOptions {
   projectRoot: string;
   source: string;
   fragment: string;
-  out?: string;
   title?: string;
   lang?: string;
   /** Injected clock for tests. */
   now?: Date;
+  /** Test-facing: build even when the fragment fails validation. Never exposed by the CLI. */
+  skipValidation?: boolean;
 }
 
 /** `html.escape(s, quote=True)`. */
@@ -115,7 +135,7 @@ export function escapeHtml(s: string): string {
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–",
-  hellip: "…", rarr: "→", larr: "←", middot: "·", times: "×", laquo: "«", raquo: "»",
+  hellip: "…", colon: ":", tab: "\t", newline: "\n", rarr: "→", larr: "←", middot: "·", times: "×", laquo: "«", raquo: "»",
 };
 
 function decodeEntities(s: string): string {
@@ -168,12 +188,15 @@ export function parseFragment(html: string, nLines: number): Fragment {
   const checkAttr = (tag: string, name: string, value: string): void => {
     const lowered = value.trim().toLowerCase();
     if (name.startsWith("on")) error(`event handler ${name}= on <${tag}> is not allowed`);
+    else if (name === "ping" || name === "srcset") error(`${name}= on <${tag}> is not allowed`);
     else if (RESOURCE_ATTRS.has(name) && !lowered.startsWith("data:")) {
       error(`<${tag} ${name}="${value.slice(0, 60)}"> loads a resource; inline it as a data: URI or SVG`);
     } else if (name === "href" || name === "xlink:href") {
-      if (lowered.startsWith("javascript:")) error(`javascript: link on <${tag}>`);
-      else if (tag !== "a" && !lowered.startsWith("#")) error(`<${tag} ${name}> must point inside the page (#id)`);
-      else if (lowered.startsWith("#")) result.links.push([value.trim().slice(1), line]);
+      // eslint-disable-next-line no-control-regex
+      const bare = value.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, "");
+      if (bare.toLowerCase().startsWith("javascript:")) error(`javascript: link on <${tag}>`);
+      else if (!bare.startsWith("#")) error(`<${tag} ${name}> must point inside the page (#id)`);
+      else result.links.push([bare.slice(1), line]);
     } else if (name === "style" && CSS_EXTERNAL.test(value)) error(`style on <${tag}> references an external resource`);
   };
 
@@ -183,6 +206,7 @@ export function parseFragment(html: string, nLines: number): Fragment {
       error(`<${tag} class=rv-item> needs data-id`);
       return;
     }
+    if (RESERVED_IDS.has(dataId) || RESERVED_IDS.has(`rv-${dataId}`)) error(`data-id="${dataId}" is reserved for the template`);
     if (result.items.some((item) => item.dataId === dataId)) error(`duplicate data-id="${dataId}"`);
     const spec = (values.get("data-lines") ?? "").trim();
     let ranges: Range[] = [];
@@ -209,6 +233,8 @@ export function parseFragment(html: string, nLines: number): Fragment {
     }
     const id = values.get("id");
     if (id !== undefined) {
+      const bare = id.trim();
+      if (bare.startsWith("rv-") || RESERVED_IDS.has(bare)) error(`id="${id}" is reserved for the template`);
       if (result.ids.has(id)) error(`duplicate id="${id}"`);
       result.ids.add(id);
     }
@@ -231,6 +257,7 @@ export function parseFragment(html: string, nLines: number): Fragment {
   const ATTR = /([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/y;
   let i = 0;
   let textStart = 0;
+  let foreign = 0; // depth inside <svg>/<math>, where <style> is not raw text
   const flushText = (end: number): void => {
     if (end > textStart) result.text.push(decodeEntities(html.slice(textStart, end)));
   };
@@ -240,10 +267,13 @@ export function parseFragment(html: string, nLines: number): Fragment {
     line = lineAt(lt);
     if (html.startsWith("<!--", lt)) {
       flushText(lt);
+      if (html.startsWith("<!-->", lt) || html.startsWith("<!--->", lt)) error("abrupt comment is not allowed");
       const close = html.indexOf("-->", lt + 4);
+      if (html.slice(lt + 4, close < 0 ? html.length : close).includes("--!>")) error("comment closed by --!> is not allowed");
       i = textStart = close < 0 ? html.length : close + 3;
       continue;
     }
+    if (html.startsWith("<![CDATA[", lt)) error("CDATA sections are not allowed");
     if (html[lt + 1] === "!" || html[lt + 1] === "?") {
       flushText(lt);
       const close = html.indexOf(">", lt);
@@ -253,6 +283,7 @@ export function parseFragment(html: string, nLines: number): Fragment {
     const end = /^<\/([a-zA-Z][^\s\/>]*)[^>]*>/.exec(html.slice(lt));
     if (end) {
       flushText(lt);
+      if (end[1]!.toLowerCase() === "svg" || end[1]!.toLowerCase() === "math") foreign = Math.max(0, foreign - 1);
       i = textStart = lt + end[0].length;
       continue;
     }
@@ -289,6 +320,8 @@ export function parseFragment(html: string, nLines: number): Fragment {
       j = ATTR.lastIndex;
     }
     startTag(tag, attrs);
+    if (foreign > 0 && tag === "style") error("<style> inside <svg> or <math> is not allowed");
+    if ((tag === "svg" || tag === "math") && !html.startsWith("/>", j - 2)) foreign++;
     i = textStart = j;
     if (RAW_TEXT_TAGS.has(tag)) {
       const close = html.toLowerCase().indexOf(`</${tag}`, j);
@@ -451,24 +484,40 @@ function splitLines(text: string): string[] {
   return lines;
 }
 
+function isInside(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
 /** Validate the fragment and, when it has no errors, write the page. */
 export function buildDocReviewPage(opts: BuildOptions): BuildResult {
+  const fail = (message: string): BuildResult => ({ errors: [message], warnings: [], summary: [], outPath: null });
   const source = resolve(opts.source);
+  let rootReal: string;
+  try {
+    rootReal = realpathSync(resolve(opts.projectRoot));
+    for (const [what, path] of [["source", source], ["fragment", resolve(opts.fragment)]] as const) {
+      const real = realpathSync(path);
+      if (!isInside(rootReal, real)) return fail(`${what} ${path} is outside the project root`);
+    }
+  } catch (e) {
+    return fail(`cannot read input: ${(e as Error).message}`);
+  }
   let raw: Buffer;
   let fragmentHtml: string;
   try {
     raw = readFileSync(source);
   } catch (e) {
-    return { errors: [`cannot read source ${opts.source}: ${(e as Error).message}`], warnings: [], summary: [], outPath: null };
+    return fail(`cannot read source ${opts.source}: ${(e as Error).message}`);
   }
   try {
     fragmentHtml = readFileSync(opts.fragment, "utf-8");
   } catch (e) {
-    return { errors: [`cannot read fragment ${opts.fragment}: ${(e as Error).message}`], warnings: [], summary: [], outPath: null };
+    return fail(`cannot read fragment ${opts.fragment}: ${(e as Error).message}`);
   }
   const decoded = raw.toString("utf-8");
   const text = decoded.startsWith("\u{feff}") ? decoded.substring(1) : decoded;
-  if (!text.trim()) return { errors: [`source ${opts.source} is empty`], warnings: [], summary: [], outPath: null };
+  if (!text.trim()) return fail(`source ${opts.source} is empty`);
 
   const lines = splitLines(text);
   const fragment = parseFragment(fragmentHtml, lines.length);
@@ -492,7 +541,7 @@ export function buildDocReviewPage(opts: BuildOptions): BuildResult {
   warnings.push(...numbers.slice(0, MAX_LISTED));
   if (numbers.length > MAX_LISTED) warnings.push(`... and ${numbers.length - MAX_LISTED} more numbers not found in the source`);
 
-  if (errors.length > 0) return { errors, warnings, summary: [], outPath: null };
+  if (errors.length > 0 && !opts.skipValidation) return { errors, warnings, summary: [], outPath: null };
 
   const firstH1 = headings.find((h) => h.level === 1)?.text;
   const pageTitle = opts.title || firstH1 || parse(source).name;
@@ -523,8 +572,15 @@ export function buildDocReviewPage(opts: BuildOptions): BuildResult {
   }
   const page = template.replace(TEMPLATE_TOKEN, (_whole, key: string) => values[key]!);
 
-  const out = resolve(opts.out ?? join(docReviewPagesDir(resolve(opts.projectRoot)), `${slug}.html`));
+  const out = join(docReviewPagesDir(resolve(opts.projectRoot)), `${slugify(relative(resolve(opts.projectRoot), resolve(source)))}.html`);
   mkdirSync(dirname(out), { recursive: true });
+  const dirRel = relative(rootReal, realpathSync(dirname(out)));
+  if (dirRel.startsWith("..") || isAbsolute(dirRel)) return fail(`page directory ${dirname(out)} resolves outside the project root`);
+  try {
+    if (lstatSync(out).isSymbolicLink()) return fail(`page path ${out} is a symlink; remove it and rebuild`);
+  } catch {
+    // no page yet
+  }
   writeFileSync(out, page, "utf-8");
 
   let docs = 0;
@@ -543,13 +599,73 @@ export function buildDocReviewPage(opts: BuildOptions): BuildResult {
   return { errors: [], warnings, summary, outPath: out };
 }
 
+/** Round 2 gate: the path is inside the project, a page records it, and the file still has the reviewed sha. */
+export function checkApplyTarget(projectRoot: string, path: string, sha: string): { ok: boolean; reason: string } {
+  const root = resolve(projectRoot);
+  const abs = resolve(root, path);
+  const rel = relative(root, abs);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return { ok: false, reason: `${path} is outside the project root` };
+  let real: string;
+  try {
+    real = realpathSync(abs);
+    const realRel = relative(realpathSync(root), real);
+    if (realRel.startsWith("..") || isAbsolute(realRel)) return { ok: false, reason: `${path} resolves outside the project root` };
+  } catch {
+    return { ok: false, reason: `${path} does not exist` };
+  }
+  const page = join(docReviewPagesDir(root), `${slugify(rel)}.html`);
+  let recorded: unknown = null;
+  try {
+    const m = /<script id="rv-data" type="application\/json">(.*?)<\/script>/s.exec(readFileSync(page, "utf-8"));
+    if (m) recorded = (JSON.parse(m[1]!) as { path?: unknown }).path;
+  } catch {
+    // no readable page
+  }
+  if (typeof recorded !== "string" || resolve(root, recorded) !== abs) return { ok: false, reason: `no page records ${rel}` };
+  const current = createHash("sha256").update(readFileSync(real)).digest("hex").slice(0, 12);
+  if (current !== sha) return { ok: false, reason: `sha mismatch: the file is ${current}, the review was of ${sha}` };
+  return { ok: true, reason: "" };
+}
+
+/** AC-STE-935.22: open the page only on a terminal outside a driven run. */
+export function shouldOpenPage(i: { isTTY: boolean; invocationText: string }): { open: boolean; reason: string } {
+  if (!i.isTTY) return { open: false, reason: "stdin is not a terminal" };
+  if (isDrivenRun(i.invocationText)) return { open: false, reason: "this is a driven run" };
+  return { open: true, reason: "" };
+}
+
+function defaultOpener(path: string): void {
+  const cmd = process.platform === "darwin" ? "open" : "xdg-open";
+  const child = spawn(cmd, [path], { detached: true, stdio: "ignore" });
+  child.on("error", () => {});
+  child.unref();
+}
+
+export type OpenEnv = { opener?: (path: string) => void; isTTY?: boolean; invocationText?: string };
+
 /** CLI: returns the exit code and writes the report to `write`. */
-export function main(argv: readonly string[], write: (s: string) => void = (s) => process.stdout.write(s)): number {
+export function main(argv: readonly string[], write: (s: string) => void = (s) => process.stdout.write(s), env: OpenEnv = {}): number {
+  if (argv[0] === "apply-target") {
+    if (argv.length !== 4) {
+      write("usage: bun run doc_review_page.ts apply-target <projectRoot> <path> <sha>\n");
+      return 2;
+    }
+    const r = checkApplyTarget(argv[1]!, argv[2]!, argv[3]!);
+    write(r.ok ? "apply-target: ok\n" : `refused: ${r.reason}\n`);
+    return r.ok ? 0 : 1;
+  }
   const positional: string[] = [];
   const flags: Record<string, string> = {};
+  let openFlag = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === "--out" || arg === "--title" || arg === "--lang") {
+    if (arg === "--out") {
+      write("error: there is no --out option; the page is always written under the doc-review pages directory\n");
+      return 1;
+    }
+    if (arg === "--open") {
+      openFlag = true;
+    } else if (arg === "--title" || arg === "--lang" || arg === "--invocation-text" || arg === "--invocation-file") {
       const value = argv[++i];
       if (value === undefined) {
         write(`usage: ${arg} needs a value\n`);
@@ -559,19 +675,53 @@ export function main(argv: readonly string[], write: (s: string) => void = (s) =
     } else positional.push(arg);
   }
   if (positional.length !== 3) {
-    write("usage: bun run doc_review_page.ts <projectRoot> <source> <fragment> [--out PATH] [--title TEXT] [--lang CODE]\n");
+    write("usage: bun run doc_review_page.ts <projectRoot> <source> <fragment> [--title TEXT] [--lang CODE]\n");
     return 2;
+  }
+  if (flags["invocation-file"] !== undefined) {
+    try {
+      flags["invocation-text"] = readFileSync(flags["invocation-file"], "utf-8");
+    } catch (e) {
+      write(`usage: cannot read --invocation-file: ${(e as Error).message}\n`);
+      return 2;
+    }
   }
   const [projectRoot, source, fragment] = positional as [string, string, string];
   if (!existsSync(projectRoot)) {
     write(`usage: project root ${projectRoot} does not exist\n`);
     return 2;
   }
-  const result = buildDocReviewPage({ projectRoot, source, fragment, out: flags.out, title: flags.title, lang: flags.lang });
+  try {
+    if (loadProjectSection(projectRoot, "doc_review")?.enabled !== true) {
+      write(
+        nfr10Message(
+          "Refusing: doc review is switched off: `doc_review.enabled` is not `true`.",
+          "set `doc_review.enabled: true` under a `doc_review:` section in specs/settings.yaml, then run again.",
+          "helper=doc_review_page, phase=switch-check",
+        ) + "\n",
+      );
+      return 1;
+    }
+  } catch (e) {
+    write(`${e instanceof Error ? e.message : String(e)}\n`);
+    return 1;
+  }
+  const result = buildDocReviewPage({ projectRoot, source, fragment, title: flags.title, lang: flags.lang });
   const lines = [`errors: ${result.errors.length}`, ...result.errors.map((m) => `  ERROR ${m}`)];
   lines.push(`warnings: ${result.warnings.length}`, ...result.warnings.map((m) => `  WARN  ${m}`), ...result.summary);
   if (result.outPath === null) lines.push("page NOT written: fix the errors and run again");
-  else lines.push(`page: ${pathToFileURL(result.outPath).href}`);
+  else {
+    const href = pathToFileURL(result.outPath).href;
+    lines.push(`page: ${href}`);
+    if (openFlag) {
+      const d = shouldOpenPage({
+        isTTY: env.isTTY ?? process.stdin.isTTY === true,
+        invocationText: env.invocationText ?? flags["invocation-text"] ?? process.env.DPT_INVOCATION_TEXT ?? "",
+      });
+      if (d.open) (env.opener ?? defaultOpener)(result.outPath);
+      else lines.push(`not opened: ${d.reason}; open ${href}`);
+    }
+  }
   write(lines.join("\n") + "\n");
   return result.outPath === null ? 1 : 0;
 }

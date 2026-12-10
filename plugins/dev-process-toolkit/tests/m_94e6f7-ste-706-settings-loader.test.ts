@@ -1008,6 +1008,7 @@ const MAPPING: Record<string, Row> = {
   "close_out.upgrade_offer": { kind: "new", fr: "STE-712", note: "no legacy home" },
   // Amended by AC-STE-719.3 (M_d1b4b7): the retro offer switch is a new block with no legacy home.
   retro: { kind: "new", fr: "STE-719", note: "no legacy home" },
+  doc_review: { kind: "new", fr: "STE-935", note: "no legacy home" }, // Amended by AC-STE-935.25 (M_0351b8): the doc-review switch is a new block with no legacy home.
   // Amended by AC-STE-723.8 (M_fd9a03): the reuse knob is a new key with no legacy home.
   "optimizations.gate_commands": { kind: "new", fr: "STE-723", note: "no legacy home" },
   "release.files": { kind: "legacy", replaces: "## Release Files (parseReleaseFiles)" },
@@ -1032,6 +1033,7 @@ const LEAF_BLOCKS = new Set([
   "close_out.upgrade_offer",
   // Amended by AC-STE-719.3 (M_d1b4b7): the retro switch is one setting block.
   "retro",
+  "doc_review", // Amended by AC-STE-935.25 (M_0351b8): the doc-review switch is one setting block.
   "release.files",
   "video.config",
   "video.style",

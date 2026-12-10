@@ -71,7 +71,7 @@ describe("AC-STE-719.13 the closing block and the branch-gate allowlist", () => 
   });
 });
 
-describe("AC-STE-719.14 skill counts: 30 skills, 21 user-invocable, 9 dispatch, 33 across both roots", () => { // Amended for /doc-review (outside contribution, AC id pending): one more user-invocable skill
+describe("AC-STE-719.14 skill counts: 30 skills, 21 user-invocable, 9 dispatch, 33 across both roots", () => { // Amended by AC-STE-935.8: one more user-invocable skill
   test("the plugin's own skills tree counts 30 / 21 / 9", () => {
     expect(skillCounts(SKILLS)).toEqual({ total: 30, invocable: 21, dispatch: 9 });
   });

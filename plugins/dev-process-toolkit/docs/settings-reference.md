@@ -147,6 +147,12 @@ Optional key, not written by `/setup`: `docs.changelog_unversioned` (default `fa
 | `retro.enabled` | boolean | `false` | new (STE-719), no legacy home; absent means off. The switch for the close-out retro offer only |
 | `retro.priority` | list of `waste`, `tokens`, `time` | `[waste, tokens, time]` | new (STE-775), no legacy home. Each of the three words exactly once, in any order; any other value is a config error |
 
+### `doc_review`
+
+| Key | Type | Default | Replaces |
+| --- | --- | --- | --- |
+| `doc_review.enabled` | boolean | `false` | new (STE-935), no legacy home; absent means off. The switch for the `/doc-review` skill; the key set is closed |
+
 ### `branching`
 
 The key set is closed: exactly the one key `trunk_ok_types`. Any other key under `branching` is a config error. `/setup` writes no `branching` section.
