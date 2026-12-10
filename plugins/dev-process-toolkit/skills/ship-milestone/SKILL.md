@@ -72,7 +72,7 @@ Any of these fire before any file write and exit non-zero with an NFR-10-shape m
 
    ```
    /ship-milestone: working tree has uncommitted changes outside the release files: <list>.
-   Remedy: commit or stash unrelated changes, then re-run /ship-milestone. Release commits must not bundle unrelated work.
+   Remedy: commit unrelated changes (never `git stash`: every worktree shares the stash), then re-run /ship-milestone. Release commits must not bundle unrelated work.
    Context: milestone=M<N>, unexpected=<count>, skill=ship-milestone
    ```
 

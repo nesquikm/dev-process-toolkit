@@ -54,7 +54,7 @@
 // Each of those failures is silent in the same way: the mutation stops applying
 // while the test keeps reporting GREEN, having proved nothing.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { PROTECTED_TRUNKS } from "./branch_proposal";
@@ -92,6 +92,11 @@ export interface SkipBaselineRecord {
    * forgot do not read the same on disk.
    */
   readonly namesSource?: string;
+  /**
+   * The tree that was measured, when it is not the checkout owning the store
+   * (STE-931). OMITTED on a plain capture, so those bytes are unchanged.
+   */
+  readonly measuredIn?: { readonly path: string };
 }
 
 /**
@@ -115,6 +120,8 @@ export interface CaptureResult {
   readonly written: boolean;
   /** The record now in force for the branch — freshly written or pre-existing. */
   readonly record: SkipBaselineRecord;
+  /** STE-931.6: the unreadable record this capture replaced, when it replaced one. */
+  readonly displaced?: { readonly checkoutId: string; readonly capturedAt: string; readonly skipped: number };
 }
 
 /**
@@ -201,6 +208,8 @@ export type SkipIncomparableCause = (typeof SKIP_INCOMPARABLE_CAUSES)[number];
 
 /** A skip-delta verdict: the outcome plus the numbers it was derived from. */
 export interface SkipVerdict {
+  /** True when the baseline record carries `measuredIn` (STE-931.9). */
+  readonly measuredInSibling?: boolean;
   /**
    * `pass` / `fail` when the run was measured against a baseline,
    * `unmeasured` when no baseline stands for the branch, and `incomparable`
@@ -386,12 +395,18 @@ function asRecord(value: unknown): SkipBaselineRecord | null {
       ? (candidate.names as readonly string[])
       : undefined;
   const namesSource = typeof candidate.namesSource === "string" ? candidate.namesSource : undefined;
+  const measured = candidate.measuredIn as { path?: unknown } | null | undefined;
+  const measuredIn =
+    measured !== null && typeof measured === "object" && typeof measured.path === "string"
+      ? { path: measured.path }
+      : undefined;
   return {
     sha: candidate.sha,
     skipped: candidate.skipped,
     capturedAt: candidate.capturedAt,
     checkoutId: candidate.checkoutId,
     ...identityFields(names, namesSource),
+    ...(measuredIn === undefined ? {} : { measuredIn }),
   };
 }
 
@@ -565,6 +580,21 @@ function captureRefusal(verdict: string, remedy: string): Error {
   );
 }
 
+/** STE-931.9: mark a verdict whose baseline was measured in a sibling worktree. */
+function flagSibling(verdict: SkipVerdict, sibling: boolean): SkipVerdict {
+  return sibling ? { ...verdict, measuredInSibling: true } : verdict;
+}
+
+/** The sibling-worktree route, shared by both refusals so its wording cannot drift. */
+function siblingRoute(projectRoot: string, sha: string): string {
+  return (
+    `\`cd ${projectRoot} && git worktree add --detach <path> ${sha}\`, ` +
+    `prepare it like this checkout (install dependencies, copy any ignored files the gate needs), ` +
+    `run \`${captureBaselineCommand("<path>")} --for "${projectRoot}"\` there, ` +
+    `then \`git worktree remove <path>\` (from ${projectRoot})`
+  );
+}
+
 /**
  * Refuse unless BOTH preconditions hold. Returns normally, or throws; there is
  * no third answer, and no caller may capture without passing through here.
@@ -576,15 +606,19 @@ function captureRefusal(verdict: string, remedy: string): Error {
  * write. One function, two call sites — the refusal text cannot drift between
  * the early and the late answer.
  */
-export function assertCapturable(projectRoot: string, sha: string): void {
+export function assertCapturable(projectRoot: string, sha: string, forTarget?: string): void {
   const head = gitOut(projectRoot, ["rev-parse", "HEAD"]);
   if (head !== sha) {
     throw captureRefusal(
       `skip_baseline: refusing to capture a baseline for ${sha} — HEAD here is ` +
         `${head ?? "unreadable (not a git checkout)"}, which is not the sha being captured, ` +
         `so the count would describe another commit.`,
-      `stand on the commit being measured (\`git -C ${projectRoot} checkout ${sha}\`) and ` +
-        `re-run the capture: \`${captureBaselineCommand(projectRoot)}\``,
+      forTarget !== undefined
+        ? `this sibling must stand on ${sha}: run \`git -C ${projectRoot} checkout --detach ${sha}\` and ` +
+            `re-run \`${captureBaselineCommand(projectRoot)} --for "${forTarget}"\``
+        : `stand on the commit being measured (\`git -C ${projectRoot} checkout ${sha}\`) and ` +
+          `re-run the capture: \`${captureBaselineCommand(projectRoot)}\`; or, to keep this checkout as it is, ` +
+          `measure in a sibling worktree: ${siblingRoute(projectRoot, sha)}`,
     );
   }
 
@@ -595,9 +629,10 @@ export function assertCapturable(projectRoot: string, sha: string): void {
       `skip_baseline: refusing to capture a baseline for ${sha} — HEAD is ${head} but the ` +
         `working tree is not clean: ${offenders.length} path(s) differ from the commit, ` +
         `first ${named.length}: ${named.join(", ")}.`,
-      `commit or stash every change (untracked files included — \`git -C ${projectRoot} ` +
-        `status --porcelain\` must be empty) and re-run the capture: ` +
-        `\`${captureBaselineCommand(projectRoot)}\``,
+      forTarget !== undefined
+        ? `this sibling must be clean: remove or commit the paths named above in ${projectRoot}, ` +
+            `or measure in a fresh detached worktree at ${sha}, then re-run the --for capture`
+        : `measure in a sibling worktree instead of cleaning this one: ${siblingRoute(projectRoot, sha)}`,
     );
   }
 }
@@ -640,8 +675,15 @@ export function captureSkipBaseline(
   sha: string,
   skipped: number,
   identity?: SkipIdentityCapture,
+  options?: { readonly measuredIn?: string },
 ): CaptureResult {
-  assertCapturable(projectRoot, sha);
+  // STE-931: with `measuredIn`, the store root is `projectRoot` but the tree
+  // whose HEAD and cleanliness matter is the one that was measured.
+  assertCapturable(
+    options?.measuredIn ?? projectRoot,
+    sha,
+    options?.measuredIn === undefined ? undefined : projectRoot,
+  );
 
   const checkoutId = readCheckoutId(projectRoot);
   const read = readStore(projectRoot);
@@ -649,8 +691,14 @@ export function captureSkipBaseline(
     read.kind === "ok" ? { ...read.store.baselines } : {};
 
   const existing = asRecord(baselines[sha]);
+  let displaced: CaptureResult["displaced"];
   if (existing !== null) {
-    return { written: false, record: existing };
+    const readable =
+      read.kind === "ok" &&
+      sameCheckout(read.store.checkoutId, checkoutId) &&
+      sameCheckout(existing.checkoutId, checkoutId);
+    if (readable) return { written: false, record: existing };
+    displaced = { checkoutId: existing.checkoutId, capturedAt: existing.capturedAt, skipped: existing.skipped };
   }
 
   // MAY carry, not MUST (AC-STE-529.1). Each identity field is written only
@@ -663,11 +711,14 @@ export function captureSkipBaseline(
     capturedAt: new Date().toISOString(),
     checkoutId,
     ...identityFields(identity?.names, identity?.namesSource),
+    ...(options?.measuredIn === undefined
+      ? {}
+      : { measuredIn: { path: realpathSync(options.measuredIn) } }),
   };
   baselines[sha] = record;
   writeStore(projectRoot, { version: SKIP_BASELINE_STORE_VERSION, checkoutId, baselines });
 
-  return { written: true, record };
+  return displaced === undefined ? { written: true, record } : { written: true, record, displaced };
 }
 
 /** What a migration did: the store keys it dropped, each named. */
@@ -951,15 +1002,16 @@ export function evaluateSkipDelta(
     const refusal: SkipVerdict = { outcome: "incomparable", baseline: null, current, delta: null };
     return back.cause === undefined ? refusal : { ...refusal, cause: back.cause };
   }
+  const sibling = back.status === "ok" && back.record.measuredIn !== undefined;
   if (currentNames === undefined) {
-    return classifySkipDelta(back.status === "ok" ? back.record.skipped : null, current);
+    return flagSibling(classifySkipDelta(back.status === "ok" ? back.record.skipped : null, current), sibling);
   }
   // A record captured before identities existed carries no `names` key, and its
   // absence is `null` — "this side did not name its skips" — never the empty
   // array, which would make every skip this run reports look newly introduced.
   const baseline: SkipObservation | null =
     back.status === "ok" ? { count: back.record.skipped, names: back.record.names ?? null } : null;
-  return classifySkipSetDelta(baseline, { count: current, names: currentNames });
+  return flagSibling(classifySkipSetDelta(baseline, { count: current, names: currentNames }), sibling);
 }
 
 // ---------------------------------------------------------------------------
@@ -1119,8 +1171,8 @@ function incomparableLine(verdict: SkipVerdict): string {
       );
     case "foreign-checkout":
       return (
-        `${INCOMPARABLE_OPENING}it was captured on a different checkout, so the ` +
-        `${verdict.current} skip(s) seen here cannot be measured against it; ${REMEASURE_HERE}`
+        `${INCOMPARABLE_OPENING}it was captured on a different checkout: a store copied from another worktree never counts here, ` +
+        `and measuring again here replaces it; ${verdict.current} skip(s) seen here; ${REMEASURE_HERE}`
       );
     case "unknown-store-version":
       return (
