@@ -397,6 +397,55 @@ describe("AC-STE-931.4 — --for refuses before the gate runs, each with its own
     }, T);
   }
 
+  describe("amended: a repeated --for, a stray option, a misordered --for", () => {
+    function refuses(build: (sibling: string, feature: string) => string[], expectText: RegExp): void {
+      const repo = makeRepo();
+      const sibling = detached(repo);
+      const feature = dirtyFeature(repo);
+      const marker = markerPath();
+      const run = runFor(build(sibling, feature), marker);
+      const out = `${run.out}${run.err}`;
+
+      expect(run.code, `expected a refusal; output: ${out}`).not.toBe(0);
+      expect(out).toMatch(expectText);
+      expect(existsSync(marker), "the gate ran before the refusal").toBe(false);
+      expect(existsSync(join(sibling, ".dpt")), "a store was written under the sibling").toBe(false);
+      expect(existsSync(join(feature, ".dpt")), "a store was written under the feature worktree").toBe(false);
+    }
+
+    test("--for given twice (--for a --for b) refuses and writes nothing", () => {
+      refuses((s, f) => [s, "--for", f, "--for", f], /--for[^\n]*(twice|more than once|once|repeated|duplicate)/i);
+    }, T);
+
+    test("--for=a --for b refuses and writes nothing", () => {
+      refuses((s, f) => [s, `--for=${f}`, "--for", f], /--for[^\n]*(twice|more than once|once|repeated|duplicate)/i);
+    }, T);
+
+    test("an unknown option --force refuses, names the token, and writes nothing", () => {
+      refuses((s, f) => [s, "--for", f, "--force"], /--force/);
+    }, T);
+
+    test("an unknown option --dry-run refuses, names the token, and writes nothing", () => {
+      refuses((s) => [s, "--dry-run"], /--dry-run/);
+    }, T);
+
+    test("--for before the sibling path refuses with the order, not 'no such project root'", () => {
+      const repo = makeRepo();
+      const sibling = detached(repo);
+      const feature = dirtyFeature(repo);
+      const marker = markerPath();
+      const run = runFor(["--for", feature, sibling], marker);
+      const out = `${run.out}${run.err}`;
+
+      expect(run.code, `expected a refusal; output: ${out}`).not.toBe(0);
+      expect(out).toContain("<sibling> --for <checkout>");
+      expect(out).not.toMatch(/no such project root/i);
+      expect(existsSync(marker), "the gate ran before the refusal").toBe(false);
+      expect(existsSync(join(sibling, ".dpt"))).toBe(false);
+      expect(existsSync(join(feature, ".dpt"))).toBe(false);
+    }, T);
+  });
+
   test("a sibling dirtied during the gate refuses without the --for remedy and writes nothing", () => {
     const repo = makeRepo();
     const sibling = detached(repo);
@@ -418,6 +467,195 @@ describe("AC-STE-931.4 — --for refuses before the gate runs, each with its own
     expect(texts.length).toBe(cases.length);
     expect(new Set(texts).size).toBe(cases.length);
   }, T);
+});
+
+// ---------------------------------------------------------------------------
+// AC-STE-931.15
+// ---------------------------------------------------------------------------
+
+describe("AC-STE-931.15 — --for=<path> reads exactly as --for <path>", () => {
+  test("the same record and the same printed output; nothing under the sibling", () => {
+    const repoA = makeRepo();
+    const sibA = detached(repoA);
+    const featA = dirtyFeature(repoA);
+    const spaced = runFor([sibA, "--for", featA]);
+
+    const repoB = makeRepo();
+    const sibB = detached(repoB);
+    const featB = dirtyFeature(repoB);
+    const equals = runFor([sibB, `--for=${featB}`]);
+
+    expect(spaced.code, spaced.err).toBe(0);
+    expect(equals.code, equals.err).toBe(0);
+    expect(existsSync(join(sibB, ".dpt"))).toBe(false);
+    expect(existsSync(skipBaselinePath(featB))).toBe(true);
+    const recA = storedRecord(featA, repoA.sha);
+    const recB = storedRecord(featB, repoB.sha);
+    expect(recB.skipped).toBe(recA.skipped);
+    expect(recB.checkoutId).toBe(readCheckoutId(featB));
+    expect(recB.measuredIn).toEqual({ path: realpathSync(sibB) });
+    expect(readSkipBaseline(featB).status).toBe("ok");
+    const norm = (out: string, repo: Repo, s: string, f: string) =>
+      out.replaceAll(realpathSync(s), "<S>").replaceAll(realpathSync(f), "<F>").replaceAll(repo.sha, "<SHA>");
+    expect(norm(equals.out, repoB, sibB, featB)).toBe(norm(spaced.out, repoA, sibA, featA));
+    expect(equals.out).toContain(`measured in ${realpathSync(sibB)}, recorded for ${realpathSync(featB)}`);
+  }, T);
+
+  test("--for= with nothing after the = refuses as a missing path and writes nothing", () => {
+    const repo = makeRepo();
+    const sibling = detached(repo);
+    const feature = dirtyFeature(repo);
+    const marker = markerPath();
+    const run = runFor([sibling, "--for="], marker);
+    const out = `${run.out}${run.err}`;
+
+    expect(run.code, `expected a refusal; output: ${out}`).not.toBe(0);
+    expect(out).toMatch(/--for[^\n]*(needs|requires|expects)[^\n]*(path|checkout)/i);
+    expect(existsSync(marker), "the gate ran before the refusal").toBe(false);
+    expect(existsSync(join(sibling, ".dpt"))).toBe(false);
+    expect(existsSync(join(feature, ".dpt"))).toBe(false);
+  }, T);
+});
+
+// ---------------------------------------------------------------------------
+// AC-STE-931.16
+// ---------------------------------------------------------------------------
+
+describe("AC-STE-931.16 — a --for subfolder resolves to the checkout's top level", () => {
+  test("record and checkout id sit under the top level; the output names both paths", () => {
+    const repo = makeRepo();
+    const sibling = detached(repo);
+    const feature = dirtyFeature(repo);
+    const top = realpathSync(feature);
+    const typed = join(feature, "tests");
+
+    const run = runFor([sibling, "--for", typed]);
+
+    expect(run.code, run.err).toBe(0);
+    expect(existsSync(join(top, ".dpt", "skip-baseline.json"))).toBe(true);
+    expect(existsSync(join(top, ".dpt", "ledger", "checkout-id"))).toBe(true);
+    expect(existsSync(join(typed, ".dpt")), "a .dpt was created under the subfolder").toBe(false);
+    expect(readSkipBaseline(top).status).toBe("ok");
+    expect(run.out).toContain(`recorded for ${top}`);
+    expect(run.out).toContain(typed);
+  }, T);
+});
+
+// ---------------------------------------------------------------------------
+// AC-STE-931.17
+// ---------------------------------------------------------------------------
+
+/** POSIX word splitting: single quotes, double quotes (with backslash escapes of `"\$` and backtick), bare backslash. */
+function shellWords(text: string): string[] {
+  const words: string[] = [];
+  let cur = "";
+  let inWord = false;
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i]!;
+    if (c === "'") {
+      const end = text.indexOf("'", i + 1);
+      if (end === -1) throw new Error(`unterminated single quote in: ${text}`);
+      cur += text.slice(i + 1, end);
+      inWord = true;
+      i = end + 1;
+    } else if (c === '"') {
+      i++;
+      inWord = true;
+      for (;;) {
+        if (i >= text.length) throw new Error(`unterminated double quote in: ${text}`);
+        const d = text[i]!;
+        if (d === '"') {
+          i++;
+          break;
+        }
+        if (d === "\\" && '"\\$`'.includes(text[i + 1] ?? "")) {
+          cur += text[i + 1]!;
+          i += 2;
+        } else {
+          cur += d;
+          i++;
+        }
+      }
+    } else if (c === "\\") {
+      cur += text[i + 1] ?? "";
+      inWord = true;
+      i += 2;
+    } else if (/\s/.test(c)) {
+      if (inWord) words.push(cur);
+      cur = "";
+      inWord = false;
+      i++;
+    } else {
+      cur += c;
+      inWord = true;
+      i++;
+    }
+  }
+  if (inWord) words.push(cur);
+  return words;
+}
+
+describe("AC-STE-931.17 — every path in every printed command is one shell word", () => {
+  const TAG = "ste931";
+
+  /** Commands in the refusal: each backtick-delimited span, plus a `(from <root>)` clause. */
+  function commandsIn(message: string): string[][] {
+    const spans = [...message.matchAll(/`([^`]*)`/g)].map((m) => m[1]!.replaceAll("<path>", "PLACEHOLDER"));
+    const froms = [...message.matchAll(/\(from ([^\n]*?)\)(?=[\s,;.]|$)/g)].map((m) => m[1]!);
+    return [...spans, ...froms].map((s) => shellWords(s));
+  }
+
+  function everyPathIsOneWord(message: string, paths: readonly string[], minExact: Record<string, number>): void {
+    const commands = commandsIn(message);
+    const words = commands.flat();
+    // no word may carry a fragment of a path without being the whole path
+    for (const w of words) {
+      if (w.includes(TAG)) expect(paths, `word ${JSON.stringify(w)} is a path fragment`).toContain(w);
+    }
+    for (const p of paths) {
+      const exact = words.filter((w) => w === p).length;
+      expect(exact, `${p} as a whole word`).toBeGreaterThanOrEqual(minExact[p] ?? 1);
+    }
+  }
+
+  function odd(repo: Repo, label: string): string {
+    const dir = join(tempDir(label), "tree");
+    git(repo.root, ["worktree", "add", "-q", "--detach", dir, repo.sha]);
+    return dir;
+  }
+
+  for (const [label, dirLabel] of [
+    ["a space", "wt with space"],
+    ["a single quote", "wt'quoted"],
+  ] as const) {
+    test(`plain dirty-tree refusal, root with ${label}`, () => {
+      const repo = makeRepo();
+      const tree = odd(repo, dirLabel);
+      writeFileSync(join(tree, "stray.txt"), "dirty\n");
+      const message = thrown(() => runCapture(tree));
+      everyPathIsOneWord(message, [tree], { [tree]: 3 });
+    }, T);
+
+    test(`plain off-sha refusal, root with ${label}`, () => {
+      const repo = makeRepo();
+      const tree = odd(repo, dirLabel);
+      git(tree, ["commit", "-q", "--allow-empty", "-m", "feat: ahead"]);
+      const message = thrown(() => runCapture(tree));
+      everyPathIsOneWord(message, [tree], { [tree]: 4 });
+    }, T);
+
+    test(`--for sibling off-sha refusal, sibling and target with ${label}`, () => {
+      const repo = makeRepo();
+      const sibling = odd(repo, dirLabel);
+      git(sibling, ["commit", "-q", "--allow-empty", "-m", "feat: ahead"]);
+      const feature = join(tempDir(`feat ${dirLabel}`), "tree");
+      git(repo.root, ["worktree", "add", "-q", "-b", `feat/q${wtSeq++}`, feature, repo.sha]);
+      writeFileSync(join(feature, "stray.txt"), "untracked work\n");
+      const message = thrown(() => (runCapture as unknown as (a: string, b: string) => unknown)(sibling, feature));
+      everyPathIsOneWord(message, [sibling, feature], { [sibling]: 2, [feature]: 1 });
+    }, T);
+  }
 });
 
 // ---------------------------------------------------------------------------

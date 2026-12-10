@@ -1407,7 +1407,13 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     if (f.error) return [f.error];
     const s = stripAdmitted9b(f.text);
     if (s.error) return [s.error];
-    return driftBeyond(before, s.text, SHIP_PERMITTED);
+    const out = driftBeyond(before, s.text, SHIP_PERMITTED);
+    if (out.length > 0 && out[0]!.startsWith("line count")) return out;
+    // Base line 75 is admitted by its exact bytes only (AC-STE-931.12), never by its number.
+    const was = before.split("\n")[SHIP_DIRTY_TREE_REMEDY_LINE - 1];
+    const is = s.text.split("\n")[SHIP_DIRTY_TREE_REMEDY_LINE - 1];
+    if (is !== was && is !== SHIP_DIRTY_TREE_REMEDY_TEXT) out.push(`line ${SHIP_DIRTY_TREE_REMEDY_LINE}`);
+    return out.sort((x, y) => Number(x.slice(5)) - Number(y.slice(5)));
   }
 
   /** The live skill with both STE-887 regions present: synthesised where they have not landed yet. */
@@ -1423,7 +1429,7 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
       : [...withExt.slice(0, f + 1), `${SHIP_BREAKING_BULLET} synthesised.`, `${SHIP_FRONT_DOOR_BULLET} synthesised.`, ...withExt.slice(f + 1)];
   }
 
-  test("skills/ship-milestone/SKILL.md differs from the 134fe2e6 base only on lines 9, 91, 151, 163 and 265, each rewritten in place, plus the admitted 9b section", () => {
+  test("skills/ship-milestone/SKILL.md differs from the 134fe2e6 base only on lines 9, 75, 91, 151, 163, 200 and 265, each rewritten in place, plus the admitted 9b section", () => {
     const now = readFileSync(join(REPO, SHIP), "utf-8");
     const then = shipKickoff(SHIP);
     expect(shipDrift(then, now)).toEqual([]);
@@ -1553,13 +1559,16 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     expect(shipDrift(then, now)).toEqual([]);
   });
 
-  test("NEGATIVE CONTROL — STE-931: the dirty-tree remedy line admits nothing beyond its exact bytes", () => {
+  test("NEGATIVE CONTROL — STE-931: the freeze guard reports base line 75 carrying any other bytes as drift", () => {
     const now = readFileSync(join(REPO, SHIP), "utf-8");
-    const lines = shipAboveBase(now).split("\n");
-    expect(lines[SHIP_DIRTY_TREE_REMEDY_LINE - 1], "control: the live line passes the exact-bytes check").toBe(SHIP_DIRTY_TREE_REMEDY_TEXT);
+    const then = shipKickoff(SHIP);
+    expect(shipDrift(then, now), "control: the live skill passes the guard").toEqual([]);
+    const lines = now.split("\n");
+    const at = lines.indexOf(SHIP_DIRTY_TREE_REMEDY_TEXT);
+    expect(at, "the live remedy line is present, once").toBeGreaterThanOrEqual(0);
     const altered = [...lines];
-    altered[SHIP_DIRTY_TREE_REMEDY_LINE - 1] = `${altered[SHIP_DIRTY_TREE_REMEDY_LINE - 1]} extra`;
-    expect(altered[SHIP_DIRTY_TREE_REMEDY_LINE - 1]).not.toBe(SHIP_DIRTY_TREE_REMEDY_TEXT);
+    altered[at] = `${SHIP_DIRTY_TREE_REMEDY_TEXT} extra`;
+    expect(shipDrift(then, altered.join("\n")).length, "line 75 with other bytes must be drift").toBeGreaterThan(0);
   });
 
   test("AC-STE-887.5 — the live skill carries the External-run paragraph and the two front-door bullets, each admitted whole, and the freeze still holds", () => {

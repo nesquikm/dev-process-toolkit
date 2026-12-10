@@ -585,13 +585,18 @@ function flagSibling(verdict: SkipVerdict, sibling: boolean): SkipVerdict {
   return sibling ? { ...verdict, measuredInSibling: true } : verdict;
 }
 
+/** One quoting for every path a refusal prints: double quotes, escaping what a POSIX shell still expands inside them. */
+function shellQuote(path: string): string {
+  return `"${path.replace(/[\\"$`]/g, "\\$&")}"`;
+}
+
 /** The sibling-worktree route, shared by both refusals so its wording cannot drift. */
 function siblingRoute(projectRoot: string, sha: string): string {
   return (
-    `\`cd ${projectRoot} && git worktree add --detach <path> ${sha}\`, ` +
+    `\`cd ${shellQuote(projectRoot)} && git worktree add --detach <path> ${sha}\`, ` +
     `prepare it like this checkout (install dependencies, copy any ignored files the gate needs), ` +
-    `run \`${captureBaselineCommand("<path>")} --for "${projectRoot}"\` there, ` +
-    `then \`git worktree remove <path>\` (from ${projectRoot})`
+    `run \`${captureBaselineCommand("<path>")} --for ${shellQuote(projectRoot)}\` there, ` +
+    `then \`git worktree remove <path>\` (from ${shellQuote(projectRoot)})`
   );
 }
 
@@ -614,9 +619,9 @@ export function assertCapturable(projectRoot: string, sha: string, forTarget?: s
         `${head ?? "unreadable (not a git checkout)"}, which is not the sha being captured, ` +
         `so the count would describe another commit.`,
       forTarget !== undefined
-        ? `this sibling must stand on ${sha}: run \`git -C ${projectRoot} checkout --detach ${sha}\` and ` +
-            `re-run \`${captureBaselineCommand(projectRoot)} --for "${forTarget}"\``
-        : `stand on the commit being measured (\`git -C ${projectRoot} checkout ${sha}\`) and ` +
+        ? `this sibling must stand on ${sha}: run \`git -C ${shellQuote(projectRoot)} checkout --detach ${sha}\` and ` +
+            `re-run \`${captureBaselineCommand(projectRoot)} --for ${shellQuote(forTarget)}\``
+        : `stand on the commit being measured (\`git -C ${shellQuote(projectRoot)} checkout ${sha}\`) and ` +
           `re-run the capture: \`${captureBaselineCommand(projectRoot)}\`; or, to keep this checkout as it is, ` +
           `measure in a sibling worktree: ${siblingRoute(projectRoot, sha)}`,
     );
@@ -1092,7 +1097,7 @@ function entryCommand(entryModule: string, projectRoot: string): string {
   // that EXECUTE it through `/bin/sh -c`. A remedy that cannot be run is the
   // defect this milestone exists to close, so it must not ship inside the
   // remedy itself.
-  return `bun run "${join(import.meta.dir, entryModule)}" "${projectRoot}"`;
+  return `bun run ${shellQuote(join(import.meta.dir, entryModule))} ${shellQuote(projectRoot)}`;
 }
 
 /**

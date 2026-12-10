@@ -84,6 +84,8 @@ export interface CaptureRun {
   readonly gate: string;
   readonly skipped: number;
   readonly result: CaptureResult;
+  /** STE-931.16: the top level a `--for` record was written under; absent without `--for`. */
+  readonly recordedFor?: string;
 }
 
 function gitPath(tree: string, flag: string): string | null {
@@ -123,7 +125,7 @@ function refuseUnusableTarget(measuring: string, target: string): void {
  * paths. The HEAD/clean-tree check runs again inside `captureSkipBaseline`
  * after the gate, since the run itself could have dirtied the tree.
  */
-export function runCapture(projectRoot: string, target?: string): CaptureRun {
+export function runCapture(projectRoot: string, typedTarget?: string): CaptureRun {
   if (!existsSync(projectRoot)) {
     throw new Error(`no such project root: ${projectRoot}`);
   }
@@ -133,7 +135,9 @@ export function runCapture(projectRoot: string, target?: string): CaptureRun {
     throw new Error(`${projectRoot} is not a git checkout git can name a branch for`);
   }
 
-  if (target !== undefined) refuseUnusableTarget(projectRoot, target);
+  if (typedTarget !== undefined) refuseUnusableTarget(projectRoot, typedTarget);
+  // STE-931.16: a path below the checkout's top level stands for that top level.
+  const target = typedTarget === undefined ? undefined : (gitPath(typedTarget, "--show-toplevel") ?? typedTarget);
 
   // The store is keyed by the TRUNK COMMIT, never by the branch name
   // (AC-STE-527.1): the sha is resolved here rather than accepted, for the same
@@ -174,6 +178,7 @@ export function runCapture(projectRoot: string, target?: string): CaptureRun {
       stack: declared[0]!.stack,
       gate: summed.commands.join(", "),
       skipped: summed.skip,
+      recordedFor: target,
       result: captureSkipBaseline(
         storeRoot,
         sha,
@@ -220,6 +225,7 @@ export function runCapture(projectRoot: string, target?: string): CaptureRun {
     stack: gate.stack,
     gate: gate.command.join(" "),
     skipped: parsed.count.skipped,
+    recordedFor: target,
     // `namesSource` is written whether or not names were obtained — the degrade
     // is a fact in the record (AC-STE-529.8), not a missing key.
     result: captureSkipBaseline(
@@ -232,22 +238,67 @@ export function runCapture(projectRoot: string, target?: string): CaptureRun {
   };
 }
 
+/**
+ * The one place the front door's arguments are read. Refuses what it does not
+ * know: a repeated `--for`, any other `--` token, and `--for` ahead of the
+ * sibling path.
+ */
+export function parseCaptureArgs(
+  rootArg: string | undefined,
+  args: readonly string[],
+): { projectRoot: string | undefined; forValue: string | undefined } | { refusal: string } {
+  let projectRoot: string | undefined;
+  let forValue: string | undefined;
+  let sawFor = false;
+  if (rootArg !== undefined) {
+    if (rootArg === "--for" || rootArg.startsWith("--for=")) {
+      return { refusal: "--for must come after the sibling path: <sibling> --for <checkout>" };
+    }
+    if (rootArg.startsWith("--")) return { refusal: `unknown option ${rootArg}` };
+    projectRoot = rootArg;
+  }
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    const isFor = token === "--for" || token.startsWith("--for=");
+    if (isFor) {
+      if (sawFor) return { refusal: "--for was given more than once; give it once" };
+      if (projectRoot === undefined) {
+        return { refusal: "--for must come after the sibling path: <sibling> --for <checkout>" };
+      }
+      sawFor = true;
+      const value = token === "--for" ? args[i + 1] : token.slice("--for=".length);
+      if (value === undefined || value === "" || value.startsWith("-")) {
+        return { refusal: "--for needs a checkout path" };
+      }
+      forValue = value;
+      if (token === "--for") i++;
+    } else if (token.startsWith("--")) {
+      return { refusal: `unknown option ${token}` };
+    } else if (projectRoot === undefined) {
+      projectRoot = token;
+    }
+  }
+  return { projectRoot, forValue };
+}
+
 // Read-only-to-the-operator CLI, mirroring `deliver_decision.ts`: imported by
 // tests and by consumers wanting `runCapture`, `import.meta.main` is false and
 // this block never runs, so the module is side-effect-free at import. Usage:
 //
-//   bun run capture_skip_baseline.ts [projectRoot]
+//   bun run capture_skip_baseline.ts [projectRoot] [--for <checkout> | --for=<checkout>]
 //
-// `projectRoot` defaults to `process.cwd()`. There is deliberately no count
+// `projectRoot` defaults to `process.cwd()`. With `--for`, `projectRoot` is the
+// sibling that is measured and `<checkout>` the tree the record is kept for
+// (STE-931); `parseCaptureArgs` refuses any other option. There is deliberately no count
 // positional — see rule 1 at the top of this file.
 if (import.meta.main) {
-  const projectRoot = resolve(process.argv[2] ?? process.cwd());
-  const forAt = process.argv.indexOf("--for");
-  const forValue = forAt === -1 ? undefined : process.argv[forAt + 1];
-  if (forAt !== -1 && (forValue === undefined || forValue.startsWith("-"))) {
-    console.error("capture_skip_baseline: --for needs a checkout path");
+  const parsed = parseCaptureArgs(process.argv[2], process.argv.slice(3));
+  if ("refusal" in parsed) {
+    console.error(`capture_skip_baseline: ${parsed.refusal}`);
     process.exit(1);
   }
+  const projectRoot = resolve(parsed.projectRoot ?? process.cwd());
+  const forValue = parsed.forValue;
   const target = forValue === undefined ? undefined : resolve(forValue);
   try {
     const run = runCapture(projectRoot, target);
@@ -255,7 +306,8 @@ if (import.meta.main) {
     const where =
       target === undefined
         ? ""
-        : ` measured in ${realpathSync(projectRoot)}, recorded for ${realpathSync(target)}`;
+        : ` measured in ${realpathSync(projectRoot)}, recorded for ${run.recordedFor ?? realpathSync(target)}` +
+          (run.recordedFor !== undefined && realpathSync(target) !== run.recordedFor ? ` (typed ${target})` : "");
     console.log(
       `skip baseline ${verb} for ${run.sha}: ${run.result.record.skipped} skip(s) ` +
         `via \`${run.gate}\` (${run.stack})${where}`,
