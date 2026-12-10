@@ -73,8 +73,10 @@ function gitSubcommand(argv: readonly string[]): { sub: string | undefined; rest
  * Review r8 of dpt#207 (STE-940): a fork never runs `git worktree` itself. Rounds 5 to 7 read the
  * paths and options of `add|remove|move` and each round found a spelling git parses differently
  * (a bare name matched by suffix, DWIM branches, abbreviated options, a later `--no-detach`). So
- * every verb that changes a worktree or its registration is refused, however it is spelled; only
- * `list` passes. The fork makes and removes its scratch tree through `defect_check.ts scratch
+ * every verb but `list` is refused, however the call is reached (`-C`, `cd`, an `env` prefix,
+ * `bash -c`) and whatever verb follows, a variable or substituted one included. A subcommand named
+ * through a variable, a command substitution or an alias is not read (review r8b): that is the same
+ * open gap as `stash`, tracked in #209. The fork makes and removes its scratch tree through `defect_check.ts scratch
  * add|clear`, which calls git through `Bun.spawnSync`, out of this Bash-tool guard's sight.
  */
 const WORKTREE_READ_ONLY = new Set(["list"]);

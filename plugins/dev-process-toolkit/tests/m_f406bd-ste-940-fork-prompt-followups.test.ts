@@ -447,6 +447,43 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
     }
   });
 
+  // Review r8b of dpt#207: the helper runs git with no GIT_* variable from its caller, so a
+  // GIT_INDEX_FILE (or GIT_DIR, GIT_WORK_TREE) pointing at the main checkout cannot make
+  // `scratch add` write the main index; and a worktree verb git may add later is refused too.
+  test("`scratch add` ignores the caller's GIT_* variables and leaves the main index alone (review r8b)", () => {
+    try {
+      const { repo, gd } = mkRepo();
+      sh(repo, "echo a > f && git add f && git -c user.email=t@t -c user.name=t commit -q -m f && echo b > g && git add g");
+      const index = join(gd, "index");
+      const before = readFileSync(index);
+      const r = Bun.spawnSync(["bun", "run", HELPER, "scratch", "add", "tdd-implementer-AC-1.1"], {
+        cwd: repo,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, GIT_INDEX_FILE: index, GIT_WORK_TREE: repo, GIT_OBJECT_DIRECTORY: join(gd, "objects") },
+      });
+      expect(r.exitCode, r.stderr.toString()).toBe(0);
+      expect(readFileSync(index).equals(before)).toBe(true);
+      expect(sh(repo, "git diff --cached --name-only").stdout.toString().trim()).toBe("g");
+      expect(helper(repo, ["scratch", "clear", "tdd-implementer-AC-1.1"]).code).toBe(0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("the guard refuses a `git worktree` verb it does not know (review r8b)", () => {
+    try {
+      const { wt } = mkLinked();
+      for (const command of ["git worktree frobnicate x", "git worktree -h", "git -C . worktree some-future-verb", "v=add; git worktree $v /tmp/x", "git worktree $(echo add) /tmp/x"]) {
+        const r = guard(wt, command);
+        expect(r.code, `${command}\n${r.err}`).toBe(2);
+        expect(r.err).toContain("never runs `git worktree` itself");
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
   test("`scratch add` refuses an option-shaped <rev>, adds detached, and leaves every branch where it was (review r6)", () => {
     try {
       const { repo } = mkRepo();

@@ -3,8 +3,17 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSy
 import { dirname, isAbsolute, join, relative, resolve, basename } from "node:path";
 import { nfr10Message } from "./dpt_version";
 
+// Review r8b of dpt#207 (STE-940): git runs with no GIT_* variable from the caller. A GIT_INDEX_FILE,
+// GIT_DIR or GIT_WORK_TREE meant for the main checkout would otherwise point the helper's git at it,
+// and `scratch add` overwrote the main index that way.
+function gitEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("GIT_")) env[k] = v;
+  return env;
+}
+
 function git(args: string[]): string {
-  const r = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe" });
+  const r = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe", env: gitEnv() });
   if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`);
   return new TextDecoder().decode(r.stdout).trim();
 }
@@ -137,7 +146,7 @@ const SCRATCH_ATTEMPTS = 20;
 const SCRATCH_SETTLE_MS = 100;
 
 function gitArgv(args: string[]): { code: number | null; err: string } {
-  const r = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe" });
+  const r = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe", env: gitEnv() });
   return { code: r.exitCode, err: new TextDecoder().decode(r.stderr).trim() };
 }
 
