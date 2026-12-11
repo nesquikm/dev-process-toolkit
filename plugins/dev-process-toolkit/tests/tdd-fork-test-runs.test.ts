@@ -1,3 +1,5 @@
+// STE-917: bounded fork test runs. Covers AC-STE-917.1 and AC-STE-917.2.
+
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

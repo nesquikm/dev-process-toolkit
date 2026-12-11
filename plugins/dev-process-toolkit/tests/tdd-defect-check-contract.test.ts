@@ -1,3 +1,6 @@
+// STE-918 and STE-939 (also STE-738): the defect check's orchestration prose. Covers AC-STE-738.4,
+// AC-STE-738.11, AC-STE-918.1 and AC-STE-939.9.
+
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,23 +21,34 @@ const IMPLEMENTER_AGENT = "agents/tdd-implementer.md";
 // /implement half of this contract is pinned on the reference doc it moved to.
 const IMPLEMENT = "docs/implement-reference.md";
 
+// Amended by AC-STE-939.9 (M_f406bd): the stranded-plant rule moved into `defect_check.ts sweep`; the
+// skill now states the helper call and its exit codes, and the behavior is pinned in
+// tests/m_f406bd-ste-939-defect-check-helper.test.ts. Negative control: the retired three-bullet wording
+// (copy the backup back by hand) must be absent, so the rule cannot live in both places.
 describe("/tdd — the stranded-plant check restores only a recorded plant", () => {
-  test("a file byte-equal to a recorded plant is restored", () => {
-    expect(read(TDD)).toContain("**Byte-equal to a recorded plant** — a plant left in place. Copy the backup back");
+  test("a file byte-equal to a recorded plant is restored (exit 3)", () => {
+    expect(read(TDD)).toContain("- **On exit 3** — the helper restored a plant left in place.");
   });
 
-  test("a file equal to neither the backup nor a plant is kept, shown and asked about", () => {
+  test("a file equal to neither the backup nor a plant is kept, shown and asked about (exit 4)", () => {
     expect(read(TDD)).toContain(
-      "**Equal to neither** — the file changed after the plant, by the implementer or, after a crash, by the operator. A difference alone cannot tell a plant from later work, so restore nothing",
+      "- **On exit 4** — a file equal to neither the backup nor a recorded plant: it changed after the plant, by the implementer or, after a crash, by the operator. A difference alone cannot tell a plant from later work, so the helper restored nothing there and kept the directory.",
     );
   });
 
   test("the directory is removed when the restore held", () => {
-    expect(read(TDD)).toContain("**Equal to the backup** — the restore held. Remove the AC's directory.");
+    expect(read(TDD)).toContain("removes the directory of every AC it left clean");
   });
 
   test("the start-of-run sweep covers every leftover directory, whichever FR it came from", () => {
-    expect(read(TDD)).toContain("over every AC directory already under `<git-dir>/dpt-defect-check/`, whichever FR it came from");
+    expect(read(TDD)).toContain("every AC directory already under `<git-dir>/dpt-defect-check/`, whichever FR it came from");
+    expect(read(TDD)).toContain("defect_check.ts\" sweep`");
+  });
+
+  // Amended by AC-STE-939.9 (M_f406bd). Kills: the old by-hand rule left beside the helper call.
+  test("NEGATIVE CONTROL: the retired by-hand bullets are gone", () => {
+    expect(read(TDD)).not.toContain("**Byte-equal to a recorded plant** — a plant left in place. Copy the backup back");
+    expect(read(TDD)).not.toContain("**Equal to the backup** — the restore held. Remove the AC's directory.");
   });
 });
 
@@ -76,10 +90,13 @@ describe("the implementer's plant procedure", () => {
     expect(read(IMPLEMENTER_SKILL)).toContain("**Record each plant before applying it**");
   });
 
+  // Amended by AC-STE-940.7 (M_f406bd): the backup sentence now takes the paths from `defect_check.ts path`
+  // (`backup=`, `plant1=`, `plant2=`) instead of spelling the layout by hand. Negative control: the old
+  // by-hand wording left in place fails the `not.toContain` below.
   test("the agent records each plant before applying it", () => {
-    expect(read(IMPLEMENTER_AGENT)).toContain(
-      "before applying each plant write the planted version beside it as `<path>.plant1` / `<path>.plant2`",
-    );
+    const a = read(IMPLEMENTER_AGENT);
+    expect(a).toContain("before applying each plant write the planted version to its `plant1=` / `plant2=` path");
+    expect(a).not.toContain("write the planted version beside it as `<path>.plant1` / `<path>.plant2`");
   });
 
   // A bare `perl -e 'alarm …; exec …'` signals only the shell and leaves a

@@ -1,3 +1,5 @@
+// STE-897 and STE-918: Python bytecode and the defect check. Covers AC-STE-897.5 (superseded by AC-STE-918.2).
+
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bumpChangelog, releaseCommitMessage } from "../adapters/_shared/src/release_config";
-import { STE_921_APPEND, STE_921_INDEX, undoSte921 } from "./_m_5f3c43_ste738_implement_admissions";
+import { STE_921_APPEND, STE_921_INDEX, STE_940_6_APPEND, undoSte921 } from "./_m_5f3c43_ste738_implement_admissions";
 
 const PLUGIN = join(import.meta.dir, "..");
 const IMPLEMENT = readFileSync(join(PLUGIN, "skills/implement/SKILL.md"), "utf8");
@@ -46,6 +46,21 @@ describe("dpt#159 — the subject cap is checked while drafting", () => {
     expect("error" in undoSte921(reworded)).toBe(true);
     const doubled = [...lines];
     doubled[STE_921_INDEX] = doubled[STE_921_INDEX]! + STE_921_APPEND;
+    expect("error" in undoSte921(doubled)).toBe(true);
+  });
+
+  // Amended by AC-STE-940.7 (M_f406bd). Kills: the STE-940.6 admission dropped, widened or doubled.
+  test("AC-STE-940.7 negative control: the STE-940.6 append is admitted only once, exact, at the line's end", () => {
+    const lines = IMPLEMENT.split("\n");
+    expect("error" in undoSte921(lines)).toBe(false);
+    const dropped = [...lines];
+    dropped[STE_921_INDEX] = dropped[STE_921_INDEX]!.slice(0, -STE_940_6_APPEND.length);
+    expect("error" in undoSte921(dropped)).toBe(true);
+    const reworded = [...lines];
+    reworded[STE_921_INDEX] = reworded[STE_921_INDEX]!.replace("re-check the redirected", "recheck the redirected");
+    expect("error" in undoSte921(reworded)).toBe(true);
+    const doubled = [...lines];
+    doubled[STE_921_INDEX] = doubled[STE_921_INDEX]! + STE_940_6_APPEND;
     expect("error" in undoSte921(doubled)).toBe(true);
   });
 

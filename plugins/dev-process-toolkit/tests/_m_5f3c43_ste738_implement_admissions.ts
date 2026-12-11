@@ -266,9 +266,25 @@ export function undoSte920(lines: readonly string[]): { lines: string[] } | { er
 export const STE_921_INDEX = 251;
 export const STE_921_APPEND = " The draft is checked before the step 14 approval: write the message to a temporary file and run `\"$(git rev-parse --git-path hooks)/commit-msg\" <file>`, the check the commit will meet. When it refuses, shorten the draft and re-check it before asking, so the subject the operator approves is the one that lands; with no hook installed, the 72-character cap still applies to the draft.";
 
-/** The lines with the STE-921 append removed, or the reason it is not carried exactly. */
+// Amended by AC-STE-940.7 (M_f406bd): the freeze now admits STE_940_6_APPEND at the end of line 252, ahead of
+// the STE-921 append, so `undoSte921` strips it first. Negative control (tests/release-writer-and-subject-cap.test.ts,
+// "AC-STE-940.7 negative control"): a copy of line 252 without the append, with it reworded, or with it doubled
+// is rejected by `undoSte921`.
+// AC-STE-940.6 (M_f406bd): line 252 gains one more sentence after the STE-921 append: a subject the
+// operator redirects at step 14 is re-checked with the same hook before the commit. /implement sits at
+// its NFR-1 line cap, so it adds no line. Admitted only as this exact text, exactly once, at the very
+// end of that line; `undoSte921` strips it first, so any other edit to the line, or a second copy,
+// leaves the STE-921 append unreachable and fails the freeze.
+export const STE_940_6_APPEND = " When the operator redirects the subject at step 14, re-check the redirected subject with the same hook before the commit, so the subject that lands is one the hook accepted.";
+
+/** The lines with the STE-940.6 append, then the STE-921 append, removed, or the reason one is not carried exactly. */
 export function undoSte921(lines: readonly string[]): { lines: string[] } | { error: string } {
   const out = [...lines];
+  const full = out[STE_921_INDEX] ?? "";
+  if (!full.endsWith(STE_940_6_APPEND) || full.split(STE_940_6_APPEND).length !== 2) {
+    return { error: "line 252 does not end with its AC-STE-940.6 append exactly once" };
+  }
+  out[STE_921_INDEX] = full.slice(0, -STE_940_6_APPEND.length);
   const line = out[STE_921_INDEX] ?? "";
   if (!line.endsWith(STE_921_APPEND) || line.split(STE_921_APPEND).length !== 2) {
     return { error: "line 252 does not end with its STE-921 append exactly once" };

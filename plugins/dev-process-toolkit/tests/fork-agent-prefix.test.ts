@@ -1,3 +1,5 @@
+// STE-923: fork agent prefix. Covers AC-STE-923.1, AC-STE-923.2, AC-STE-923.3 and AC-STE-923.4.
+
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   cpSync,

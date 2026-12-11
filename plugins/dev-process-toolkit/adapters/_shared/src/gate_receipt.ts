@@ -340,12 +340,19 @@ export function receiptTargetRoots(command: string, cwd?: string): Set<string> |
   return roots;
 }
 
-/** STE-937 — true when the command's front-door calls all target a `$` variable other than `$PWD`. */
+/**
+ * STE-937 — true when every front-door call in the command targets a word whose value is not read:
+ * a `$` variable other than a whole `$PWD`, or a command substitution (backtick or `$(…)`, AC-STE-940.10).
+ * Words are read with substitutions off, so a single-quoted literal holding `$` or a backtick reads the
+ * same and lands here too; a live substitution never does, because it is refused earlier as non-plain.
+ */
 function targetsOnlyVariable(command: string, cwd?: string): boolean {
   const calls = frontDoorCalls(command, cwd);
   return (
     calls.length > 0 &&
-    calls.every((c) => c.target !== undefined && c.target.includes("$") && c.target !== "$PWD" && c.target !== "${PWD}")
+    calls.every(
+      (c) => c.target !== undefined && (c.target.includes("$") || c.target.includes("`")) && c.target !== "$PWD" && c.target !== "${PWD}",
+    )
   );
 }
 
@@ -2208,13 +2215,15 @@ const MISS_PROSE: Readonly<
         `beside the call rather than by it, ${NOTHING_SHOWS}`) +
     ` A front-door call in a Bash call of its own, with a literal checkout path, is always read.`,
 
-  // STE-937 — the only front-door call targets a `$` variable: its value cannot
-  // be read, so the announced line is not bound to the call.
+  // STE-937 — every front-door call targets a `$` variable or a command
+  // substitution: its value cannot be read, so the announced line is not bound to the call.
+  // A live substitution is refused earlier as non-plain, so the word that reaches this cause with a
+  // backtick is a single-quoted literal (AC-STE-940.10, review r2 of dpt#207): the text names it.
   "announcement-variable-target": (w) =>
     UNVOUCHED(w) +
     ((w.dropCount ?? 1) > 1
-      ? `${w.dropCount} receipts runs in this session announced name a checkout, and the only front-door call in each command targets a \`$\` variable, whose value is not read, ${NOTHING_SHOWS}`
-      : `the only receipt a run in this session announced names a checkout, and the only front-door call in its command targets a \`$\` variable, whose value is not read, ${NOTHING_SHOWS}`) +
+      ? `${w.dropCount} receipts runs in this session announced name a checkout, and every front-door call in each command targets a \`$\` variable or command substitution, whose value is not read, or a single-quoted word holding \`$\` or a backtick, which is not read as a path either, ${NOTHING_SHOWS}`
+      : `the only receipt a run in this session announced names a checkout, and every front-door call in its command targets a \`$\` variable or command substitution, whose value is not read, or a single-quoted word holding \`$\` or a backtick, which is not read as a path either, ${NOTHING_SHOWS}`) +
     ` A front-door call in a Bash call of its own, with a literal checkout path, is always read.`,
 
   // A command WAS read as a front-door run; its result carried several

@@ -1,3 +1,5 @@
+// STE-919: defect-check plant validity. Covers AC-STE-919.1 (the fork prompts' plant rules).
+
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

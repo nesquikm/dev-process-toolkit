@@ -69,6 +69,24 @@ function gitSubcommand(argv: readonly string[]): { sub: string | undefined; rest
   return { sub: argv[i], rest: argv.slice(i + 1) };
 }
 
+/**
+ * Review r8 of dpt#207 (STE-940): a fork never runs `git worktree` itself. Rounds 5 to 7 read the
+ * paths and options of `add|remove|move` and each round found a spelling git parses differently
+ * (a bare name matched by suffix, DWIM branches, abbreviated options, a later `--no-detach`). So
+ * every verb but `list` is refused, however the call is reached (`-C`, `cd`, an `env` prefix,
+ * `bash -c`) and whatever verb follows, a variable or substituted one included. A subcommand named
+ * through a variable, a command substitution or an alias is not read (review r8b): that is the same
+ * open gap as `stash`, tracked in #209. The fork makes and removes its scratch tree through `defect_check.ts scratch
+ * add|clear`, which calls git through `Bun.spawnSync`, out of this Bash-tool guard's sight.
+ */
+const WORKTREE_READ_ONLY = new Set(["list"]);
+
+function worktreeRefusal(rest: string[]): string | null {
+  const verb = rest[0];
+  if (verb === undefined || WORKTREE_READ_ONLY.has(verb)) return null;
+  return `\`git worktree ${verb}\` changes a worktree or its registration; a fork never runs \`git worktree\` itself, the \`defect_check.ts scratch add|clear\` helper does it`;
+}
+
 /** Why one invocation is refused, or null. */
 function refusal(inv: ShellInvocation): string | null {
   if (inv.nestingExceeded) return `a nested shell deeper than ${MAX_NESTING} levels could not be read`;
@@ -76,6 +94,7 @@ function refusal(inv: ShellInvocation): string | null {
   if (!argv0Is(argv0, "git")) return null;
   const { sub, rest } = gitSubcommand(inv.argv);
   if (sub === undefined) return null;
+  if (sub === "worktree") return worktreeRefusal(rest);
   if (!MUTATING.has(sub)) return null;
   if (sub === "stash" && (rest[0] === "list" || rest[0] === "show")) return null;
   return `\`git ${sub}\` rewrites the shared working tree`;
@@ -251,8 +270,9 @@ export function boundedRemedyCommand(command: string): string {
 const BOUNDED_RUN = join(PLUGIN_ROOT, "adapters", "_shared", "bin", "bounded-run");
 
 const GIT_REMEDY =
-  "read an old version with `git show <rev>:<path>`, or check it out into a temporary worktree outside the checkout " +
-  "(`git worktree add <dir outside the checkout> <rev>`); never stash, reset, checkout, switch, restore, clean, pull, rebase or merge in a fork.";
+  "read an old version with `git show <rev>:<path>`, or check it out into a temporary worktree at `<git-dir>/dpt-scratch/<role>-<id>` (<id> the AC id for the implementer or the FR id for the other roles) " +
+  "with `bun run \"${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/defect_check.ts\" scratch add <role>-<id> [<rev>]`, and remove it with `… scratch clear <role>-<id>` before the fork returns; " +
+  "never stash, reset, checkout, switch, restore, clean, pull, rebase or merge in a fork, and never run `git worktree` yourself: the helper does.";
 
 if (import.meta.main) {
   const payload = parseHookPayload(await Bun.stdin.text());
@@ -270,7 +290,7 @@ if (import.meta.main) {
     emitNFR10(
       "Refusing",
       "a DPT fork may not start a background Bash call: it outlives the fork and runs against the shared working tree.",
-      "run the command in the foreground; to test an old version, use `git show <rev>:<path>` or a temporary worktree outside the checkout.",
+      "run the command in the foreground; to test an old version, use `git show <rev>:<path>` or a temporary worktree at `<git-dir>/dpt-scratch/<role>-<id>`.",
       skill,
       HOOK_NAME,
     );
