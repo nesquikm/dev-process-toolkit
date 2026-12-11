@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.20.0] — 2026-12-11 — "Clean Hands"
+
+### Added
+
+- /merge takes another branch, usually main, into the current feature branch through one guarded command (STE-941). Before any git write it refuses on a protected branch, a detached HEAD, a dirty tree, or a merge, rebase, cherry-pick or revert already in progress. It resolves the conflicts, adapts the tests the merge broke with `dpt-merge-red:` claims, runs /gate-check on the final tree and commits with a message the shipped hooks accept. It pushes only with `--push`, never with force. It stops and leaves the merge in place when a test was already red, a production file changed outside the conflicts, more than ten tests need adapting, or the gate is still red after two rounds.
+
+### Changed
+
+- /tdd checks for a stranded plant and cleans up its backups through one helper, so no run asks you to approve an `rm` (STE-939). The refactorer reports duplication with other FRs without editing their files, and lists every removal, which the spec-review audit checks.
+- The tdd forks name their backups one way, bound their test re-runs and share one scratch place, `<git-dir>/dpt-scratch/<role>-<AC-id>` (STE-940). The fork guard keeps a fork's worktree calls inside its own scratch place and requires every worktree it adds to be detached. /implement re-checks a redirected commit subject with the same hook.
+
+### Fixed
+
+- A merge of main into a long-lived branch can be committed from a session (STE-934). While a merge is in progress, the /tdd commit hook works out each file's class from git, and accepts the merge when /gate-check passed on the exact tree being committed and every adapted test is named by a `dpt-merge-red:` claim. A pass prints what it accepted; anything the hook cannot read is refused as before. A gate receipt written during a merge records its tree, and every other receipt is unchanged.
+
+Nothing to do on upgrade. No setting and no file layout changes, and a backup directory left by an older /tdd run is read by the same cleanup.
+
+Milestones M_958969 (a resolved merge commits on evidence from git, and /merge drives one end to end) and M_09d60c (the tdd forks tidy up without asking).
+
+Total test count at release: 32559 tests, 0 failures, 0 errors.
+
 ## [3.19.0] — 2026-12-10 — "Page Turner"
 
 ### Added
