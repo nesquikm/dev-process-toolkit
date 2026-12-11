@@ -1,6 +1,6 @@
 # Dev Process Toolkit
 
-A Claude Code plugin that adds **Spec-Driven Development (SDD)** and **TDD** workflows to any project. Includes 21 commands, 8 agents, spec templates, and documentation.
+A Claude Code plugin that adds **Spec-Driven Development (SDD)** and **TDD** workflows to any project. Includes 22 commands, 8 agents, spec templates, and documentation.
 
 <p align="center">
   <img src="assets/dev-process-toolkit.jpg" alt="Dev Process Toolkit - spec-driven development and TDD workflows" width="600">
@@ -59,7 +59,7 @@ bun --version
 
 ## Workflow
 
-The diagram below maps the 15 skills that sit inside the four-phase lifecycle. Read left-to-right for the phase path, or jump to whichever phase matches what you're doing now. Six of the 21 user-invocable skills are deliberately not on it. `/deliver` is the pipeline that wraps all four phases. `/deps` and `/best-practices` are the two manifest-management surfaces that feed Plan and Build. `/video` turns a shipped feature into an explainer video. `/retro` grades a finished run against the retro rules. `/doc-review` turns an FR or another long document into a browser review page. All six have rows in the [Commands](#commands) table.
+The diagram below maps the 15 skills that sit inside the four-phase lifecycle. Read left-to-right for the phase path, or jump to whichever phase matches what you're doing now. Seven of the 22 user-invocable skills are deliberately not on it. `/deliver` is the pipeline that wraps all four phases. `/deps` and `/best-practices` are the two manifest-management surfaces that feed Plan and Build. `/video` turns a shipped feature into an explainer video. `/retro` grades a finished run against the retro rules. `/doc-review` turns an FR or another long document into a browser review page. `/merge` brings another branch into the feature branch before `/pr`. All seven have rows in the [Commands](#commands) table.
 
 ```mermaid
 flowchart LR
@@ -116,7 +116,7 @@ Tracker integration (Linear, Jira, or `mode: none`) threads through Plan → Bui
 
 All commits in toolkit-managed repositories follow [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/), enforced locally by a `commit-msg` hook that `/setup` installs (a POSIX-shell hook by default; opt into `--commitlint` for projects with Node/Bun tooling).
 
-> The diagram above is a deliberately high-level lifecycle map. The six skills it leaves out are `/deliver`, `/deps`, `/best-practices`, `/video`, `/retro` and `/doc-review`. They are an orchestrator that wraps the phases, two manifest-management surfaces that feed them, an explainer-video producer, a run grader, and a review-page builder that sit beside them. For the mechanics it omits — the TDD and self-review loops, the deterministic gates/evals, the `spec-research` / `deps-research` forks, and every artifact-write point — see [`docs/workflow-overview.md`](plugins/dev-process-toolkit/docs/workflow-overview.md).
+> The diagram above is a deliberately high-level lifecycle map. The seven skills it leaves out are `/deliver`, `/deps`, `/best-practices`, `/video`, `/retro`, `/doc-review` and `/merge`. They are an orchestrator that wraps the phases, two manifest-management surfaces that feed them, an explainer-video producer, a run grader, a review-page builder, and a branch merger that sit beside them. For the mechanics it omits — the TDD and self-review loops, the deterministic gates/evals, the `spec-research` / `deps-research` forks, and every artifact-write point — see [`docs/workflow-overview.md`](plugins/dev-process-toolkit/docs/workflow-overview.md).
 
 ## What You Get
 
@@ -139,6 +139,7 @@ Commands are invoked with the `/dev-process-toolkit:` plugin-namespace prefix in
 | `/visual-check`   | Browser-based UI verification via MCP                                                                                                                                                                                                                              | `[page-path] [checklist items...]`                                         |
 | `/docs`           | Generate or update project docs — staged fragments (`--quick`), human-approved merge (`--commit`), or full canonical regeneration (`--full`). Requires at least one of `user_facing_mode` / `packages_mode` true in CLAUDE.md's `## Docs` block, which `/setup` writes                                                                                                                       | `<--quick \| --commit \| --full>`                                          |
 | `/pr`             | Pull request creation                                                                                                                                                                                                                                              | `[--draft]`                                                                |
+| `/merge`          | Merge another branch into the current feature branch — resolves conflicts, adapts tests, gates the final tree and commits; `--push` pushes the result | `[<source-ref>] [--push]` |
 | `/simplify`       | Code quality review and cleanup                                                                                                                                                                                                                                    | `[focus area]`                                                             |
 | `/report-issue`   | Capture a structured bug report (narrative + redacted curated context, optional session transcript), preview, and publish to a secret GitHub gist for triage or self-debug via `/brainstorm <gist-url>`                                                            | `[--full] [--dry-run]`                                                     |
 | `/ship-milestone` | Bundle the Release Checklist + `/docs --commit` then `/docs --full` into one atomic, human-approved release commit                                                                                                                                                              | `[M<N>] [--version X.Y.Z] [--codename "<name>"] [--summary "<text>"] [--partial]` |
@@ -173,7 +174,7 @@ dev-process-toolkit/
 │   └── dev-process-toolkit/         # The plugin
 │       ├── .claude-plugin/
 │       │   └── plugin.json          # Plugin manifest
-│       ├── skills/                  # 30 (21 + 9) skills (21 user-invocable + 9 internal forks)
+│       ├── skills/                  # 31 (22 + 9) skills (22 user-invocable + 9 internal forks)
 │       ├── agents/                  # 8 specialist agents (code-reviewer, spec-researcher, spec-reviewer, deps-researcher, tdd-{test-writer,implementer,refactorer,spec-reviewer})
 │       ├── adapters/                # 3 tracker adapters (linear, jira, _template) + _shared helpers (every deterministic probe, parser and bumper)
 │       ├── templates/               # CLAUDE.md and spec templates, permissions.json, git hooks

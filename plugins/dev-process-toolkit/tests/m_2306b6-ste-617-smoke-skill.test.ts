@@ -230,10 +230,10 @@ describe("AC.1 — the skill document and its frontmatter", () => {
   });
   // Re-keyed for STE-719 (M_d1b4b7): /retro joined the plugin root, so 29 plugin +
   // 3 maintainer skills = 32 ship across the two roots.
-  test("the root CLAUDE.md skill count reads 33, derived from both roots", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+  test("the root CLAUDE.md skill count reads 34, derived from both roots", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
     docText();
     const claude = readFileSync(join(repoRoot, "CLAUDE.md"), "utf-8");
-    expect(shippedSkillCount(), "the two roots hold 33 SKILL.md files").toBe(33); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(shippedSkillCount(), "the two roots hold 34 SKILL.md files").toBe(34); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
     expect(skillCountViolations(claude, shippedSkillCount())).toEqual([]);
     expect(claude).toContain(`${shippedSkillCount()} skills ship across the two roots`);
     expect(claude).not.toContain("32 skills ship across the two roots"); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
