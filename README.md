@@ -203,7 +203,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.19.0 — "Page Turner"** (M_0351b8, documents reviewed as pages: /doc-review renders an FR or long document as a review page, opt-in and safe to open; plus the open-issue fixes of M_f406bd)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.20.0 — "Clean Hands"** (M_09d60c, the tdd forks tidy up without asking for an `rm`; plus M_958969: a resolved merge commits on evidence from git, and the new /merge takes main into a branch through one guarded command)
 
 ## Core Philosophy
 
