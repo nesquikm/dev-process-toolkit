@@ -3,7 +3,7 @@
 // scan for AC-STE-940.5, and the amended-pin notes of AC-STE-940.7.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -466,6 +466,31 @@ describe("AC-STE-940.4 the scratch tree is the helper's, and the guard enforces 
       expect(readFileSync(index).equals(before)).toBe(true);
       expect(sh(repo, "git diff --cached --name-only").stdout.toString().trim()).toBe("g");
       expect(helper(repo, ["scratch", "clear", "tdd-implementer-AC-1.1"]).code).toBe(0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  // Review r8b of dpt#207, the reviewer's plant E3: a GIT_DIR pointing at another checkout would
+  // send both git spawn sites there, the path lookup (`git`) and the worktree calls (`gitArgv`).
+  test("`scratch add` ignores a GIT_DIR pointing at another checkout, at both git spawn sites (review r8b)", () => {
+    try {
+      const main = mkRepo();
+      const here = mkRepo();
+      const r = Bun.spawnSync(["bun", "run", HELPER, "scratch", "add", "tdd-implementer-AC-1.1"], {
+        cwd: here.repo,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, GIT_DIR: main.gd },
+      });
+      expect(r.exitCode, r.stderr.toString()).toBe(0);
+      // path lookup: the scratch tree sits under this checkout's git dir, not the GIT_DIR one
+      expect(r.stdout.toString().trim()).toBe(`scratch=${join(realpathSync(here.gd), "dpt-scratch", "tdd-implementer-AC-1.1")}`);
+      // worktree calls: registered here, and nothing added to the other checkout
+      expect(registered(here.repo)).toBe(2);
+      expect(registered(main.repo)).toBe(1);
+      expect(existsSync(join(main.gd, "dpt-scratch"))).toBe(false);
+      expect(helper(here.repo, ["scratch", "clear", "tdd-implementer-AC-1.1"]).code).toBe(0);
     } finally {
       cleanup();
     }
