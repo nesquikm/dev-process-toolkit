@@ -108,19 +108,19 @@ describe("AC-STE-391.8 — docs/upgrade-reference.md documents the registry cont
 // forbidden stale one, and the new count becomes the required one.
 // ---------------------------------------------------------------------------
 
-describe("AC-STE-391.8 — README count pins (M_d1b4b7: forward to 21 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+describe("AC-STE-391.8 — README count pins (M_d1b4b7: forward to 22 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
   const readme = (): string => readFileSync(join(REPO_ROOT, "README.md"), "utf-8");
 
   test("no stale 17-user-invocable token survives", () => {
     expect(readme()).not.toMatch(/17 user-invo/);
   });
 
-  test("the lifecycle prose counts 21 user-invoked skills", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
-    expect(readme()).toMatch(/21 user-invo/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+  test("the lifecycle prose counts 22 user-invoked skills", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
+    expect(readme()).toMatch(/22 user-invo/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
   });
 
-  test("the structure block counts 30 (21 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
-    expect(readme()).toMatch(/30\s*\(21\s*\+\s*9\)/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+  test("the structure block counts 31 (22 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
+    expect(readme()).toMatch(/31\s*\(22\s*\+\s*9\)/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
   });
 
   test("the skills table no longer carries a /upgrade row", () => {
@@ -128,11 +128,11 @@ describe("AC-STE-391.8 — README count pins (M_d1b4b7: forward to 21 + 9)", () 
   });
 });
 
-describe("AC-STE-391.8 — CLAUDE.md structure block (M_d1b4b7: forward to 21 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+describe("AC-STE-391.8 — CLAUDE.md structure block (M_d1b4b7: forward to 22 + 9)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
   const claudeMd = (): string => readFileSync(join(REPO_ROOT, "CLAUDE.md"), "utf-8");
 
-  test("the skills line counts 30 slash commands (21 user-invocable + 9 dispatch)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
-    expect(claudeMd()).toMatch(/30\s+slash commands\s+\(21\s+user-invocable\s+\+\s+9\s+dispatch/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+  test("the skills line counts 31 slash commands (22 user-invocable + 9 dispatch)", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
+    expect(claudeMd()).toMatch(/31\s+slash commands\s+\(22\s+user-invocable\s+\+\s+9\s+dispatch/); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
   });
 
   test("no stale 17-user-invocable token survives", () => {
@@ -158,21 +158,21 @@ const declaresNonUserInvocable = (body: string): boolean => {
   return /^user-invocable:[ \t]*false[ \t]*$/m.test(frontmatter);
 };
 
-describe("AC-STE-391.9 — skills/ ground truth: 30 dirs, 21 user-invocable", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+describe("AC-STE-391.9 — skills/ ground truth: 31 dirs, 22 user-invocable", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
   const skillDirs = (): string[] =>
     readdirSync(SKILLS_DIR).filter((name) => statSync(join(SKILLS_DIR, name)).isDirectory());
 
-  test("30 skill directories, upgrade among them", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+  test("31 skill directories, upgrade among them", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
     const dirs = skillDirs();
-    expect(dirs.length).toBe(30); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(dirs.length).toBe(31); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
     expect(dirs).toContain("upgrade");
   });
 
-  test("exactly 21 skills are user-invocable (no `user-invocable: false`), upgrade NOT among them", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+  test("exactly 22 skills are user-invocable (no `user-invocable: false`), upgrade NOT among them", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
     const userInvocable = skillDirs().filter(
       (dir) => !declaresNonUserInvocable(readFileSync(join(SKILLS_DIR, dir, "SKILL.md"), "utf-8")),
     );
-    expect(userInvocable.length).toBe(21); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(userInvocable.length).toBe(22); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
     expect(userInvocable).not.toContain("upgrade");
   });
 });

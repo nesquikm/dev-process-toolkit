@@ -243,15 +243,21 @@ const KNOWN_UNGATED_COMMITTERS: ReadonlySet<string> = new Set([
   "gate-check",
 ]);
 
+// AC-STE-941.8 — skills that refuse on a protected branch and never create one.
+// Read through the namespace import, so a missing export fails at an assertion.
+const SELF_GATED_COMMITTERS: readonly string[] =
+  ((BRANCH_GATE_MODULE as Record<string, unknown>).SELF_GATED_COMMITTERS as readonly string[] | undefined) ?? [];
+
 describe("AC-STE-907.9 — classification completeness over skills/", () => {
   const sets: [string, ReadonlySet<string>][] = [
     ["COMMIT_PRODUCING_SKILLS", new Set(COMMIT_PRODUCING_SKILLS)],
     ["NON_COMMIT_PRODUCING_SKILLS", new Set(NON_COMMIT_PRODUCING_SKILLS)],
+    ["SELF_GATED_COMMITTERS", new Set(SELF_GATED_COMMITTERS)], // Amended by AC-STE-941.8: a fifth set
     ["NEVER_COMMITS", NEVER_COMMITS],
     ["KNOWN_UNGATED_COMMITTERS", KNOWN_UNGATED_COMMITTERS],
   ];
 
-  test("AC-STE-907.9: every directory under skills/ is in exactly one of the four sets", () => {
+  test("AC-STE-907.9: every directory under skills/ is in exactly one of the five sets", () => { // Amended by AC-STE-941.8: four sets -> five
     const dirs = readdirSync(SKILLS_DIR).filter((d) => statSync(join(SKILLS_DIR, d)).isDirectory());
     expect(dirs.length).toBeGreaterThan(0);
     const misclassified = dirs
@@ -260,7 +266,7 @@ describe("AC-STE-907.9 — classification completeness over skills/", () => {
     expect(misclassified).toEqual([]);
   });
 
-  test("AC-STE-907.9: the four sets are pairwise disjoint", () => {
+  test("AC-STE-907.9: the five sets are pairwise disjoint", () => { // Amended by AC-STE-941.8: four sets -> five
     const overlaps: string[] = [];
     for (let i = 0; i < sets.length; i++) {
       for (let j = i + 1; j < sets.length; j++) {
@@ -433,5 +439,49 @@ describe("AC-STE-907.13 — fix round 2 follow-up ids", () => {
   test("AC-STE-907.13: the STE-907 Notes stay within 60 words", () => {
     const words = fr907Notes().split(/\s+/).filter((w) => w.length > 0);
     expect(words.length).toBeLessThanOrEqual(60);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// AC-STE-941.8 — SELF_GATED_COMMITTERS earns its membership.
+// -----------------------------------------------------------------------------
+
+describe("AC-STE-941.8 — SELF_GATED_COMMITTERS: refuses on a protected branch, never creates a branch", () => {
+  test("the source module exports the set, holding only merge", () => {
+    expect((BRANCH_GATE_MODULE as Record<string, unknown>).SELF_GATED_COMMITTERS).toEqual(["merge"]);
+  });
+
+  test("the set is disjoint from COMMIT_PRODUCING_SKILLS and NON_COMMIT_PRODUCING_SKILLS", () => {
+    const others = new Set([...COMMIT_PRODUCING_SKILLS, ...NON_COMMIT_PRODUCING_SKILLS]);
+    expect(SELF_GATED_COMMITTERS.length).toBeGreaterThan(0);
+    expect(SELF_GATED_COMMITTERS.filter((s) => others.has(s))).toEqual([]);
+  });
+
+  test("[review 9] no member's SKILL.md creates a branch or calls requireCommittableBranch", () => {
+    expect(SELF_GATED_COMMITTERS.length).toBeGreaterThan(0);
+    const creates: string[] = [];
+    for (const skill of SELF_GATED_COMMITTERS) {
+      const text = readFileSync(join(SKILLS_DIR, skill, "SKILL.md"), "utf-8");
+      for (const line of text.split("\n")) {
+        if (/git (switch|checkout) (-c|-C|-b|-B|--create|--orphan)\b|git branch (?!--show-current|--list|-a\b|-r\b|-v\b)[A-Za-z<]|git worktree add (-b|-B)\b|requireCommittableBranch/.test(line)) {
+          creates.push(`${skill}: ${line.trim()}`);
+        }
+      }
+    }
+    expect(creates).toEqual([]);
+  });
+
+  test("every member's SKILL.md runs the merge_skill.ts preflight front door before its first commit site", () => {
+    // The preflight's refusal on main, master and every remote's default
+    // branch is AC-STE-941.1's test in m_958969-ste-941-merge-skill.test.ts.
+    expect(SELF_GATED_COMMITTERS.length).toBeGreaterThan(0);
+    const late: string[] = [];
+    for (const skill of SELF_GATED_COMMITTERS) {
+      const lines = readFileSync(join(SKILLS_DIR, skill, "SKILL.md"), "utf-8").split("\n");
+      const preflight = lines.findIndex((l) => /merge_skill\.ts preflight\b/.test(l));
+      const commit = lines.findIndex((l) => SITE_FORMS.test(l));
+      if (preflight === -1 || commit === -1 || preflight >= commit) late.push(`${skill}: preflight ${preflight}, commit site ${commit}`);
+    }
+    expect(late).toEqual([]);
   });
 });

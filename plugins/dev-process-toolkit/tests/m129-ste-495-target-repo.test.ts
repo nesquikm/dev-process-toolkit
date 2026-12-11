@@ -451,9 +451,9 @@ describe("TRIPWIRE — the surfaces and budgets this FR's edits ride against", (
     expect(count).toBeLessThanOrEqual(SKILLS_STE_TOKEN_CEILING);
   });
 
-  test("the roster is unchanged — 30 skills, 8 agents", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+  test("the roster is unchanged — 31 skills, 8 agents", () => { // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
     // Target-repo routing is a `/deliver` capability, not a new surface.
-    expect(readdirSync(SKILLS_DIR).length).toBe(30); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill
+    expect(readdirSync(SKILLS_DIR).length).toBe(31); // Amended by AC-STE-719.14 (M_d1b4b7) — Amended by AC-STE-935.8: one more user-invocable skill — Amended by AC-STE-941.6: /merge
     expect(readdirSync(AGENTS_DIR).length).toBe(8);
   });
 

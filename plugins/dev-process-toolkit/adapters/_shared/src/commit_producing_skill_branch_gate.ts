@@ -74,6 +74,14 @@ export const NON_COMMIT_PRODUCING_SKILLS: readonly string[] = [
   "retro",
 ];
 
+/**
+ * Skills that refuse on a protected branch themselves and never create a
+ * branch (STE-941 AC-STE-941.8). Each member's SKILL.md runs the
+ * `merge_skill.ts preflight` front door before its first commit site.
+ * Disjoint from `COMMIT_PRODUCING_SKILLS` and `NON_COMMIT_PRODUCING_SKILLS`.
+ */
+export const SELF_GATED_COMMITTERS: readonly string[] = ["merge"];
+
 // The gate symbol skills must reference (bare, in backticks, or in a
 // fenced block) before any commit site (`git commit` or `Apply commit`).
 // We match the literal identifier anywhere on the line.
