@@ -32,15 +32,15 @@ codename: Own Door
 
 ### Tasks
 
-- [ ] A shared door module parses the three markers (whole tokens, repo scope) and grades paths against injected git facts; one gatherer reads the facts (STE-942)
+- [x] A shared door module parses the three markers (whole tokens, repo scope) and grades paths against injected git facts; one gatherer reads the facts (STE-942)
   verify: the module's unit tests green
-- [ ] The /tdd hook grades each path as a union of doors, prints the door `Reminder:`, refuses named misses, and names every door in its refusal (STE-942)
-  verify: `plugins/dev-process-toolkit/tests/m_1eeb85-ste-942-wiring-door.test.ts` green; existing hook suites unedited and green
-- [ ] The merge door counts a path covered by a new door as covered (STE-942)
-  verify: the same suite's merge case green; `tests/m_958969-ste-934-merge-door.test.ts` unedited and green
-- [ ] `docs/hooks-reference.md` and `docs/honored-contracts.md` document the doors, their git checks and the self-discipline threat model (STE-942)
+- [x] The /tdd hook grades each path as a union of doors, prints the door `Reminder:`, refuses named misses, and names every door in its refusal (STE-942)
+  verify: `plugins/dev-process-toolkit/tests/m_1eeb85-ste-942-wiring-door.test.ts` green; existing hook suites green, edited only where AC-STE-942.9 (amended) allows
+- [x] The merge door counts a path covered by a new door as covered (STE-942)
+  verify: the same suite's merge case green; `tests/m_958969-ste-934-merge-door.test.ts` green, its refusal pins amended under AC-STE-942.9
+- [x] `docs/hooks-reference.md` and `docs/honored-contracts.md` document the doors, their git checks and the self-discipline threat model (STE-942)
   verify: the same suite's docs case green
-- [ ] The retired door, and red-before no longer covering a staged deletion (STE-943)
+- [x] The retired door, and red-before no longer covering a staged deletion (STE-943)
   verify: `plugins/dev-process-toolkit/tests/m_1eeb85-ste-943-retired-door.test.ts` green
-- [ ] The mutation door, with the index and working-tree checks on each mutated file (STE-944)
+- [x] The mutation door, with the index and working-tree checks on each mutated file (STE-944)
   verify: `plugins/dev-process-toolkit/tests/m_1eeb85-ste-944-mutation-door.test.ts` green

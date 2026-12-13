@@ -720,11 +720,21 @@ describe("AC-STE-676.7 — with no merge or rebase in progress nothing changes",
     expect(r.stderr).toBe(
       "Refusing: no TDD evidence for the staged test path tests/a.test.ts: neither a " +
         "dev-process-toolkit:tdd Skill tool_use nor a red-before proof covering it was found in this session.\n" +
-        "Remedy: run /dev-process-toolkit:tdd; or, for an audit-driven fix with no FR, run those tests " +
-        "against the pre-change bytes and record the red result in this session as a line reading " +
-        `\`dpt-red-before-proof: repo=${dir} <paths>\` naming every staged test path it covers.\n` +
+        // Amended by AC-STE-942.6: the Remedy line now also names the new doors.
+        `Remedy: run /dev-process-toolkit:tdd; or, for an audit-driven fix with no FR, run those tests against the pre-change bytes and record the red result in this session as a line reading \`dpt-red-before-proof: repo=${dir} <paths>\` naming every staged test path it covers. A test change that cannot be red before the change has its own line instead: a wiring-only edit, \`dpt-wiring-change: repo=${dir} <paths> before=<passed>/<collected> after=<passed>/<collected>\`; a retired test, \`dpt-test-retired: repo=${dir} <paths> for=<path>\`; a test that strengthens unchanged code, \`dpt-mutation-proof: repo=${dir} <paths> mutated=<source path>\`.\n` +
         "Context: mode=hook, ticket=unbound, skill=dev-process-toolkit:tdd, hook=pre-commit-tdd-orchestrator\n",
     );
+  }, T);
+
+  // Amended by AC-STE-942.6 — negative control: the old Remedy text no longer appears.
+  test("AC-STE-942.9 control — the plain-commit refusal no longer carries the old Remedy ending", async () => {
+    const dir = makeRepo();
+    put(dir, "tests/a.test.ts", "// new test\n");
+    git(dir, "add", "--", "tests/a.test.ts");
+    const r = await runHook(dir, "git commit -m 'feat: a'");
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr).not.toContain("naming every staged test path it covers.\nContext:");
+    expect(r.stderr).toContain(`dpt-wiring-change: repo=${dir} <paths>`);
   }, T);
 
   test("a test checked out byte-identical from another branch, with no merge in progress, gets no waiver", async () => {
