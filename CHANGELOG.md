@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.21.0] — 2026-12-13 — "Own Door"
+
+### Added
+
+- A test change that cannot be red before the change commits on a recorded line of its own, never a false red proof or `--no-verify` (STE-942, STE-943, STE-944). A wiring-only edit (a renamed import or patch path, a re-anchored scan, an updated helper) records `dpt-wiring-change:` with its before and after counts; a test retired with the code it tested records `dpt-test-retired:` naming the staged replacements; a test that strengthens unchanged code records `dpt-mutation-proof:` naming the source it was proved red against. Git checks the kind of change for each line, and the rest is a recorded claim that rests on self-discipline. A commit that used one prints a Reminder naming the door each path went through.
+
+### Changed
+
+- A red-before proof no longer covers a deleted test file (STE-943): a deleted test cannot be red before the change, so that claim was never true. Claim it with `dpt-test-retired:`, or run /tdd.
+- The /tdd commit hook's refusal names every door with its exact form, and a merge in progress counts a path the new doors cover as covered (STE-942).
+- The three new lines cover only paths the stack calls tests, read renames as git staged them, refuse a `for=` path another line retires or that is not code, and refuse a `mutated=` file git is told to ignore (STE-946). With `diff.renames=false` a renamed test reads as a deletion plus an addition, so a wiring line cannot cover it.
+- A test renamed to a name that is not a test is graded as the deletion of its old path, even when it leaves the test tree, so only a retired-test line or /tdd covers it; on a stack with no test name patterns, a rename inside its test tree stays a rename (STE-948).
+
+Nothing to do on upgrade. No setting and no file layout changes; a commit that relied on a red-before line for a deleted test now needs a retired-test line instead.
+
+Milestone M_1eeb85 (test changes that cannot be red-before commit through their own door).
+
+Total test count at release: 32700 tests, 0 failures, 0 errors.
+
 ## [3.20.0] — 2026-12-11 — "Clean Hands"
 
 ### Added
