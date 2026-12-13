@@ -707,11 +707,15 @@ describe("door module — gatherStagedStatus", () => {
     git(dir, "mv", "src/x.ts", "src/y.ts");
     const facts = await gatherStagedStatus(dir);
     expect(facts).not.toBeNull();
+    // Amended by AC-STE-946.3: the status read also reports a rename's old path
+    // as a deletion, so it covers every path the staged list can hold whatever
+    // the rename setting.
     expect(Object.fromEntries(facts!)).toEqual({
       "tests/a.test.ts": "M",
       "tests/b.test.ts": "D",
       "tests/helpers/extra.ts": "A",
       "src/y.ts": "R",
+      "src/x.ts": "D",
     });
   }, T);
 

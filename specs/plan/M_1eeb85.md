@@ -45,5 +45,5 @@ codename: Own Door
   verify: `plugins/dev-process-toolkit/tests/m_1eeb85-ste-943-retired-door.test.ts` green
 - [x] The mutation door, with the index and working-tree checks on each mutated file (STE-944)
   verify: `plugins/dev-process-toolkit/tests/m_1eeb85-ste-944-mutation-door.test.ts` green
-- [ ] The doors grade only tests, read renames as staged, refuse cyclic or non-code for= and flagged mutated= files; docs name every door (STE-946)
+- [x] The doors grade only tests, read renames as staged, refuse cyclic or non-code for= and flagged mutated= files; docs name every door (STE-946)
   verify: `plugins/dev-process-toolkit/tests/m_1eeb85-ste-946-review-fixes.test.ts` green

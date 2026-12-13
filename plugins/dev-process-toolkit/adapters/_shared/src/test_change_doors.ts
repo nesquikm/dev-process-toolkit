@@ -18,9 +18,14 @@ export interface DoorGrade {
   reason: string | null;
 }
 
+/** The door status of a staged path: git's letter, or "?" when the map lacks it (never a default "M"). */
+export function doorStatus(status: ReadonlyMap<string, string>, path: string): string {
+  return status.get(path) ?? "?";
+}
+
 const COUNT_RE = /^(\d+)\/(\d+)$/;
 
-function claimTokens(claimText: string): string[] {
+export function claimTokens(claimText: string): string[] {
   return claimText.split(/[\s`]+/).filter((t) => t.length > 0);
 }
 
@@ -64,7 +69,7 @@ export function gradeWiringClaim(claimText: string, path: string, facts: DoorFac
  * itself covers: one unstaged entry in the list is a replacement that is not in
  * this commit, so the claim does not stand.
  */
-export function gradeRetiredClaim(claimText: string, path: string, facts: { status: string; removalsOnly?: boolean }, staged: ReadonlySet<string>): DoorGrade {
+export function gradeRetiredClaim(claimText: string, path: string, facts: { status: string; removalsOnly?: boolean }, staged: ReadonlySet<string>, ctx: { retiredAll?: ReadonlySet<string>; isCode?: (p: string) => boolean } = {}): DoorGrade {
   const tokens = claimTokens(claimText);
   if (!tokens.includes(path)) return { named: false, ok: false, reason: null };
   const fail = (reason: string): DoorGrade => ({ named: true, ok: false, reason });
@@ -75,15 +80,21 @@ export function gradeRetiredClaim(claimText: string, path: string, facts: { stat
   if (forValue === null || forValue === "") return fail("the for=<path> token is missing");
   const covered = new Set(tokens.filter((t) => !t.startsWith("for=") && !t.startsWith("repo=")));
   const targets = forValue.split(",").filter((t) => t.length > 0);
-  if (targets.length === 0 || targets.every((t) => covered.has(t))) {
-    return fail("for= names only paths the claim itself covers; it must name a staged path outside them");
+  if (targets.length === 0) return fail("the for=<path> token is missing");
+  if (targets.some((t) => covered.has(t))) {
+    return fail("for= names a path the claim itself covers; every for= path must be a staged path outside the claim");
   }
   const notStaged = targets.filter((t) => !covered.has(t) && !staged.has(t));
   if (notStaged.length > 0) {
     return fail(`a for= path is not staged (unstaged or absent): ${notStaged.join(", ")}`);
   }
-  if (targets.some((t) => covered.has(t))) {
-    return fail("for= names a path the claim itself covers; every for= path must be a staged path outside the claim");
+  const retiredElsewhere = targets.filter((t) => ctx.retiredAll?.has(t));
+  if (retiredElsewhere.length > 0) {
+    return fail(`a for= path is itself retired by a retired-test line in this commit: ${retiredElsewhere.join(", ")}`);
+  }
+  const notCode = ctx.isCode ? targets.filter((t) => !ctx.isCode!(t)) : [];
+  if (notCode.length > 0) {
+    return fail(`a for= path is neither a source file nor a test of the stack: ${notCode.join(", ")}`);
   }
   return { named: true, ok: true, reason: null };
 }
@@ -92,7 +103,7 @@ export function gradeRetiredClaim(claimText: string, path: string, facts: { stat
  * The staged set's name-status in `repoRoot`, renames keyed by the NEW path with
  * letter "R". `null` when git could not answer (not a repository, no git).
  */
-export async function gatherStagedStatus(repoRoot: string): Promise<Map<string, string> | null> {
+export async function gatherStagedStatus(repoRoot: string, namedLikeTest: (p: string) => boolean = () => true): Promise<Map<string, string> | null> {
   try {
     const proc = Bun.spawn(["git", "diff", "--cached", "--name-status", "-M", "-z"], {
       cwd: repoRoot,
@@ -108,9 +119,16 @@ export async function gatherStagedStatus(repoRoot: string): Promise<Map<string, 
       if (code === "") continue;
       const letter = code[0]!;
       if (letter === "R" || letter === "C") {
+        const old = parts[i + 1];
         const next = parts[i + 2];
-        if (next === undefined) break;
-        map.set(next, "R");
+        if (next === undefined || old === undefined) break;
+        if (letter === "C") {
+          // A copy leaves its source in place: the new path is an addition.
+          map.set(next, "A");
+        } else {
+          map.set(next, namedLikeTest(old) ? "R" : "A");
+          if (!map.has(old)) map.set(old, "D");
+        }
         i += 2;
       } else {
         const p = parts[i + 1];
@@ -158,11 +176,13 @@ export interface MutatedFacts {
   staged: boolean;
   /** Any unstaged change in the working tree. */
   dirty: boolean;
+  /** Marked assume-unchanged or skip-worktree, so git diff cannot see its working-tree state. */
+  hidden: boolean;
   isTest: boolean;
   isSource: boolean;
 }
 
-export type MutatedPathFacts = Pick<MutatedFacts, "tracked" | "staged" | "dirty">;
+export type MutatedPathFacts = Pick<MutatedFacts, "tracked" | "staged" | "dirty" | "hidden">;
 
 /**
  * STE-944 — grade one staged path against one mutation claim's text. The path
@@ -183,6 +203,7 @@ export function gradeMutationClaim(claimText: string, path: string, status: stri
     if (f.isTest) return fail(`mutated=${m} is a test file, not a source file`);
     if (!f.isSource) return fail(`mutated=${m} is not a source file of the stack`);
     if (f.staged) return fail(`mutated=${m} is staged in this commit (index differs from HEAD)`);
+    if (f.hidden) return fail(`mutated=${m} is marked assume-unchanged or skip-worktree, so git cannot see its working-tree state`);
     if (f.dirty) return fail(`mutated=${m} has an unstaged change in the working tree`);
   }
   return { named: true, ok: true, reason: null };
@@ -218,7 +239,9 @@ export async function gatherMutatedFacts(
   const tracked = await gitLines(repoRoot, ["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", ...paths]);
   const staged = await gitLines(repoRoot, ["diff", "--cached", "--name-only", "--no-renames", "-z", "--", ...paths]);
   const dirty = await gitLines(repoRoot, ["diff", "--name-only", "--no-renames", "-z", "--", ...paths]);
-  if (tracked === null || staged === null || dirty === null) return null;
-  for (const p of paths) out.set(p, { tracked: tracked.includes(p), staged: staged.includes(p), dirty: dirty.includes(p) });
+  const flagged = await gitLines(repoRoot, ["ls-files", "-v", "-z", "--", ...paths]);
+  if (tracked === null || staged === null || dirty === null || flagged === null) return null;
+  const hidden = new Set(flagged.filter((l) => l[0] !== "H").map((l) => l.slice(2)));
+  for (const p of paths) out.set(p, { tracked: tracked.includes(p), staged: staged.includes(p), dirty: dirty.includes(p), hidden: hidden.has(p) });
   return out;
 }

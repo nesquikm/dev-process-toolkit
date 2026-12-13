@@ -46,7 +46,7 @@ import {
   type HookPayload,
   type ProofScope,
 } from "../session.ts";
-import { MUTATION_MARKER, RETIRED_MARKER, WIRING_MARKER, gatherMutatedFacts, type MutatedPathFacts, gatherRemovalsOnly, gatherStagedStatus, gradeMutationClaim, gradeRetiredClaim, gradeWiringClaim, mutatedPaths } from "../../../../adapters/_shared/src/test_change_doors.ts";
+import { MUTATION_MARKER, RETIRED_MARKER, WIRING_MARKER, gatherMutatedFacts, type MutatedPathFacts, gatherRemovalsOnly, gatherStagedStatus, gradeMutationClaim, gradeRetiredClaim, gradeWiringClaim, doorStatus, mutatedPaths, claimTokens } from "../../../../adapters/_shared/src/test_change_doors.ts";
 import {
   buildLayoutPredicates,
   resolveStackLayout,
@@ -347,11 +347,13 @@ async function gradeTestChangeDoors(
   const layoutPreds = buildLayoutPredicates(entry.layout);
   const namedLikeTest = buildLayoutPredicates({ ...entry.layout, testDirs: [] }).isTest;
   const mutatedFacts = new Map(
-    mutatedAll.map((m) => [m, { tracked: false, staged: false, dirty: false, ...rawFacts.get(m), isTest: layoutPreds.isTest(m), isSource: layoutPreds.isSource(m) }] as const),
+    mutatedAll.map((m) => [m, { tracked: false, staged: false, dirty: false, hidden: false, ...rawFacts.get(m), isTest: layoutPreds.isTest(m), isSource: layoutPreds.isSource(m) }] as const),
   );
+  const retiredAll = new Set(retiredTexts.flatMap((t) => claimTokens(t).filter((x) => !x.startsWith("for=") && !x.startsWith("repo="))));
+  const retiredCtx = { retiredAll, isCode: (x: string) => layoutPreds.isSource(x) || layoutPreds.isTest(x) };
   const out: TestChangeDoors = { byDoor: { "red-before": [], wiring: [], retired: [], mutation: [] }, uncovered: [], redOnDeleted: [], refusals: [] };
   for (const p of graded) {
-    const letter = status.get(p) ?? "M";
+    const letter = doorStatus(status, p);
     // The red-before reading is unchanged (a substring of the claim text), except
     // that it no longer covers a deletion: such a claim was never true.
     const redCovers = redTexts.some((t) => t.includes(p));
@@ -359,10 +361,19 @@ async function gradeTestChangeDoors(
       out.byDoor["red-before"].push(p);
       continue;
     }
+    if (!layoutPreds.isTest(p)) {
+      out.uncovered.push(p);
+      if (redCovers) out.redOnDeleted.push(p);
+      const named = [...wiringTexts.map((t) => ["wiring line", t] as const), ...retiredTexts.map((t) => ["retired-test line", t] as const), ...mutationTexts.map((t) => ["mutation line", t] as const)];
+      for (const [label, t] of named) {
+        if (t.split(/[\s`]+/).includes(p)) out.refusals.push(`The ${label} naming ${p} is refused: it is not a test path of the stack, so only the /tdd run or a red-before line covers it.`);
+      }
+      continue;
+    }
     const helper = entry.layout.testGlobs.length > 0 && !namedLikeTest(p);
     const graded3: Array<[DoorName, string, ReturnType<typeof gradeWiringClaim>[]]> = [
       ["mutation", "mutation line", mutationTexts.map((t) => gradeMutationClaim(t, p, letter, mutatedFacts))],
-      ["retired", "retired-test line", retiredTexts.map((t) => gradeRetiredClaim(t, p, { status: letter, removalsOnly: removals.get(p) === true }, stagedSet))],
+      ["retired", "retired-test line", retiredTexts.map((t) => gradeRetiredClaim(t, p, { status: letter, removalsOnly: removals.get(p) === true }, stagedSet, retiredCtx))],
       ["wiring", "wiring line", wiringTexts.map((t) => gradeWiringClaim(t, p, { status: letter, helper }))],
     ];
     const opened = graded3.find(([, , gs]) => gs.some((g) => g.ok));
@@ -545,7 +556,7 @@ if (import.meta.main) {
   // Read once and shared: the doors grade against it, and the evidence check
   // below uses it to keep a red-before line off a staged deletion even when a
   // /tdd call in the session leaves the doors shut.
-  const stagedStatus = graded.length > 0 ? await gatherStagedStatus(repoRoot) : null;
+  const stagedStatus = graded.length > 0 ? await gatherStagedStatus(repoRoot, buildLayoutPredicates({ ...entry!.layout, testDirs: [] }).isTest) : null;
   const deletedGraded = graded.filter((p) => stagedStatus?.get(p) === "D");
   const doors = graded.length > 0 && !tddRan
     ? await gradeTestChangeDoors(payload, repoRoot, entry!, graded, { targetRoot: doorRoot, sessionRoot: doorSessionRoot }, stagedStatus)
