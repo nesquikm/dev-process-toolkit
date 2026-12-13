@@ -1,7 +1,7 @@
 ---
 milestone: M_1eeb85
-status: active
-archived_at: null
+status: archived
+archived_at: 2026-12-13T18:26:58Z
 kickoff_branch: null
 frozen_at: null
 migration: none
@@ -48,5 +48,5 @@ codename: Own Door
   verify: `plugins/dev-process-toolkit/tests/m_1eeb85-ste-944-mutation-door.test.ts` green
 - [x] The doors grade only tests, read renames as staged, refuse cyclic or non-code for= and flagged mutated= files; docs name every door (STE-946)
   verify: `plugins/dev-process-toolkit/tests/m_1eeb85-ste-946-review-fixes.test.ts` green
-- [ ] A test renamed away from the test names is graded as the deletion of its old path; a no-patterns stack keeps renames in its test tree (STE-948)
+- [x] A test renamed away from the test names is graded as the deletion of its old path; a no-patterns stack keeps renames in its test tree (STE-948)
   verify: `plugins/dev-process-toolkit/tests/m_1eeb85-ste-948-renamed-away.test.ts` green
