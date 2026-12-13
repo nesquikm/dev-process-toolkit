@@ -46,7 +46,7 @@ import {
   type HookPayload,
   type ProofScope,
 } from "../session.ts";
-import { MUTATION_MARKER, RETIRED_MARKER, WIRING_MARKER, gatherMutatedFacts, type MutatedPathFacts, gatherRemovalsOnly, gatherStagedStatus, gradeMutationClaim, gradeRetiredClaim, gradeWiringClaim, doorStatus, mutatedPaths, claimTokens } from "../../../../adapters/_shared/src/test_change_doors.ts";
+import { MUTATION_MARKER, RETIRED_MARKER, WIRING_MARKER, gatherMutatedFacts, type MutatedPathFacts, gatherRemovalsOnly, gatherStagedStatus, testNamePredicate, testsRenamedAway, gradeMutationClaim, gradeRetiredClaim, gradeWiringClaim, doorStatus, mutatedPaths, claimTokens } from "../../../../adapters/_shared/src/test_change_doors.ts";
 import {
   buildLayoutPredicates,
   resolveStackLayout,
@@ -345,7 +345,7 @@ async function gradeTestChangeDoors(
   const mutatedAll = [...new Set(mutationTexts.flatMap(mutatedPaths))];
   const rawFacts = mutatedAll.length > 0 ? ((await gatherMutatedFacts(repoRoot, mutatedAll)) ?? new Map<string, MutatedPathFacts>()) : new Map<string, MutatedPathFacts>();
   const layoutPreds = buildLayoutPredicates(entry.layout);
-  const namedLikeTest = buildLayoutPredicates({ ...entry.layout, testDirs: [] }).isTest;
+  const namedLikeTest = testNamePredicate(entry.layout);
   const mutatedFacts = new Map(
     mutatedAll.map((m) => [m, { tracked: false, staged: false, dirty: false, hidden: false, ...rawFacts.get(m), isTest: layoutPreds.isTest(m), isSource: layoutPreds.isSource(m) }] as const),
   );
@@ -472,12 +472,18 @@ if (import.meta.main) {
         "/dev-process-toolkit:tdd yourself when this commit carries an FR.",
     );
   }
-  const staged = stagedResult.stdout.split("\0").filter((l) => l.length > 0);
+  const stagedNames = stagedResult.stdout.split("\0").filter((l) => l.length > 0);
 
   // ONE resolution, reused below: the verdict and the STE-360 subtraction must
   // read the same stack, or a placeholder could be exempted under one layout
   // while the requirement was raised under another.
   const entry = resolveStackLayout(repoRoot);
+  // STE-948 — a test renamed to a path that is not a test name is the deletion
+  // of the old test, but `--name-only` lists only the new path. Add the old
+  // path, so the requirement is raised and the doors grade it as deleted even
+  // when the new path is outside the test tree.
+  const renamedAway = entry && !stagedResult.spawnFailed ? ((await testsRenamedAway(repoRoot, testNamePredicate(entry.layout))) ?? []) : [];
+  const staged = [...stagedNames, ...renamedAway.filter((p) => !stagedNames.includes(p))];
   const verdict = classifyStagedPathsForEntry(staged, entry);
   if (verdict === "stack-unknown") {
     // STE-548 — ADVISORY, never a refusal (AC-STE-548.4). Not knowing the stack
@@ -556,7 +562,7 @@ if (import.meta.main) {
   // Read once and shared: the doors grade against it, and the evidence check
   // below uses it to keep a red-before line off a staged deletion even when a
   // /tdd call in the session leaves the doors shut.
-  const stagedStatus = graded.length > 0 ? await gatherStagedStatus(repoRoot, buildLayoutPredicates({ ...entry!.layout, testDirs: [] }).isTest) : null;
+  const stagedStatus = graded.length > 0 ? await gatherStagedStatus(repoRoot, testNamePredicate(entry!.layout)) : null;
   const deletedGraded = graded.filter((p) => stagedStatus?.get(p) === "D");
   const doors = graded.length > 0 && !tddRan
     ? await gradeTestChangeDoors(payload, repoRoot, entry!, graded, { targetRoot: doorRoot, sessionRoot: doorSessionRoot }, stagedStatus)

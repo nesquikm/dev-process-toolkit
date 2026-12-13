@@ -1,6 +1,8 @@
 // STE-942 — the wiring door: a wiring-only test edit commits on a recorded
 // wiring claim. Pure grader plus one async gatherer of git's name-status.
 
+import { buildLayoutPredicates, type StackPathLayout } from "./stack_layout";
+
 export const WIRING_MARKER = "dpt-wiring-change:";
 export const RETIRED_MARKER = "dpt-test-retired:";
 export const MUTATION_MARKER = "dpt-mutation-proof:";
@@ -100,10 +102,19 @@ export function gradeRetiredClaim(claimText: string, path: string, facts: { stat
 }
 
 /**
- * The staged set's name-status in `repoRoot`, renames keyed by the NEW path with
- * letter "R". `null` when git could not answer (not a repository, no git).
+ * STE-948 — whether a path is named like a test of the stack: its test name
+ * patterns, or, on a stack with none (Cargo), any path in its test tree, since
+ * such a stack has no helpers.
  */
-export async function gatherStagedStatus(repoRoot: string, namedLikeTest: (p: string) => boolean = () => true): Promise<Map<string, string> | null> {
+export function testNamePredicate(layout: StackPathLayout): (p: string) => boolean {
+  if (layout.testGlobs.length === 0) return buildLayoutPredicates(layout).isTest;
+  return buildLayoutPredicates({ ...layout, testDirs: [] }).isTest;
+}
+
+type NameStatusEntry = { letter: string; path: string; old?: string };
+
+/** `git diff --cached --name-status -M -z` parsed; `null` when git could not answer. */
+async function readStagedNameStatus(repoRoot: string): Promise<NameStatusEntry[] | null> {
   try {
     const proc = Bun.spawn(["git", "diff", "--cached", "--name-status", "-M", "-z"], {
       cwd: repoRoot,
@@ -113,7 +124,7 @@ export async function gatherStagedStatus(repoRoot: string, namedLikeTest: (p: st
     const out = await new Response(proc.stdout).text();
     if ((await proc.exited) !== 0) return null;
     const parts = out.split("\0");
-    const map = new Map<string, string>();
+    const entries: NameStatusEntry[] = [];
     for (let i = 0; i < parts.length; i++) {
       const code = parts[i]!;
       if (code === "") continue;
@@ -122,25 +133,55 @@ export async function gatherStagedStatus(repoRoot: string, namedLikeTest: (p: st
         const old = parts[i + 1];
         const next = parts[i + 2];
         if (next === undefined || old === undefined) break;
-        if (letter === "C") {
-          // A copy leaves its source in place: the new path is an addition.
-          map.set(next, "A");
-        } else {
-          map.set(next, namedLikeTest(old) ? "R" : "A");
-          if (!map.has(old)) map.set(old, "D");
-        }
+        entries.push({ letter, path: next, old });
         i += 2;
       } else {
         const p = parts[i + 1];
         if (p === undefined) break;
-        map.set(p, letter);
+        entries.push({ letter, path: p });
         i += 1;
       }
     }
-    return map;
+    return entries;
   } catch {
     return null;
   }
+}
+
+/**
+ * The staged set's name-status in `repoRoot`, renames keyed by the NEW path with
+ * letter "R" only when both paths are test names (STE-948): any other rename is
+ * the new path added and the old path deleted. `null` when git could not answer
+ * (not a repository, no git).
+ */
+export async function gatherStagedStatus(repoRoot: string, isTestName: (p: string) => boolean = () => true): Promise<Map<string, string> | null> {
+  const entries = await readStagedNameStatus(repoRoot);
+  if (entries === null) return null;
+  const map = new Map<string, string>();
+  for (const e of entries) {
+    if (e.letter === "C") {
+      // A copy leaves its source in place: the new path is an addition.
+      map.set(e.path, "A");
+    } else if (e.letter === "R") {
+      map.set(e.path, isTestName(e.old!) && isTestName(e.path) ? "R" : "A");
+      if (!map.has(e.old!)) map.set(e.old!, "D");
+    } else {
+      map.set(e.path, e.letter);
+    }
+  }
+  return map;
+}
+
+/**
+ * STE-948 — the old path of every staged rename from a test name to a path
+ * that is not one. `git diff --cached --name-only` lists only the new path, so
+ * the hook adds these to the staged list: the old test is a deletion to grade.
+ * `null` when git could not answer.
+ */
+export async function testsRenamedAway(repoRoot: string, isTestName: (p: string) => boolean): Promise<string[] | null> {
+  const entries = await readStagedNameStatus(repoRoot);
+  if (entries === null) return null;
+  return entries.filter((e) => e.letter === "R" && isTestName(e.old!) && !isTestName(e.path)).map((e) => e.old!);
 }
 
 /**
