@@ -471,6 +471,11 @@ export interface ProofScope {
   targetRoot: string;
   /** The session's own checkout root, or `null` when it sits in none. */
   sessionRoot: string | null;
+  /**
+   * STE-943 — paths a red-before claim never covers: the staged deletions. A
+   * deleted test cannot be red before the change, so such a claim was never true.
+   */
+  excludePaths?: readonly string[];
 }
 
 /**
@@ -1426,6 +1431,31 @@ export function findRedBeforeProof(
   return proofCoverage(lines, requiredPaths, scope);
 }
 
+/** STE-942 — the path text of every `marker` claim in scope (`repo=` stripped); a missing transcript has none. */
+export function claimTextsInScope(payload: HookPayload, marker: string, scope?: ProofScope): string[] {
+  return claimTextsForMarkers(payload, [marker], scope).get(marker) ?? [];
+}
+
+/**
+ * The in-scope claim texts of several markers from ONE transcript read, keyed by
+ * marker. The commit hook grades every staged test path against every door, and
+ * a rename can stage dozens of paths: reading the transcript once per path and
+ * door made that cost grow with the commit. A missing transcript has none.
+ */
+export function claimTextsForMarkers(payload: HookPayload, markers: readonly string[], scope?: ProofScope): Map<string, string[]> {
+  const out = new Map<string, string[]>(markers.map((m) => [m, []]));
+  const lines = readTranscriptLines(payload);
+  if (lines === null) return out;
+  for (const line of lines) {
+    for (const marker of markers) {
+      for (const claim of claimsOnLine(line, marker)) {
+        if (claimInScope(claim, scope)) out.get(marker)!.push(claim.paths);
+      }
+    }
+  }
+  return out;
+}
+
 /** STE-934 — which of `paths` a `marker` claim in scope covers; a missing transcript covers nothing. */
 export function uncoveredByClaim(
   payload: HookPayload,
@@ -1461,6 +1491,7 @@ function proofCoverage(
         continue;
       }
       for (const path of requiredPaths) {
+        if (scope?.excludePaths?.includes(path)) continue;
         // STE-934: a merge-red claim covers a path only as a whole token.
         const hit = exact ? claim.paths.split(/[\s`]+/).includes(path) : claim.paths.includes(path);
         if (hit) {

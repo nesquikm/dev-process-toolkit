@@ -203,7 +203,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.20.0 — "Clean Hands"** (M_09d60c, the tdd forks tidy up without asking for an `rm`; plus M_958969: a resolved merge commits on evidence from git, and the new /merge takes main into a branch through one guarded command)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.21.0 — "Own Door"** (M_1eeb85, a test change that cannot be red before the change commits through its own recorded door — a wiring-only edit, a retired test, or a test that strengthens unchanged code)
 
 ## Core Philosophy
 

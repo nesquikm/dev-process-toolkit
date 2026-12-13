@@ -41,7 +41,12 @@ import {
   relayedAnnouncements,
   requireTddEvidence,
   uncoveredByClaim,
+  claimTextsForMarkers,
+  RED_BEFORE_PROOF_MARKER,
+  type HookPayload,
+  type ProofScope,
 } from "../session.ts";
+import { MUTATION_MARKER, RETIRED_MARKER, WIRING_MARKER, gatherMutatedFacts, type MutatedPathFacts, gatherRemovalsOnly, gatherStagedStatus, testNamePredicate, testsRenamedAway, gradeMutationClaim, gradeRetiredClaim, gradeWiringClaim, doorStatus, mutatedPaths, claimTokens } from "../../../../adapters/_shared/src/test_change_doors.ts";
 import {
   buildLayoutPredicates,
   resolveStackLayout,
@@ -296,6 +301,98 @@ async function isExemptPlaceholder(
 }
 
 // ---------------------------------------------------------------------------
+// STE-942/943/944 — the test-change doors, graded once per commit.
+// ---------------------------------------------------------------------------
+
+type DoorName = "red-before" | "wiring" | "retired" | "mutation";
+
+interface TestChangeDoors {
+  /** Every graded path a door covers, by the door that covered it. */
+  byDoor: Record<DoorName, string[]>;
+  /** Graded paths no door covers; they fall through to the evidence check. */
+  uncovered: string[];
+  /** Deleted paths only a red-before line names: refused, never covered. */
+  redOnDeleted: string[];
+  /** One line per new-door line that names a path and fails its checks. */
+  refusals: string[];
+}
+
+/**
+ * Grade every graded path against the red-before line and the three new doors,
+ * reading the transcript ONCE. `null` when git could not report the staged
+ * statuses: the doors then stay shut and the commit meets today's evidence check.
+ *
+ * A reason line never carries a door marker. The hook's own refusal is written
+ * into the transcript, so a line reading `<marker> ... <path> ...` there could
+ * be read back as a claim naming that path on the next attempt.
+ */
+async function gradeTestChangeDoors(
+  payload: HookPayload,
+  repoRoot: string,
+  entry: StackLayoutEntry,
+  graded: string[],
+  scope: ProofScope,
+  status: ReadonlyMap<string, string> | null,
+): Promise<TestChangeDoors | null> {
+  if (status === null) return null;
+  const texts = claimTextsForMarkers(payload, [RED_BEFORE_PROOF_MARKER, WIRING_MARKER, RETIRED_MARKER, MUTATION_MARKER], scope);
+  const redTexts = texts.get(RED_BEFORE_PROOF_MARKER)!;
+  const wiringTexts = texts.get(WIRING_MARKER)!;
+  const retiredTexts = texts.get(RETIRED_MARKER)!;
+  const mutationTexts = texts.get(MUTATION_MARKER)!;
+  const stagedSet = new Set(status.keys());
+  const removals = retiredTexts.length > 0 ? ((await gatherRemovalsOnly(repoRoot)) ?? new Map<string, boolean>()) : new Map<string, boolean>();
+  const mutatedAll = [...new Set(mutationTexts.flatMap(mutatedPaths))];
+  const rawFacts = mutatedAll.length > 0 ? ((await gatherMutatedFacts(repoRoot, mutatedAll)) ?? new Map<string, MutatedPathFacts>()) : new Map<string, MutatedPathFacts>();
+  const layoutPreds = buildLayoutPredicates(entry.layout);
+  const namedLikeTest = testNamePredicate(entry.layout);
+  const mutatedFacts = new Map(
+    mutatedAll.map((m) => [m, { tracked: false, staged: false, dirty: false, hidden: false, ...rawFacts.get(m), isTest: layoutPreds.isTest(m), isSource: layoutPreds.isSource(m) }] as const),
+  );
+  const retiredAll = new Set(retiredTexts.flatMap((t) => claimTokens(t).filter((x) => !x.startsWith("for=") && !x.startsWith("repo="))));
+  const retiredCtx = { retiredAll, isCode: (x: string) => layoutPreds.isSource(x) || layoutPreds.isTest(x) };
+  const out: TestChangeDoors = { byDoor: { "red-before": [], wiring: [], retired: [], mutation: [] }, uncovered: [], redOnDeleted: [], refusals: [] };
+  for (const p of graded) {
+    const letter = doorStatus(status, p);
+    // The red-before reading is unchanged (a substring of the claim text), except
+    // that it no longer covers a deletion: such a claim was never true.
+    const redCovers = redTexts.some((t) => t.includes(p));
+    if (redCovers && letter !== "D") {
+      out.byDoor["red-before"].push(p);
+      continue;
+    }
+    if (!layoutPreds.isTest(p)) {
+      out.uncovered.push(p);
+      if (redCovers) out.redOnDeleted.push(p);
+      const named = [...wiringTexts.map((t) => ["wiring line", t] as const), ...retiredTexts.map((t) => ["retired-test line", t] as const), ...mutationTexts.map((t) => ["mutation line", t] as const)];
+      for (const [label, t] of named) {
+        if (t.split(/[\s`]+/).includes(p)) out.refusals.push(`The ${label} naming ${p} is refused: it is not a test path of the stack, so only the /tdd run or a red-before line covers it.`);
+      }
+      continue;
+    }
+    const helper = entry.layout.testGlobs.length > 0 && !namedLikeTest(p);
+    const graded3: Array<[DoorName, string, ReturnType<typeof gradeWiringClaim>[]]> = [
+      ["mutation", "mutation line", mutationTexts.map((t) => gradeMutationClaim(t, p, letter, mutatedFacts))],
+      ["retired", "retired-test line", retiredTexts.map((t) => gradeRetiredClaim(t, p, { status: letter, removalsOnly: removals.get(p) === true }, stagedSet, retiredCtx))],
+      ["wiring", "wiring line", wiringTexts.map((t) => gradeWiringClaim(t, p, { status: letter, helper }))],
+    ];
+    const opened = graded3.find(([, , gs]) => gs.some((g) => g.ok));
+    if (opened) {
+      out.byDoor[opened[0]].push(p);
+      continue;
+    }
+    out.uncovered.push(p);
+    if (redCovers) out.redOnDeleted.push(p);
+    for (const [, label, gs] of graded3) {
+      for (const g of gs) {
+        if (g.named && g.reason !== null) out.refusals.push(`The ${label} naming ${p} is refused: ${g.reason}.`);
+      }
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Entrypoint — only runs when this file is executed (not imported for tests).
 // ---------------------------------------------------------------------------
 
@@ -375,12 +472,18 @@ if (import.meta.main) {
         "/dev-process-toolkit:tdd yourself when this commit carries an FR.",
     );
   }
-  const staged = stagedResult.stdout.split("\0").filter((l) => l.length > 0);
+  const stagedNames = stagedResult.stdout.split("\0").filter((l) => l.length > 0);
 
   // ONE resolution, reused below: the verdict and the STE-360 subtraction must
   // read the same stack, or a placeholder could be exempted under one layout
   // while the requirement was raised under another.
   const entry = resolveStackLayout(repoRoot);
+  // STE-948 — a test renamed to a path that is not a test name is the deletion
+  // of the old test, but `--name-only` lists only the new path. Add the old
+  // path, so the requirement is raised and the doors grade it as deleted even
+  // when the new path is outside the test tree.
+  const renamedAway = entry && !stagedResult.spawnFailed ? ((await testsRenamedAway(repoRoot, testNamePredicate(entry.layout))) ?? []) : [];
+  const staged = [...stagedNames, ...renamedAway.filter((p) => !stagedNames.includes(p))];
   const verdict = classifyStagedPathsForEntry(staged, entry);
   if (verdict === "stack-unknown") {
     // STE-548 — ADVISORY, never a refusal (AC-STE-548.4). Not knowing the stack
@@ -444,9 +547,32 @@ if (import.meta.main) {
   // refuses a commit that the /tdd run or a red-before proof would let through.
   const doorRoot = checkoutRootOf(repoRoot) ?? repoRoot;
   const doorSessionRoot = payload.cwd ? checkoutRootOf(payload.cwd) : null;
+  const tddRan = findSkillToolUse("dev-process-toolkit:tdd", payload).found;
+
+  // STE-942/943/944 — the test-change doors, graded ONCE, before the merge door,
+  // so the merge door can count them among the doors that are already open: it
+  // is additive and must never refuse a commit these doors let through.
+  const doorLine = (marker: string, rest: string): string =>
+    `\`${[marker, `repo=${doorRoot}`, rest].filter((x) => x !== "").join(" ")}\``;
+  const doorsNote =
+    "A test change that cannot be red before the change has its own line instead: a wiring-only edit, " +
+    doorLine(WIRING_MARKER, "<paths> before=<passed>/<collected> after=<passed>/<collected>") +
+    "; a retired test, " + doorLine(RETIRED_MARKER, "<paths> for=<path>") +
+    "; a test that strengthens unchanged code, " + doorLine(MUTATION_MARKER, "<paths> mutated=<source path>") + ".";
+  // Read once and shared: the doors grade against it, and the evidence check
+  // below uses it to keep a red-before line off a staged deletion even when a
+  // /tdd call in the session leaves the doors shut.
+  const stagedStatus = graded.length > 0 ? await gatherStagedStatus(repoRoot, testNamePredicate(entry!.layout)) : null;
+  const deletedGraded = graded.filter((p) => stagedStatus?.get(p) === "D");
+  const doors = graded.length > 0 && !tddRan
+    ? await gradeTestChangeDoors(payload, repoRoot, entry!, graded, { targetRoot: doorRoot, sessionRoot: doorSessionRoot }, stagedStatus)
+    : null;
+  const doorsCoverAll = doors !== null && doors.uncovered.length === 0 && doors.redOnDeleted.length === 0;
+
   const todaysDoorOpen = () =>
-    findSkillToolUse("dev-process-toolkit:tdd", payload).found ||
-    findRedBeforeProof(payload, graded, { targetRoot: doorRoot, sessionRoot: doorSessionRoot }).found;
+    tddRan ||
+    findRedBeforeProof(payload, graded, { targetRoot: doorRoot, sessionRoot: doorSessionRoot, excludePaths: deletedGraded }).found ||
+    doorsCoverAll;
   if (graded.length > 0 && payload.session_id && !todaysDoorOpen()) {
     // Production code is what the stack calls source. Docs, a changelog or
     // config edited outside the conflicts are not guarded here.
@@ -597,11 +723,39 @@ if (import.meta.main) {
     : `This commit is a ${uncovered}: the merge waiver covers a merge or a rebase only, ` +
       "and squash, cherry-pick and revert are not covered.";
 
+  // STE-942/943/944 — consume the doors graded above. A pass through a new door
+  // is loud: one Reminder labels every graded path with the door that covered it.
+  let evidenceFor = graded;
+  if (doors !== null) {
+    if (doors.redOnDeleted.length > 0) {
+      emitNFR10(
+        "Refusing",
+        `a red-before line no longer covers a deleted test path: ${doors.redOnDeleted.join(", ")}. ` +
+          "A deleted test cannot be red before the change, so such a claim was never true.",
+        `claim a retired test with ${doorLine(RETIRED_MARKER, "<paths> for=<path>")} naming the staged replacement tests or the removed code.`,
+        "dev-process-toolkit:tdd",
+        "pre-commit-tdd-orchestrator",
+      );
+      if (doors.refusals.length > 0) process.stderr.write(doors.refusals.join("\n") + "\n");
+      process.exit(2);
+    }
+    if (doorsCoverAll && doors.byDoor.wiring.length + doors.byDoor.retired.length + doors.byDoor.mutation.length > 0) {
+      const groups = (["red-before", "wiring", "retired", "mutation"] as const)
+        .filter((d) => doors.byDoor[d].length > 0)
+        .map((d) => `${d}: ${doors.byDoor[d].join(", ")}`);
+      remind(
+        `the /tdd guard let this commit through in ${repoRoot} on recorded test-change claims (${groups.join("; ")}).`,
+        "nothing to do when every claim is true; each line rests on self-discipline, so a test whose behaviour changed still needs red-before evidence.",
+      );
+    }
+    if (doors.uncovered.length > 0) evidenceFor = doors.uncovered;
+  }
+
   const { found } = requireTddEvidence(
     "dev-process-toolkit:tdd",
     "pre-commit-tdd-orchestrator",
     payload,
-    graded,
+    evidenceFor,
     {
       // Door one's repository leg: the same composer the sibling gate-check
       // hook calls, so "which roots, and which vouching peers" is answered once
@@ -612,9 +766,10 @@ if (import.meta.main) {
         roots: [repoRoot],
         sessionRoot,
       }),
-      proof: { targetRoot: proofRoot, sessionRoot },
+      proof: { targetRoot: proofRoot, sessionRoot, excludePaths: deletedGraded },
     },
-    remedyNote,
+    [remedyNote ?? "", doors !== null ? doorsNote : ""].filter((x) => x !== "").join(" ") || undefined,
   );
+  if (!found && doors !== null && doors.refusals.length > 0) process.stderr.write(doors.refusals.join("\n") + "\n");
   process.exit(found ? 0 : 2);
 }
