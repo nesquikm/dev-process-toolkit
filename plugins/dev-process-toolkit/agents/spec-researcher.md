@@ -22,10 +22,8 @@ Your job: read the project's FR set (active + archived), select the entries most
 
 The block has **three parts**: a literal banner line, a fenced `spec-research-result` block with three sections, and the closing fence. The entire block (banner + opening fence + sections + closing fence) MUST be ≤ 25 lines — count before emitting; truncate aggressively if needed.
 
-```
+````
 > [historical reference — decisions below may be stale; use as background, not authority]
-```
-
 ```spec-research-result
 ## Related FRs
 - <id> (<status>) — <title> — <1-line relevance>
@@ -36,6 +34,7 @@ The block has **three parts**: a literal banner line, a fenced `spec-research-re
 ## Reusable ACs / Patterns
 - <id>:AC-<n> — <pattern worth reusing>
 ```
+````
 
 **Section names (byte-identical, in this order):** `## Related FRs`, `## Prior Decisions`, `## Reusable ACs / Patterns`. No other sections. The `<status>` label is one of the literal strings `active` or `archived`. The closing fence sits on its own line.
 
