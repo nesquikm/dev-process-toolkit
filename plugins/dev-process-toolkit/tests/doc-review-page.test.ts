@@ -1,7 +1,6 @@
-// DOCREVIEW AC.1-AC.7 — the /doc-review front door and the /spec-write offer.
-//
-// DOCREVIEW is a placeholder FR id for an outside contribution; the proposed FR
-// is in the PR description, and the maintainer renumbers it.
+// The /doc-review front door and the /spec-write offer: the page builder's own
+// suite, from the outside contribution that STE-935 adopted. Its describes
+// carried placeholder ids until STE-959 gave them plain names.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -64,7 +63,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-describe("AC-DOCREVIEW.1 errors write no page", () => {
+describe("doc-review page: errors write no page", () => {
   test("the good fragment writes the page with no errors and no warnings", () => {
     const r = build(GOOD);
     expect(r.errors).toEqual([]);
@@ -115,7 +114,7 @@ describe("AC-DOCREVIEW.1 errors write no page", () => {
   });
 });
 
-describe("AC-DOCREVIEW.2 coverage", () => {
+describe("doc-review page: coverage", () => {
   test("a line neither shown nor omitted warns with the section and range; omitting it clears the warning", () => {
     const narrowed = GOOD.replace('data-lines="8-10"', 'data-lines="8"');
     const r = build(narrowed);
@@ -126,7 +125,7 @@ describe("AC-DOCREVIEW.2 coverage", () => {
   });
 });
 
-describe("AC-DOCREVIEW.3 foreign numbers", () => {
+describe("doc-review page: foreign numbers", () => {
   test("a number not in the source warns with context; identifiers do not", () => {
     const r = build(GOOD.replace("within 30 seconds.</p></section>", "within 45 seconds.</p></section>"));
     expect(r.warnings.some((w) => w.startsWith('"45" is not in the source: …') && w.includes("within 45 seconds"))).toBe(true);
@@ -134,7 +133,7 @@ describe("AC-DOCREVIEW.3 foreign numbers", () => {
   });
 });
 
-describe("AC-DOCREVIEW.4 the page", () => {
+describe("doc-review page: the page", () => {
   test("embeds the source verbatim with < escaped, the sha prefix, and no unreplaced token", () => {
     const r = build(GOOD);
     const page = readFileSync(r.outPath!, "utf-8");
@@ -149,7 +148,7 @@ describe("AC-DOCREVIEW.4 the page", () => {
   });
 });
 
-describe("AC-DOCREVIEW.5 default output path", () => {
+describe("doc-review page: default output path", () => {
   test("AC-STE-935.5/.18 the page lands under docReviewPagesDir, named from the project-relative path", () => {
     const r = buildDocReviewPage({ projectRoot: dir, source, fragment: fragmentFile(GOOD) });
     expect(r.outPath).not.toBeNull();
@@ -167,7 +166,7 @@ describe("AC-DOCREVIEW.5 default output path", () => {
   });
 });
 
-describe("AC-DOCREVIEW.6 the shipped example", () => {
+describe("doc-review page: the shipped example", () => {
   test("builds with zero errors and zero warnings", () => {
     // Amended by AC-STE-935.17 (M_0351b8): the example is copied into the project, since sources outside it are refused.
     const source = join(dir, "sample.md");
@@ -185,7 +184,7 @@ describe("AC-DOCREVIEW.6 the shipped example", () => {
   });
 });
 
-describe("AC-DOCREVIEW.7 /spec-write offers the page", () => {
+describe("doc-review page: /spec-write offers the page", () => {
   test("§ 7 names /doc-review as a follow_ups row", () => {
     const body = readFileSync(join(PLUGIN_ROOT, "skills", "spec-write", "SKILL.md"), "utf-8");
     expect(body).toContain("`follow_ups:` carries one row per such FR that offers a browser review page before `/implement`: `review <id> as a page: /dev-process-toolkit:doc-review specs/frs/<id>.md`.");
