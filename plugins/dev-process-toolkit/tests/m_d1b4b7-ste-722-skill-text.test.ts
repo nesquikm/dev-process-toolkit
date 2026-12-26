@@ -40,7 +40,7 @@ import {
 // Amended by AC-STE-788.1 (M_870603): line 102's step-11 gate-check line is undone by undoSte788 before the hash.
 // Amended by AC-STE-878.5 (M_43bc84): line 125's lens-read bullet is undone by undoSte878 before the hash.
 // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): lines 270 and 282's matrix wording is undone by undoSte884 first.
-import { ADMITTED_INDEXES, LENS_READ_INDEX, STEP_11_INDEX, STEP_14_APPEND, STEP_8_APPEND, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, undoSte920, undoSte921, currentIndex } from "./_m_5f3c43_ste738_implement_admissions";
+import { ADMITTED_INDEXES, LENS_READ_INDEX, STEP_11_INDEX, STEP_14_APPEND, STEP_8_APPEND, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, undoSte920, undoSte957, undoSte921, currentIndex } from "./_m_5f3c43_ste738_implement_admissions";
 import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 afterAll(cleanupTemps);
@@ -82,7 +82,10 @@ function appendedToLine297(body: string): { appended: string } | { error: string
   // Amended by STE-920 (M_c11bba): the three fix-diff-review insertions are undone before everything.
   const s920 = undoSte920(s921.lines);
   if ("error" in s920) return s920;
-  const s900 = undoSte900(s920.lines);
+  // Amended by AC-STE-957.6 (M_498ac7): line 49's milestone-token wording is undone before STE-900's.
+  const s957 = undoSte957(s920.lines);
+  if ("error" in s957) return s957;
+  const s900 = undoSte900(s957.lines);
   if ("error" in s900) return s900;
   const s884 = undoSte884(s900.lines);
   if ("error" in s884) return s884;

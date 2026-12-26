@@ -95,6 +95,21 @@ export function milestoneBranchToken(milestone: string): string {
 }
 
 /**
+ * The `{N}` substitution INPUT for a full milestone id: a numeric token
+ * becomes its bare number (`"M19"` → `"19"`, rendered `m19`), a key-shaped
+ * token passes through whole (`"M_PROJ_500"` → `m_proj_500`, `"M_ef060c"` →
+ * `m_ef060c`), and anything else is `null`. `buildBranchProposal` maps its
+ * milestone through this (STE-957), so a caller may pass an FR's `milestone:`
+ * frontmatter as it stands. Lives here, re-exported by
+ * `branch_ticket_resolution.ts`, because that module imports this one.
+ */
+export function milestoneBranchInput(milestoneId: string): string | null {
+  const token = parseMilestoneToken(milestoneId);
+  if (token === null) return null;
+  return token.kind === "numeric" ? String(token.number) : milestoneId;
+}
+
+/**
  * Context needed to render a branch proposal. The FR / milestone-plan
  * identity is pre-extracted by the caller (skill responsibility); the
  * adapter's job is pure template rendering + sanitization.
@@ -107,9 +122,12 @@ export interface BranchProposalContext {
   /** Raw LLM-returned `{slug}`; will be sanitized. */
   slug: string;
   /**
-   * Milestone binding — bare number (`"19"`) or full epic token
-   * (`"M_PROJ_500"`, AC-STE-376.6). Substitutes `{N}` via
-   * `milestoneBranchToken`.
+   * Milestone binding — bare number (`"19"`), full numeric token (`"M19"`),
+   * or any full key-shaped token: Epic key (`"M_PROJ_500"`, AC-STE-376.6),
+   * minted ULID tail or Linear 6-hex (`"M_ef060c"`). Normalised through
+   * `milestoneBranchInput`, then substitutes `{N}` via `milestoneBranchToken`;
+   * a template holding `{N}` with no resolvable milestone throws
+   * `UnresolvedBranchTokenError` (STE-957).
    */
   milestone?: string;
   /** Tracker ID, e.g. `"STE-64"`. Substitutes `{ticket-id}` in tracker mode. */
@@ -151,6 +169,31 @@ export class EmptySlugError extends Error {
   }
 }
 
+/**
+ * Thrown when the template holds a slot (`{N}` / `{ticket-id}`) the context
+ * cannot resolve — an empty substitution would render `fix/m-slug`. NFR-10
+ * three-line shape; `slot` carries the unresolved slot name.
+ */
+/** The values that fit a slot, for its refusal's remedy: only that slot's kind. */
+function remedyFor(slot: string): string {
+  return slot === "{N}"
+    ? 'pass the FR\'s milestone token (bare digits such as "19", or a full token such as "M19", "M_PROJ_500" or "M_ef060c")'
+    : "pass the FR's tracker id (such as STE-123) or, under mode: none, its short ULID";
+}
+
+export class UnresolvedBranchTokenError extends Error {
+  readonly slot: string;
+  constructor(slot: string, value: string | undefined) {
+    super(
+      `buildBranchProposal: template slot ${slot} cannot be resolved from "${value ?? ""}"; refusing to render an empty segment.\n` +
+        `Remedy: ${remedyFor(slot)}, or choose a template without ${slot}.\n` +
+        `Context: slot=${slot}, value="${value ?? ""}", operation=buildBranchProposal`,
+    );
+    this.name = "UnresolvedBranchTokenError";
+    this.slot = slot;
+  }
+}
+
 /** Strip-to-[a-z0-9-], collapse hyphen runs, trim leading/trailing hyphens. */
 function sanitizeSlug(raw: string): string {
   const kept = raw
@@ -174,6 +217,11 @@ function resolveTicketId(ctx: BranchProposalContext): string {
   return "";
 }
 
+/** The `{N}` input for a raw milestone value: bare digits as they are, else `milestoneBranchInput`'s answer (`null` = cannot fill `{N}`). */
+function milestoneSlotInput(raw: string): string | null {
+  return MILESTONE_NUMBER_RE.test(raw) ? raw : milestoneBranchInput(raw);
+}
+
 /**
  * Render a branch proposal from the template. Handles sanitization,
  * substitution, 60-char truncation clamp (slug-only), and NFR-10 refusal
@@ -186,7 +234,16 @@ export function buildBranchProposal(ctx: BranchProposalContext): string {
   }
   const cleanType = clampType(ctx.type);
   const ticketId = resolveTicketId(ctx);
-  const milestone = milestoneBranchToken(ctx.milestone ?? "");
+  if (ctx.template.includes("{ticket-id}") && ticketId === "") {
+    throw new UnresolvedBranchTokenError("{ticket-id}", ctx.trackerId ?? ctx.shortUlid);
+  }
+  // One source for "can {N} be filled": the guard and the render read the
+  // same resolved input, so they cannot disagree.
+  const slotInput = milestoneSlotInput(ctx.milestone ?? "");
+  if (ctx.template.includes("{N}") && slotInput === null) {
+    throw new UnresolvedBranchTokenError("{N}", ctx.milestone);
+  }
+  const milestone = slotInput === null ? "" : milestoneBranchToken(slotInput);
 
   // Render with empty slug first to compute the slug budget.
   const renderedWithoutSlug = ctx.template

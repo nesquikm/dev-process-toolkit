@@ -243,7 +243,7 @@ prompt once:
 **Placeholders (substituted by `/implement` at prompt-time)**
 
 - `{type}` — derived deterministically via `branchTypeFor` from the FR's `changelog_category`: `--no-tech` FRs ⇒ `chore`; `Fixed`/`Security` ⇒ `fix`; everything else ⇒ `feat` (unknown values clamp to `feat`).
-- `{N}` — the BRANCH token derived from the `milestone:` frontmatter for milestone runs: bare digits for a numeric milestone (`19` for `M19`), or the full `M_<epic-key>` token for an Epic-keyed one (`M_GK_78` ⇒ `m_gk_78`, never `m78`).
+- `{N}` — the BRANCH token derived from the `milestone:` frontmatter for milestone runs: bare digits for a numeric milestone (`19` for `M19`), or the full `M_<key>` token for any key-shaped milestone (Epic key, minted ULID tail, Linear 6-hex) — `M_<epic-key>` when it is an Epic key (`M_GK_78` ⇒ `m_gk_78`, never `m78`).
 - `{ticket-id}` — tracker ID in tracker mode (e.g. `<TKR>-NN`, lowercased); short-ULID tail (chars 23–29, lowercased) in `mode: none`.
 - `{slug}` — LLM-inferred 2–4 word kebab. `[a-z0-9-]` only after sanitization.
 
