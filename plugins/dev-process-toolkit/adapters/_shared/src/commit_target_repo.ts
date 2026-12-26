@@ -19,6 +19,7 @@
 // other reader of ambient state is `resolveCommitTargetFromPayload`, which
 // falls back to `process.cwd()` only when the payload declares no directory.
 
+import { GIT_VALUE_GLOBAL_OPTIONS } from "./git_global_options";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -187,7 +188,7 @@ interface CommitOccurrence {
 }
 
 /** Global options that take the next word as their value. */
-const GIT_GLOBAL_OPTS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
+const GIT_GLOBAL_OPTS_WITH_VALUE = GIT_VALUE_GLOBAL_OPTIONS;
 
 /**
  * Global options that NAME A REPOSITORY other than the one `-C`/cwd implies.
@@ -479,9 +480,13 @@ function parseGit(tokens: readonly string[]): GitInvocation | null {
  */
 export type GitAliasLookup = (dir: string, name: string) => string | null | undefined;
 
-/** `git config --get alias.NAME`, run in `dir`. Exit 1 = not defined; any other failure = unreadable. */
+/**
+ * Every `alias.*` setting in `dir`, read once with `git config -z --get-regexp`
+ * and matched here, so any name git accepts is found (`alias.<name>` and
+ * `alias.<name>.command`; the last definition wins). Exit 1 = none defined.
+ */
 export function gitAliasOf(dir: string, name: string): string | null | undefined {
-  const run = spawnSync("git", ["-C", dir, "config", "--get", `alias.${name}`], {
+  const run = spawnSync("git", ["-C", dir, "config", "-z", "--get-regexp", "^alias\\."], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     timeout: 5000,
@@ -493,9 +498,22 @@ export function gitAliasOf(dir: string, name: string): string | null | undefined
     env: process.env,
   });
   if (run.error !== undefined) return undefined;
-  if (run.status === 0) return run.stdout.replace(/\n$/, "");
   if (run.status === 1) return null;
-  return undefined;
+  if (run.status !== 0) return undefined;
+  let found: string | null = null;
+  for (const entry of run.stdout.split("\0")) {
+    if (entry === "") continue;
+    const nl = entry.indexOf("\n");
+    const key = nl === -1 ? entry : entry.slice(0, nl);
+    const value = nl === -1 ? "" : entry.slice(nl + 1);
+    const rest = key.slice("alias.".length);
+    if (rest === name.toLowerCase()) {
+      found = value;
+    } else if (rest.endsWith(".command") && rest.slice(0, -".command".length) === name) {
+      found = value;
+    }
+  }
+  return found;
 }
 
 /** Alias expansions (plain and `!` shell aliases together) are followed at most this deep. */
@@ -510,22 +528,22 @@ const GIT_COMMANDS: ReadonlySet<string> = new Set(
   (
     "add am annotate apply archimport archive backfill bisect blame branch bugreport bundle " +
     "cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index " +
-    "cherry cherry-pick citool clean clone column commit commit-graph commit-tree config " +
+    "cherry cherry-pick clean clone column commit commit-graph commit-tree config " +
     "count-objects credential credential-cache credential-store cvsexportcommit cvsimport " +
     "cvsserver daemon describe diagnose diff diff-files diff-index diff-pairs diff-tree " +
     "difftool fast-export fast-import fetch fetch-pack filter-branch fmt-merge-msg for-each-ref " +
-    "for-each-repo format-patch fsck fsck-objects gc get-tar-commit-id grep gui hash-object help " +
-    "history hook http-backend http-fetch http-push imap-send index-pack init init-db instaweb " +
+    "for-each-repo format-patch fsck fsck-objects gc get-tar-commit-id grep hash-object help " +
+    "hook http-backend http-fetch http-push imap-send index-pack init init-db instaweb " +
     "interpret-trailers last-modified log ls-files ls-remote ls-tree mailinfo mailsplit " +
     "maintenance merge merge-base merge-file merge-index merge-octopus merge-one-file merge-ours " +
     "merge-recursive merge-resolve merge-subtree merge-tree mergetool mktag mktree " +
-    "multi-pack-index mv name-rev notes p4 pack-objects pack-redundant pack-refs patch-id prune " +
+    "multi-pack-index mv name-rev notes pack-objects pack-refs patch-id prune " +
     "prune-packed pull push quiltimport range-diff read-tree rebase receive-pack reflog refs " +
-    "remote repack replace replay repo request-pull rerere reset restore rev-list rev-parse " +
-    "revert rm send-email send-pack shell shortlog show show-branch show-index show-ref " +
-    "sparse-checkout stage stash status stripspace submodule subtree switch symbolic-ref tag " +
+    "remote repack replace replay request-pull rerere reset restore rev-list rev-parse " +
+    "revert rm send-pack shell shortlog show show-branch show-index show-ref " +
+    "sparse-checkout stage stash status stripspace submodule switch symbolic-ref tag " +
     "unpack-file unpack-objects update-index update-ref update-server-info upload-archive " +
-    "upload-pack var verify-commit verify-pack verify-tag version whatchanged worktree write-tree"
+    "upload-pack var verify-commit verify-pack verify-tag version worktree write-tree"
   ).split(" "),
 );
 
@@ -567,9 +585,36 @@ function commandLineAlias(globals: readonly string[], name: string): string | nu
     const setting = globals[i + 1] ?? "";
     const equals = setting.indexOf("=");
     const key = equals === -1 ? setting : setting.slice(0, equals);
-    if (key.toLowerCase() === `alias.${name}`.toLowerCase()) value = equals === -1 ? "true" : setting.slice(equals + 1);
+    const k = key.toLowerCase();
+    if (k === `alias.${name}`.toLowerCase() || k === `alias.${name}.command`.toLowerCase()) {
+      value = equals === -1 ? "true" : setting.slice(equals + 1);
+    }
   }
   return value;
+}
+
+/** True when the call's `-c` settings define an alias other than `name` (`alias.<other>` or `alias.<other>.command`). */
+function otherCommandLineAlias(globals: readonly string[], name: string): boolean {
+  const own = new Set([`alias.${name}`.toLowerCase(), `alias.${name}.command`.toLowerCase()]);
+  for (let i = 0; i < globals.length; i++) {
+    if (globals[i] !== "-c") continue;
+    const setting = globals[i + 1] ?? "";
+    const equals = setting.indexOf("=");
+    const key = (equals === -1 ? setting : setting.slice(0, equals)).toLowerCase();
+    if (key.startsWith("alias.") && !own.has(key)) return true;
+  }
+  return false;
+}
+
+/** True when `--config-env` or GIT_CONFIG_COUNT/KEY/VALUE assignments plant an `alias.*` setting. */
+function plantsAlias(globals: readonly string[], assignments: readonly string[]): boolean {
+  for (let i = 0; i < globals.length; i++) {
+    const g = globals[i] as string;
+    const setting = g === "--config-env" ? (globals[i + 1] ?? "") : g.startsWith("--config-env=") ? g.slice("--config-env=".length) : null;
+    if (setting !== null && setting.toLowerCase().startsWith("alias.")) return true;
+  }
+  if (!assignments.some((a) => a.startsWith("GIT_CONFIG_COUNT="))) return false;
+  return assignments.some((a) => /^GIT_CONFIG_KEY_\d+=alias\./i.test(a));
 }
 
 type AliasReading =
@@ -590,6 +635,7 @@ function expandAlias(
   roots: CheckoutRootResolver,
   aliases: GitAliasLookup,
   depth: number,
+  assignments: readonly string[] = [],
 ): { reading: AliasReading; depth: number } {
   let git = start;
   for (;;) {
@@ -600,10 +646,10 @@ function expandAlias(
     let dir: string | null = null;
     if (value === null || value.startsWith("!")) dir = dashCTarget(cwd, git.dashCs).dir;
     if (value === null) {
+      if (plantsAlias(git.globals, assignments)) return { reading: { kind: "unreadable", name }, depth };
       if (dir === null || isUnexpanded(name) || git.repoOption !== null || git.unexpandedGlobal !== null) {
         return { reading: { kind: "unreadable", name }, depth };
       }
-      if (!/^[A-Za-z0-9-]+$/.test(name)) return { reading: { kind: "git", git }, depth };
       const looked = aliases(dir, name);
       if (looked === undefined) return { reading: { kind: "unreadable", name }, depth };
       if (looked === null) return { reading: { kind: "git", git }, depth };
@@ -612,6 +658,10 @@ function expandAlias(
     depth += 1;
     if (value.startsWith("!")) {
       if (dir === null) return { reading: { kind: "unreadable", name }, depth };
+      // Review round 3: git hands its `-c` settings down to a `!` alias's body, so another
+      // `-c alias.*` on the call can redefine what the body's own git calls run. That body is
+      // not read as the config alone would have it: it is unreadable (both readers fail closed).
+      if (otherCommandLineAlias(git.globals, name) || plantsAlias(git.globals, assignments)) return { reading: { kind: "unreadable", name }, depth };
       const quoted = git.args.map((a) => `'${a.replace(/'/g, `'\\''`)}'`);
       return {
         reading: { kind: "shell", command: [value.slice(1), ...quoted].join(" "), dir: roots(dir) ?? dir },
@@ -622,6 +672,37 @@ function expandAlias(
     if (next === null) return { reading: { kind: "git", git }, depth };
     git = next;
   }
+}
+
+/** What a git argv runs once aliases are followed (the guard and the commit reader share this). */
+export type GitSubcommandReading =
+  | { kind: "git"; sub: string | undefined; rest: string[]; globals: string[]; aliased: boolean; builtin: boolean }
+  | { kind: "shell"; command: string; dir: string; globals: string[] }
+  | { kind: "unreadable"; name: string }
+  | { kind: "deep" };
+
+/** The subcommand a git argv ends up running, with `-c` / config aliases expanded. */
+export function resolveGitSubcommand(
+  argv: readonly string[],
+  dir: string | null,
+  aliases: GitAliasLookup = gitAliasOf,
+  unexpanded: string | null = null,
+): GitSubcommandReading {
+  const parsed = parseGit(argv);
+  if (parsed === null) return { kind: "git", sub: undefined, rest: [], globals: [], aliased: false, builtin: true };
+  const { reading, depth } = expandAlias(argv[0] as string, parsed, { dir, word: unexpanded, moved: false }, (d) => d, aliases, 0);
+  if (reading.kind === "git") {
+    return {
+      kind: "git",
+      sub: reading.git.subcommand ?? undefined,
+      rest: reading.git.args,
+      globals: reading.git.globals,
+      aliased: depth > 0,
+      builtin: reading.git.subcommand === null || GIT_COMMANDS.has(reading.git.subcommand),
+    };
+  }
+  if (reading.kind === "shell") return { ...reading, globals: parsed.globals };
+  return reading;
 }
 
 // ---------------------------------------------------------------------------
@@ -742,7 +823,7 @@ function collectOccurrences(
     if (parsed === null) continue;
 
     // AC-STE-601.10 — an alias is resolved before the subcommand is classified.
-    const expanded = expandAlias(invocation.argv[0] as string, parsed, cwd, roots, aliases, depth);
+    const expanded = expandAlias(invocation.argv[0] as string, parsed, cwd, roots, aliases, depth, invocation.assignments);
     const alias = expanded.reading;
     if (alias.kind === "unreadable" || alias.kind === "deep") {
       unreadCommit(

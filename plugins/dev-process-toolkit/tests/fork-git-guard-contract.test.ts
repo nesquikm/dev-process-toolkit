@@ -29,6 +29,11 @@ function namesGitSub(para: string, sub: string): boolean {
   return new RegExp(`\\bgit ${sub}(?![\\w-])`).test(para);
 }
 
+/** Amended by AC-STE-955.4 (M_60f2d9), amends AC-STE-940.8: a bare subcommand word, ended by no letter, digit, `_` or `-`. */
+function namesWord(text: string, sub: string): boolean {
+  return new RegExp(`\\b${sub}(?![\\w-])`).test(text);
+}
+
 /** The one paragraph (blank-line delimited) that states the git rule. */
 function ruleParagraph(body: string): string | null {
   const paras = body.split(/\n\s*\n/);
@@ -41,7 +46,8 @@ describe("AC-STE-916.3 — every tdd fork file states the git rule", () => {
       const para = ruleParagraph(read(rel));
       expect(para).not.toBeNull();
       for (const sub of FORBIDDEN) {
-        expect(para!).toMatch(new RegExp(`\\b${sub}\\b`));
+        // Amended by AC-STE-955.4 (M_60f2d9), amends AC-STE-940.8: anchored word end.
+        expect(namesWord(para!, sub)).toBe(true);
       }
       expect(para!).toMatch(/git show/);
       expect(para!).toMatch(/worktree/);
@@ -55,7 +61,8 @@ describe("AC-STE-916.3 — every tdd fork file states the git rule", () => {
   test("CONTROL — a paragraph missing one subcommand is not a rule paragraph that passes", () => {
     const planted = "Never run `git stash`, `git reset`, `git checkout`, `git switch` or `git restore`; read with `git show` or a worktree, never in the background.";
     const para = ruleParagraph(planted)!;
-    expect(FORBIDDEN.every((s) => new RegExp(`\\b${s}\\b`).test(para))).toBe(false);
+    // Amended by AC-STE-955.4 (M_60f2d9): the control uses the anchored match too.
+    expect(FORBIDDEN.every((s) => namesWord(para, s))).toBe(false);
   });
 });
 
@@ -67,6 +74,22 @@ describe("AC-STE-940.8 — the per-file match anchors the word end", () => {
     expect(namesGitSub(planted, "merge")).toBe(false);
     expect(namesGitSub(planted, "pull")).toBe(false);
     expect(namesGitSub(planted, "rebase")).toBe(true);
+  });
+});
+
+// Amended by AC-STE-955.4 (M_60f2d9), amends AC-STE-940.8.
+describe("AC-STE-955.4 — the hooks-reference and six-subcommand matches anchor the word end", () => {
+  test("NEGATIVE CONTROL — merge-base, pull-x, checkout-index and stash-y satisfy none of merge, pull, checkout, stash", () => {
+    const planted = "`git merge-base`, `git pull-x`, `git checkout-index` and `git stash-y` are other commands.";
+    for (const sub of ["merge", "pull"]) expect(namesGitSub(planted, sub)).toBe(false);
+    for (const sub of ["checkout", "stash"]) {
+      expect(namesGitSub(planted, sub)).toBe(false);
+      expect(namesWord(planted, sub)).toBe(false);
+    }
+  });
+  test("CONTROL — the real names still match", () => {
+    expect(namesWord("never `git checkout` or `git stash`", "checkout")).toBe(true);
+    expect(namesGitSub("never `git stash`", "stash")).toBe(true);
   });
 });
 
@@ -106,11 +129,12 @@ describe("AC-STE-916.4 — the hooks reference lists the guard", () => {
     const section = next < 0 ? rest : rest.slice(0, next);
     expect(section).toMatch(/agent_type/);
     expect(section).toMatch(/agent_id/);
-    for (const sub of FORBIDDEN) expect(section).toMatch(new RegExp(`\\b${sub}\\b`));
+    // Amended by AC-STE-955.4 (M_60f2d9), amends AC-STE-940.8: anchored word end.
+    for (const sub of FORBIDDEN) expect(namesWord(section, sub)).toBe(true);
     expect(section).toMatch(/run_in_background/);
     expect(section).toMatch(/git show/);
     // AC-STE-936.6: pull, rebase and merge are refused outright.
-    for (const sub of ["pull", "rebase", "merge"]) expect(section).toMatch(new RegExp(`\\bgit ${sub}\\b`));
+    for (const sub of ["pull", "rebase", "merge"]) expect(namesGitSub(section, sub)).toBe(true);
     expect(section).not.toMatch(/--no-autostash/);
   });
 });
