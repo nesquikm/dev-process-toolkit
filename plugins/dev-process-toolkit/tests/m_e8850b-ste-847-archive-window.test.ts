@@ -10,17 +10,13 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { archiveFRWithFlip } from "../adapters/_shared/src/archive_fr";
 import { GATE_PROBES, runGateProbes, type GateProbeEntry } from "../adapters/_shared/src/gate_probe_runner";
 import { runPlanShipCoherenceProbe } from "../adapters/_shared/src/plan_ship_coherence";
-import { repairArchivedPlanLinks, rewriteArchiveLinks } from "../adapters/_shared/src/spec_archive/rewrite_links";
 import { runNestedBunTest } from "./_nested_bun_test";
+import { buildWindow, gitEnv, WINDOW_PLAN, ARCHIVED_AT } from "./_archive_window";
 
 const PLUGIN_ROOT = join(import.meta.dir, "..");
 const REPO_ROOT = join(PLUGIN_ROOT, "..", "..");
@@ -32,79 +28,7 @@ const GRADING = join(import.meta.dir, "_live_checkout_grading.ts");
 // ---------------------------------------------------------------------------
 // The archived, unshipped copy of this checkout
 // ---------------------------------------------------------------------------
-
-/** A long-shipped milestone, so removing its stamp leaves the release surfaces agreeing. */
-const WINDOW_PLAN = "M_870603";
-const ARCHIVED_AT = "2026-11-14T09:33:27Z";
-
-function gitEnv(): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
-}
-
-function git(cwd: string, ...args: string[]): string {
-  const p = spawnSync("git", args, { cwd, env: gitEnv(), encoding: "utf8", timeout: 60_000, maxBuffer: 64 << 20 });
-  if (p.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${p.stderr}`);
-  return p.stdout;
-}
-
-/** The paths whose uncommitted state the copy takes. Amended by AC-STE-879.4 (M_43bc84) */
-const OVERLAY = ["specs", "plugins", "README.md", "CLAUDE.md"] as const;
-
-/** Clone this checkout, uncommitted files included, and put it in the window. */
-async function buildWindow(dir: string): Promise<string> {
-  const root = join(dir, "checkout");
-  git(REPO_ROOT, "clone", "-q", "-s", REPO_ROOT, root);
-  // The grading module and the pin may not be committed yet: overlay the working tree.
-  // Amended by AC-STE-879.4 (M_43bc84): the root README.md and CLAUDE.md too, since probe #57 reads their
-  // probe counts against gate-check's rows, and a count bump not yet committed must reach the copy with its row.
-  const list = (...args: string[]) => git(REPO_ROOT, "ls-files", "-z", ...args, "--", ...OVERLAY).split("\0").filter(Boolean);
-  for (const rel of new Set(list("-m", "-o", "--exclude-standard"))) {
-    if (!existsSync(join(REPO_ROOT, rel))) continue;
-    mkdirSync(dirname(join(root, rel)), { recursive: true });
-    copyFileSync(join(REPO_ROOT, rel), join(root, rel));
-  }
-  // Every tracked file deleted here, staged or not.
-  const deleted = git(REPO_ROOT, "diff", "--no-renames", "--name-only", "--diff-filter=D", "-z", "HEAD", "--", ...OVERLAY);
-  for (const rel of deleted.split("\0").filter(Boolean)) rmSync(join(root, rel), { force: true });
-  // Staged additions and edits are neither -m nor -o.
-  const staged = git(REPO_ROOT, "diff", "--no-renames", "--name-only", "--diff-filter=AM", "-z", "HEAD", "--", ...OVERLAY);
-  for (const rel of staged.split("\0").filter(Boolean)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true });
-    copyFileSync(join(REPO_ROOT, rel), join(root, rel));
-  }
-  for (const rel of ["node_modules", join(PLUGIN_REL, "node_modules")]) {
-    if (existsSync(join(REPO_ROOT, rel)) && !existsSync(join(root, rel))) symlinkSync(join(REPO_ROOT, rel), join(root, rel));
-  }
-
-  // Reopen a shipped plan and its FRs, then archive them through the shipped code.
-  const reopen = (archiveRel: string): string => {
-    const text = readFileSync(join(root, archiveRel), "utf8");
-    const live = archiveRel.replace("/archive/", "/");
-    writeFileSync(
-      join(root, archiveRel),
-      text.replace(/^status: archived$/m, "status: active").replace(/^archived_at: .*$/m, "archived_at: null").replace(/^shipped_in: .*\n/m, ""),
-    );
-    renameSync(join(root, archiveRel), join(root, live));
-    return live;
-  };
-  const frs = readdirSync(join(root, "specs/frs/archive"))
-    .filter((n) => n.endsWith(".md") && readFileSync(join(root, "specs/frs/archive", n), "utf8").includes(`\nmilestone: ${WINDOW_PLAN}\n`))
-    .map((n) => reopen(`specs/frs/archive/${n}`));
-  if (frs.length === 0) throw new Error(`no FR of ${WINDOW_PLAN} found`);
-  const plan = reopen(`specs/plan/archive/${WINDOW_PLAN}.md`);
-  for (const live of [...frs, plan]) {
-    renameSync(join(root, live), join(root, dirname(live), "archive", basename(live)));
-    await archiveFRWithFlip(root, live, ARCHIVED_AT);
-  }
-  for (const fr of frs) rewriteArchiveLinks(root, basename(fr, ".md"));
-  repairArchivedPlanLinks(root, `specs/plan/archive/${WINDOW_PLAN}.md`);
-  git(root, "add", "-A");
-  git(
-    root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "gc.auto=0", "-c", "core.hooksPath=/dev/null",
-    "-c", "commit.gpgsign=false", "commit", "-q", "-m", "chore(specs): archive",
-  );
-  return root;
-}
+// buildWindow lives in _archive_window.ts (STE-962).
 
 let base = "";
 let windowRoot = "";

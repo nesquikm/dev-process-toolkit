@@ -1238,7 +1238,7 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
   // two admitted regions above step 1) is step 7's universal pre-commit branch gate
   // sentence, rewritten in place to pass the effective `trunkOkTypes` list from
   // `trunk_ok.ts` (AC-STE-900.8). Admitted as these exact bytes only, never a range:
-  // the freeze is exactly {9, 75, 91, 151, 163, 200, 265} as of AC-STE-931.12; an eighth line needs a fresh ruling.
+  // the freeze is exactly {9, 75, 89, 91, 151, 163, 200, 265} as of AC-STE-966.8, plus the written-tree region; a ninth line needs a fresh ruling.
   const SHIP_TRUNK_OK_GATE_LINE = 200;
   const SHIP_TRUNK_OK_GATE_TEXT =
     "**Universal pre-commit branch gate (STE-228):** it runs FIRST, with the effective `trunkOkTypes` list from `trunk_ok.ts`, before the rewrites below put a single byte on disk — the write depends on nothing this gate produces, so ordering it after would leave a declined run with bumped files it cannot take back. Call `requireCommittableBranch({ commitType: \"chore\", proposedBranchName, currentBranch, isAutoMode, trunkOkTypes })` from `adapters/_shared/src/require_committable_branch.ts`, with `trunkOkTypes` set to the `trunk_ok_types:` list that `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` prints and `proposedBranchName` returned by `branchNameFor({ version })` from `skills/ship-milestone/branch_name_for.ts` (release shape → `release/v<X.Y.Z>`; collision-suffix per STE-228 AC-STE-228.11 is exceedingly rare for this skill). On `created` / `edited` the gate runs `git checkout -b <branchName>` so the release commit lands on the new branch; `declined` exits non-zero before any release file is rewritten — no release file is touched, nothing is staged, nothing is written, and the tree is left exactly as the run found it, so a re-run reads the un-bumped version at step 2 instead of double-bumping and inserting a second CHANGELOG section; `no-op` (off-trunk OR `commitType` in that effective list, which is `[\"ci\"]` unless `branching.trunk_ok_types` widens it) is silent. Auto-mode default-apply uses the `<dpt:auto-approve>v1</dpt:auto-approve>` marker per STE-226. See STE-228 § Branch-name canonical table for the full builder catalogue.";
@@ -1246,7 +1246,16 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
   const SHIP_DIRTY_TREE_REMEDY_LINE = 75;
   const SHIP_DIRTY_TREE_REMEDY_TEXT =
     "   Remedy: commit unrelated changes (never `git stash`: every worktree shares the stash), then re-run /ship-milestone. Release commits must not bundle unrelated work.";
-  const SHIP_PERMITTED = [SHIP_PERMITTED_LINE, SHIP_EPIC_CLOSE_LINE, ...SHIP_SETTINGS_HOME_LINES, SHIP_TRUNK_OK_GATE_LINE, SHIP_DIRTY_TREE_REMEDY_LINE];
+  // RULING (STE-966, M_498ac7): the release orchestrator under the owner's delegation, 2026-12-26, dpt#200 — one named region (Grade the written tree) and base line 89 by exact bytes; a further line needs a fresh ruling.
+  // Base line 89 is the pre-flight "Keep that run's parsed `TestCount`" paragraph, rewritten in place to name the written-tree run. Admitted as these exact bytes only.
+  const SHIP_WRITTEN_TREE_LINE_89_TEXT =
+    "   **Keep that run's parsed `TestCount`.** It is the measured side of both the CHANGELOG closing line (step 4) and the write-boundary check that grades it — the same run, parsed once. The gate runs a second time only at step 7's \"Grade the written tree\" step, where the written-tree run grades the committed tree (and its count replaces this one's in the closing line when they differ); never re-run the gate merely to re-measure the count, because a re-measure costs the whole ceremony's wall time again to re-derive a number this run already produced.";
+  // Lines admitted by their exact bytes only, never by their number. A new entry takes one more ruling and no code change.
+  const SHIP_EXACT_LINES: { line: number; text: string; ruling: string }[] = [
+    { line: SHIP_DIRTY_TREE_REMEDY_LINE, text: SHIP_DIRTY_TREE_REMEDY_TEXT, ruling: "the orchestrator approved under the owner's delegation, 2026-12-10, dpt#162" },
+    { line: 89, text: SHIP_WRITTEN_TREE_LINE_89_TEXT, ruling: "the release orchestrator under the owner's delegation, 2026-12-26, dpt#200" },
+  ];
+  const SHIP_PERMITTED = [SHIP_PERMITTED_LINE, SHIP_EPIC_CLOSE_LINE, ...SHIP_SETTINGS_HOME_LINES, SHIP_TRUNK_OK_GATE_LINE, ...SHIP_EXACT_LINES.map((e) => e.line)];
 
   // RULING (STE-670, M_1e0717, operator 2026-10-12): the ONE admitted new
   // region is the `### 9b. Explainer video offer` section, from its heading up
@@ -1382,22 +1391,47 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     return { text: [...lines.slice(0, start), ...lines.slice(start + 2)].join("\n"), region: lines.slice(start, start + 2), error: null };
   }
 
+  // RULING (STE-966, M_498ac7): the release orchestrator under the owner's delegation, 2026-12-26, dpt#200. The SIXTH admitted new region is the
+  // `**Grade the written tree.**` paragraph (AC-STE-966.8): exactly two lines, the paragraph below byte for byte and its blank-line terminator,
+  // directly before the line opening `git add` the expected-modified set. A NAMED hunk: exactly once, stripped whole, one changed byte, a moved
+  // region or a glued line is refused.
+  const SHIP_WRITTEN_TREE_MARKER = "**Grade the written tree.**";
+  const SHIP_WRITTEN_TREE_PARAGRAPH =
+    "**Grade the written tree.** After the last write and before `git add`, run `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/release_written_tree.ts start <projectRoot> <newVersion>`, which prints a fresh output path under `.dpt/ledger/`. Then run /dev-process-toolkit:gate-check on the written tree and save its test command's output and exit code with `<test command> > <path> 2>&1; echo $? > <path>.exit` (a redirect, never `| tee`, which hides the exit code); with more than one declared test command, run instead the one line per entry that `start` prints, each into its own `<path>.N` and `<path>.N.exit`. Then run `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/release_written_tree.ts check <projectRoot>` (add `--driven` in a driven run; add `--stack <name>` or `--no-count` only when its refusal offers them; add `--lower-total <N>` only when tests were removed on purpose and its refusal names that count). Abort on GATE FAILED whatever `check` says. On `check` exit 1, abort before `git add` exactly like the agreement check: nothing is staged, there is no commit, the bumped files stay, and the refusal is quoted. This step is the last before `git add`; it ties the graded run to the tree by a worktree digest, and when its count differs from the pre-flight's it replaces the CHANGELOG closing line (only that line). The final report names both runs: the pre-flight count, and the written-tree verdict and count, quoting `check`'s \"not graded by code\" line when `--no-count` was used. The check stops mistakes, not deliberate forgery.";
+  const SHIP_GIT_ADD_MARKER = "`git add` the expected-modified set";
+
+  /** Strip the admitted Grade-the-written-tree hunk; `error` names why the region is not the admitted one. */
+  function stripAdmittedWrittenTree(text: string): { text: string; region: string[]; error: string | null } {
+    const lines = text.split("\n");
+    const starts = lines.flatMap((l, i) => (l.startsWith(SHIP_WRITTEN_TREE_MARKER) ? [i] : []));
+    if (starts.length === 0) return { text, region: [], error: null };
+    if (starts.length > 1) return { text, region: [], error: "Written-tree paragraph occurs twice" };
+    const start = starts[0]!;
+    if (lines[start] !== SHIP_WRITTEN_TREE_PARAGRAPH) return { text, region: [], error: "Written-tree paragraph is not the admitted bytes" };
+    if (lines[start + 1] !== "" || !(lines[start + 2] ?? "").startsWith(SHIP_GIT_ADD_MARKER))
+      return { text, region: [], error: `Written-tree region is not paragraph + blank line directly before the git add line (next: ${JSON.stringify(lines[start + 1] ?? "<eof>")})` };
+    return { text: [...lines.slice(0, start), ...lines.slice(start + 2)].join("\n"), region: lines.slice(start, start + 2), error: null };
+  }
+
   /** The live text with the four admitted regions above step 9 stripped: base coordinates through step 9. */
   function shipAboveBase(text: string): string {
-    return stripAdmittedFrontDoorBullets(stripAdmittedUnversioned(stripAdmittedExternal(stripAdmittedTraceability(text).text).text).text).text;
+    return stripAdmittedFrontDoorBullets(stripAdmittedUnversioned(stripAdmittedExternal(stripAdmittedTraceability(stripAdmittedWrittenTree(text).text).text).text).text).text;
   }
 
   /** The number of admitted lines above step 9 in `text` (refusal #5 + External + Unversioned + front-door bullets). */
   function shipAdmittedAbove(text: string): number {
-    const t = stripAdmittedTraceability(text);
+    const w = stripAdmittedWrittenTree(text);
+    const t = stripAdmittedTraceability(w.text);
     const e = stripAdmittedExternal(t.text);
     const u = stripAdmittedUnversioned(e.text);
-    return t.region.length + e.region.length + u.region.length + stripAdmittedFrontDoorBullets(u.text).region.length;
+    return w.region.length + t.region.length + e.region.length + u.region.length + stripAdmittedFrontDoorBullets(u.text).region.length;
   }
 
   /** The ship guard: every admitted hunk stripped, then line-for-line on SHIP_PERMITTED. */
   function shipDrift(before: string, after: string): string[] {
-    const t = stripAdmittedTraceability(after);
+    const w = stripAdmittedWrittenTree(after);
+    if (w.error) return [w.error];
+    const t = stripAdmittedTraceability(w.text);
     if (t.error) return [t.error];
     const e = stripAdmittedExternal(t.text);
     if (e.error) return [e.error];
@@ -1409,10 +1443,12 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     if (s.error) return [s.error];
     const out = driftBeyond(before, s.text, SHIP_PERMITTED);
     if (out.length > 0 && out[0]!.startsWith("line count")) return out;
-    // Base line 75 is admitted by its exact bytes only (AC-STE-931.12), never by its number.
-    const was = before.split("\n")[SHIP_DIRTY_TREE_REMEDY_LINE - 1];
-    const is = s.text.split("\n")[SHIP_DIRTY_TREE_REMEDY_LINE - 1];
-    if (is !== was && is !== SHIP_DIRTY_TREE_REMEDY_TEXT) out.push(`line ${SHIP_DIRTY_TREE_REMEDY_LINE}`);
+    // Lines 75 (AC-STE-931.12) and 89 (AC-STE-966.8) are admitted by their exact bytes only, never by their number.
+    for (const x of SHIP_EXACT_LINES) {
+      const was = before.split("\n")[x.line - 1];
+      const is = s.text.split("\n")[x.line - 1];
+      if (is !== was && is !== x.text) out.push(`line ${x.line}`);
+    }
     return out.sort((x, y) => Number(x.slice(5)) - Number(y.slice(5)));
   }
 
@@ -1429,7 +1465,7 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
       : [...withExt.slice(0, f + 1), `${SHIP_BREAKING_BULLET} synthesised.`, `${SHIP_FRONT_DOOR_BULLET} synthesised.`, ...withExt.slice(f + 1)];
   }
 
-  test("skills/ship-milestone/SKILL.md differs from the 134fe2e6 base only on lines 9, 75, 91, 151, 163, 200 and 265, each rewritten in place, plus the admitted 9b section", () => {
+  test("skills/ship-milestone/SKILL.md differs from the 134fe2e6 base only on lines 9, 75, 89, 91, 151, 163, 200 and 265, each rewritten in place, plus the admitted 9b section and the written-tree region", () => {
     const now = readFileSync(join(REPO, SHIP), "utf-8");
     const then = shipKickoff(SHIP);
     expect(shipDrift(then, now)).toEqual([]);
@@ -1482,7 +1518,7 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     expect(line, "and no longer tells a Linear child to follow `endCursor` at top level").not.toMatch(/previous page's `endCursor`/);
   });
 
-  test("NEGATIVE CONTROL — a changed line in ship-milestone outside {9, 75, 91, 151, 163, 200, 265}, or an added line outside the 9b or Unversioned-run regions, fails the guard", () => {
+  test("NEGATIVE CONTROL — a changed line in ship-milestone outside {9, 75, 89, 91, 151, 163, 200, 265}, or an added line outside the 9b, Unversioned-run or written-tree regions, fails the guard", () => {
     const now = readFileSync(join(REPO, SHIP), "utf-8");
     const then = shipKickoff(SHIP);
     const lines = now.split("\n");
@@ -1569,6 +1605,46 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     const altered = [...lines];
     altered[at] = `${SHIP_DIRTY_TREE_REMEDY_TEXT} extra`;
     expect(shipDrift(then, altered.join("\n")).length, "line 75 with other bytes must be drift").toBeGreaterThan(0);
+  });
+
+  test("AC-STE-966.8 — the live skill carries the Grade-the-written-tree region and base line 89 by exact bytes, and the freeze still holds", () => {
+    const now = readFileSync(join(REPO, SHIP), "utf-8");
+    const then = shipKickoff(SHIP);
+    const w = stripAdmittedWrittenTree(now);
+    expect(w.error).toBeNull();
+    expect(w.region, "the region is the paragraph + its blank line").toEqual([SHIP_WRITTEN_TREE_PARAGRAPH, ""]);
+    expect(shipAboveBase(now).split("\n")[88], "base line 89 is the STE-966 sentence, exact bytes").toBe(SHIP_WRITTEN_TREE_LINE_89_TEXT);
+    expect(shipDrift(then, now)).toEqual([]);
+  });
+
+  test("NEGATIVE CONTROL — STE-966: the written-tree region and base line 89 admit nothing beyond their exact bytes", () => {
+    const now = readFileSync(join(REPO, SHIP), "utf-8");
+    const then = shipKickoff(SHIP);
+    const lines = now.split("\n");
+    const p = lines.indexOf(SHIP_WRITTEN_TREE_PARAGRAPH);
+    expect(p, "control: the region is present, once").toBeGreaterThan(0);
+    expect(shipDrift(then, now), "control: the live skill passes the guard").toEqual([]);
+    // Moved: after the git add line.
+    const without = [...lines.slice(0, p), ...lines.slice(p + 2)];
+    const g = without.findIndex((l) => l.startsWith(SHIP_GIT_ADD_MARKER));
+    const moved = [...without.slice(0, g + 1), SHIP_WRITTEN_TREE_PARAGRAPH, "", ...without.slice(g + 1)];
+    expect(shipDrift(then, moved.join("\n")).length, "region moved after git add").toBeGreaterThan(0);
+    // Doubled.
+    const doubled = [...lines.slice(0, p), SHIP_WRITTEN_TREE_PARAGRAPH, "", ...lines.slice(p)];
+    expect(shipDrift(then, doubled.join("\n"))).toEqual(["Written-tree paragraph occurs twice"]);
+    // One byte changed.
+    const changed = [...lines];
+    changed[p] = SHIP_WRITTEN_TREE_PARAGRAPH.replace("forgery.", "forgery!");
+    expect(changed[p], "control: exactly one byte differs").not.toBe(SHIP_WRITTEN_TREE_PARAGRAPH);
+    expect(changed[p]!.length).toBe(SHIP_WRITTEN_TREE_PARAGRAPH.length);
+    expect(shipDrift(then, changed.join("\n"))).toEqual(["Written-tree paragraph is not the admitted bytes"]);
+    // Line 89 with one byte changed.
+    const at = lines.indexOf(SHIP_WRITTEN_TREE_LINE_89_TEXT);
+    expect(at, "the live line 89 is present, once").toBeGreaterThanOrEqual(0);
+    const l89 = [...lines];
+    l89[at] = SHIP_WRITTEN_TREE_LINE_89_TEXT.replace("re-derive", "re-derivE");
+    expect(l89[at], "control: exactly one byte differs").not.toBe(SHIP_WRITTEN_TREE_LINE_89_TEXT);
+    expect(shipDrift(then, l89.join("\n"))).toEqual(["line 89"]);
   });
 
   test("AC-STE-887.5 — the live skill carries the External-run paragraph and the two front-door bullets, each admitted whole, and the freeze still holds", () => {

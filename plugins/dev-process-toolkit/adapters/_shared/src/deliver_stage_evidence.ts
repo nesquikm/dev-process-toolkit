@@ -168,7 +168,8 @@ export function deriveRunCounts(run: Pick<CapturedRun, "output" | "stack">): Run
 
   const { total, failures, errors, skipped } = parsed.count;
   const fail = failures + errors;
-  const pass = run.stack === "bun" ? total - fail - skipped : total - fail;
+  // A bun error (thrown outside any test) is no test: it counts as a fail but never costs a pass (STE-966).
+  const pass = run.stack === "bun" ? total - failures - skipped : total - fail;
   return { ok: true, pass, fail, skip: skipped };
 }
 

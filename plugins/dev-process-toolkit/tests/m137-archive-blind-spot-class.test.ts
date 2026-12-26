@@ -42,14 +42,23 @@
 // root that the test itself just wrote — they are not reaching for this
 // repository's tree at all, and flagging them would make the guard unusable in
 // the very suites that need fixture trees most. The discriminator is the ROOT:
-// a reference counts only when the expression is anchored at `REPO_ROOT` or a
-// `repoRoot` parameter.
+// a reference counts only when the expression is anchored at `REPO_ROOT`, `REPO`,
+// `ROOT` or a `repoRoot` parameter, built with `join(` or `resolve(`. Plan files
+// are matched by their `M<n>.md` and `M_<6 hex>.md` ids (STE-961).
+//
+// WHAT STAYS UNCOVERED. The scanner reads only those root names, so three forms
+// still pass it unseen:
+//
+//   - `join(PLUGIN_ROOT, "..", "..", "specs", …)` (a PLUGIN_ROOT-relative path)
+//   - `join(import.meta.dir, …)` (a path built from the test's own directory)
+//   - Epic-keyed plan ids `M_<P>_<N>`
 //
 // FALSIFIABILITY. Six fixture legs below drive the scanner against sources
 // written to break each rule — an unpaired FR read, an unpaired plan read, a
 // pair whose archive half names the WRONG file, and a template-literal form —
 // and against two sources that must stay silent. A guard that returned `[]`
-// unconditionally would fail four of them.
+// unconditionally would fail four of them. STE-961 adds eight more legs (four
+// flagged forms, each with its paired, silent twin) for the widened names.
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
@@ -111,7 +120,7 @@ interface UnpairedRef {
  */
 function joinCalls(src: string): { text: string; at: number }[] {
   const out: { text: string; at: number }[] = [];
-  const re = /\bjoin\s*\(/g;
+  const re = /\b(?:join|resolve)\s*\(/g;
   for (let m = re.exec(src); m !== null; m = re.exec(src)) {
     let depth = 0;
     let i = m.index + m[0].length - 1;
@@ -143,7 +152,7 @@ function specFileTokens(expression: string): string[] {
   const out: string[] = [];
   for (const m of expression.matchAll(new RegExp(MD_LITERAL.source, "g"))) {
     const base = (m[2] as string).split("/").pop() as string;
-    if (/^(?:\$\{[A-Za-z_$][\w$]*\}|STE-\d+|M\d+)\.md$/.test(base)) out.push(base);
+    if (/^(?:\$\{[A-Za-z_$][\w$]*\}|STE-\d+|M\d+|M_[0-9a-f]{6})\.md$/.test(base)) out.push(base);
   }
   return out;
 }
@@ -211,7 +220,7 @@ export function specPathRefs(file: string, src: string): SpecPathRef[] {
 
   for (const call of joinCalls(src)) {
     const expression = call.text.replace(/\s+/g, " ");
-    if (!/^join\(\s*(?:REPO_ROOT|repoRoot)\b/.test(expression)) continue;
+    if (!/^(?:join|resolve)\(\s*(?:REPO_ROOT|repoRoot|REPO|ROOT)\b/.test(expression)) continue;
     if (!/specs/.test(expression)) continue;
     if (!/\b(?:frs|plan)\b/.test(expression)) continue;
     const kind = /\barchive\b/.test(expression) ? "archive" : "active";
@@ -248,11 +257,11 @@ export function specPathRefs(file: string, src: string): SpecPathRef[] {
     });
   }
 
-  const tpl = /\$\{\s*(?:REPO_ROOT|repoRoot)\s*\}\/(specs\/(?:frs|plan)\/[^`"'\s)]+\.md)/g;
+  const tpl = /\$\{\s*(?:REPO_ROOT|repoRoot|REPO|ROOT)\s*\}\/(specs\/(?:frs|plan)\/[^`"'\s)]+\.md)/g;
   for (let m = tpl.exec(src); m !== null; m = tpl.exec(src)) {
     const path = m[1] as string;
     const base = path.split("/").pop() as string;
-    if (!/^(?:\$\{[A-Za-z_$][\w$]*\}|STE-\d+|M\d+)\.md$/.test(base)) continue;
+    if (!/^(?:\$\{[A-Za-z_$][\w$]*\}|STE-\d+|M\d+|M_[0-9a-f]{6})\.md$/.test(base)) continue;
     refs.push({
       file,
       line: lineAt(src, m.index),
@@ -623,5 +632,136 @@ describe("the guard-blind-spot lesson is written where the NEXT guard author rea
     expect(doc).toMatch(/enumerate the forms/i);
     // Anchored to the guard it is about, so a reader can go look at it.
     expect(doc).toContain(SELF);
+  });
+});
+
+// ============================================================================
+// STE-961 — THE GUARD SEES CURRENT MILESTONE IDS AND EVERY REPOSITORY ROOT NAME
+// ============================================================================
+
+describe("STE-961 — the widened guard flags unpaired reads and stays silent on pairs", () => {
+  const FIXTURE = "fixture.test.ts";
+
+  test("AC.1/.3 a current milestone id plan read, join form, is flagged", () => {
+    const src = 'const p = read(join(REPO_ROOT, "specs", "plan", "M_f406bd.md"));';
+    expect(unpairedActiveRefs(FIXTURE, src).map((h) => h.token)).toEqual(["M_f406bd.md"]);
+  });
+
+  test("AC.1/.3 the same milestone id read WITH its archived twin is silent", () => {
+    const src = [
+      'const a = join(REPO_ROOT, "specs", "plan", "M_f406bd.md");',
+      'const b = join(REPO_ROOT, "specs", "plan", "archive", "M_f406bd.md");',
+    ].join("\n");
+    expect(unpairedActiveRefs(FIXTURE, src)).toEqual([]);
+    expect(specPathRefs(FIXTURE, src).map((r) => r.kind).sort()).toEqual(["active", "archive"]);
+  });
+
+  test("AC.1/.3 the milestone id in the template form is flagged", () => {
+    const src = "const p = `${REPO_ROOT}/specs/plan/M_f406bd.md`;";
+    expect(unpairedActiveRefs(FIXTURE, src).map((h) => h.token)).toEqual(["M_f406bd.md"]);
+  });
+
+  test("AC.1/.3 the milestone id template form WITH its archived twin is silent", () => {
+    const src = [
+      "const a = `${REPO_ROOT}/specs/plan/M_f406bd.md`;",
+      "const b = `${REPO_ROOT}/specs/plan/archive/M_f406bd.md`;",
+    ].join("\n");
+    expect(unpairedActiveRefs(FIXTURE, src)).toEqual([]);
+    expect(specPathRefs(FIXTURE, src).length).toBe(2);
+  });
+
+  test("AC.2/.3 the root name REPO is a root", () => {
+    const src = 'const p = read(join(REPO, "specs", "frs", "STE-713.md"));';
+    expect(unpairedActiveRefs(FIXTURE, src).map((h) => h.token)).toEqual(["STE-713.md"]);
+  });
+
+  test("AC.2/.3 the root name REPO with its archived twin is silent", () => {
+    const src = [
+      'const a = join(REPO, "specs", "frs", "STE-713.md");',
+      'const b = join(REPO, "specs", "frs", "archive", "STE-713.md");',
+    ].join("\n");
+    expect(unpairedActiveRefs(FIXTURE, src)).toEqual([]);
+    expect(specPathRefs(FIXTURE, src).length).toBe(2);
+  });
+
+  test("AC.2/.3 resolve( with the root name ROOT is read like join(", () => {
+    const src = 'const p = read(resolve(ROOT, "specs", "frs", "STE-446.md"));';
+    expect(unpairedActiveRefs(FIXTURE, src).map((h) => h.token)).toEqual(["STE-446.md"]);
+  });
+
+  test("AC.2/.3 resolve( with ROOT and its archived twin is silent", () => {
+    const src = [
+      'const a = resolve(ROOT, "specs", "frs", "STE-446.md");',
+      'const b = resolve(ROOT, "specs", "frs", "archive", "STE-446.md");',
+    ].join("\n");
+    expect(unpairedActiveRefs(FIXTURE, src)).toEqual([]);
+    expect(specPathRefs(FIXTURE, src).length).toBe(2);
+  });
+
+  test("AC.2 a non-root first argument is still not a rooted reference", () => {
+    const src = 'const p = resolve(fx.root, "specs", "frs", "STE-446.md");';
+    expect(specPathRefs(FIXTURE, src)).toEqual([]);
+  });
+});
+
+describe("STE-961 — the guard's header, the STE-713 suite and the STE-600 leg", () => {
+  const leadingComment = (src: string): string => {
+    const lines: string[] = [];
+    for (const l of src.split("\n")) {
+      if (!l.startsWith("//")) break;
+      lines.push(l);
+    }
+    return lines.join("\n");
+  };
+  const M862 = join(TESTS_DIR, "m_862e04-ste-600-sweep-admits-declared.test.ts");
+  const M94 = join(TESTS_DIR, "m_94e6f7-ste-713-supersessions.test.ts");
+
+  test("AC.4 the header lists the PLUGIN_ROOT-relative form as uncovered", () => {
+    expect(leadingComment(read(join(TESTS_DIR, SELF)))).toContain('join(PLUGIN_ROOT, "..", "..", "specs"');
+  });
+
+  test("AC.4 the header lists the import.meta.dir form as uncovered", () => {
+    expect(leadingComment(read(join(TESTS_DIR, SELF)))).toContain("join(import.meta.dir");
+  });
+
+  test("AC.4 the header lists Epic-keyed plan ids as uncovered", () => {
+    expect(leadingComment(read(join(TESTS_DIR, SELF)))).toContain("M_<P>_<N>");
+  });
+
+  test("AC.5 the STE-713 suite reads its FR through resolveSpecFile from ./_spec_tree", () => {
+    const src = read(M94);
+    expect(src).toMatch(/import\s*\{[^}]*\bresolveSpecFile\b[^}]*\}\s*from\s*["']\.\/_spec_tree["']/);
+  });
+
+  test("AC.6 the STE-600 leg no longer writes the probe plan under the live specs/plan", () => {
+    expect(read(M862)).not.toContain('join(REPO_ROOT, "specs", "plan", "M_00600d.md")');
+  });
+
+  test("AC.6 the STE-600 leg has no SIGINT handler left", () => {
+    expect(read(M862)).not.toContain('process.on("SIGINT"');
+  });
+
+  test("AC.6 the STE-600 leg has no SIGTERM handler left", () => {
+    expect(read(M862)).not.toContain('process.on("SIGTERM"');
+  });
+
+  test("AC.6 the STE-600 copy keeps symlinks verbatim, so no write in the copy reaches the live checkout", () => {
+    const src = read(M862);
+    const at = src.indexOf("cpSync(join(REPO_ROOT, dir)");
+    expect(at).toBeGreaterThan(0);
+    expect(src.slice(at, src.indexOf("});", at))).toContain("verbatimSymlinks: true");
+  });
+
+  test("AC.7 a mutation leg restores the refusal in the copy and expects M129 red naming M_00600d.md", () => {
+    const src = read(M862);
+    expect(src).toMatch(/\btest\(\s*["'`][^"'`\n]*mutation[^"'`\n]*["'`]/i);
+    expect(src).toMatch(/expect\([^\n]*\)\.toContain\(\s*["'`]M_00600d\.md["'`]\s*\)/);
+    expect(src).toMatch(/["'`][^"'`\n]*unexpectedly declares a target repo[^"'`\n]*["'`]/);
+  });
+
+  test("AC.8 the live scan over tests/*.ts exists and asserts zero unpaired references", () => {
+    const self = read(join(TESTS_DIR, SELF));
+    expect(self).toContain("every rooted active-tree reference names its archived twin too");
+    expect(self).toContain("violations.map((v) =>");
   });
 });
