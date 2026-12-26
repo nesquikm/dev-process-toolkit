@@ -111,8 +111,12 @@ export function announcesGateReceipt(command: string): boolean {
  */
 export function gateReceiptNearMiss(command: string, subject?: string): string | null {
   if (announcesGateReceipt(command)) return null;
-  const cd = cdPrefix(command);
-  const rest = cd !== null ? command.slice(cd.end) : command;
+  // STE-951 — the `cd` that decides where a relative door is, is the LAST one
+  // before the door's segment, wherever it sits in an `&&` chain; the text from
+  // that `cd` on is what the `cd` readers below see.
+  const tail = command.slice(lastCdSegmentStart(command));
+  const cd = cdPrefix(tail);
+  const rest = cd !== null ? tail.slice(cd.end) : command;
   let rootCd: string | null | undefined; // STE-909, read once a candidate call is found
   let invocations: ReturnType<typeof shellInvocations>;
   try {
@@ -131,7 +135,7 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
     let module = expandPluginRoot(word);
     // AC-STE-926.4: `bun $X <gate> …` names the door only through a variable: named as one.
     if (/[$`]/.test(module)) return "variable";
-    if (rootCd === undefined) rootCd = cd === null ? pluginRootCdPrefix(command) : null;
+    if (rootCd === undefined) rootCd = cd === null ? pluginRootCdPrefix(tail) : null;
     // A relative door behind a `cd` is read against the directory the shell
     // would enter, when it exists, even out of normal form (AC-STE-903.13); a
     // missing directory leaves the door unidentified, so no near miss. A
@@ -142,25 +146,91 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
       if (physical !== null) module = resolve(physical, module);
     }
     // STE-937: a relative door behind a `cd` into some other variable cannot be resolved, but it is named for the variable.
-    if (!module.startsWith("/") && cdDir === null && /^\s*cd\s+(?!')\S*\$/.test(command.slice(0, Math.max(0, command.indexOf("&&"))))
+    if (!module.startsWith("/") && cdDir === null && /^\s*cd\s+(?!')\S*\$/.test(tail.slice(0, Math.max(0, tail.indexOf("&&"))))
       && module.split("/").pop() === "gate_receipt.ts") return "variable";
     if (!module.startsWith("/") || realpathOr(module) !== OWN_FRONT_DOOR) continue;
+    // STE-951 review: the first construct BY POSITION is named. A segment before the last `cd` that keeps a
+    // plain door call behind it from counting (a substitution, `|`, `;`, `||`, `&`, a subshell) comes before
+    // anything about that `cd`; a harmless segment (`true`, `git fetch`) is read past. Two things are named
+    // ahead of it, above: a `$` variable in the door word, and a relative door behind a `cd` into a variable.
+    const before = blockingConstructBefore(command, command.length - tail.length);
+    if (before !== null) return before;
     // STE-909: `cd ${CLAUDE_PLUGIN_ROOT} && …` is named for its variable, not its `&&`.
     if (rootCd !== null) return "variable";
     if (cd !== null) {
       const problem = cdDirProblem(cd.dir);
       if (problem !== null) return problem;
       // STE-937: a `$PWD` target behind a literal `cd` is the accepted form; read past it.
-      const construct = nonPlainConstruct(rest.replace(/(^|\s)(?:"\$(?:\{PWD\}|PWD)"|\$(?:\{PWD\}|PWD))(?=$|[\s;&|)])/g, "$1x"));
-      if (construct !== null) return construct;
+      const construct = nonPlainConstruct(withoutPwdTarget(rest));
+      if (construct !== null && construct !== "modulePath") return construct; // a relative door is accepted behind a `cd`
       // Only what the bare grammar tolerates is left here (nonPlainConstruct(rest) is null), and
       // the cd form refuses it: a line break, then the plugin-root variable.
       if (/[\r\n]/.test(command)) return "newline";
-      return rest.includes("$") ? "variable" : "other";
+      return construct ?? (withoutPwdTarget(rest).includes("$") ? "variable" : "other");
     }
-    return nonPlainConstruct(rest) ?? "other";
+    // STE-951: in the bare form too, a whole `$PWD` target is accepted, so what blocks the call is named.
+    return nonPlainConstruct(withoutPwdTarget(rest)) ?? "other";
   }
   return null;
+}
+
+/** STE-937 / STE-951 — the text with each whole `$PWD` / `${PWD}` word, quoted or not, read past as a literal word. */
+function withoutPwdTarget(text: string): string {
+  return text.replace(/(^|\s)(?:"\$(?:\{PWD\}|PWD)"|\$(?:\{PWD\}|PWD))(?=$|[\s;&|)])/g, "$1x");
+}
+
+/**
+ * STE-951 — where the last `cd` segment before the door's segment starts: the
+ * offset of the last top-level `&&`-joined segment that begins with `cd`, among
+ * the segments before the first one that begins with `bun`. 0 when there is
+ * none, so a command with no such `cd` is read exactly as before. The
+ * segments come from `andSegmentStarts`; explanation only, so a guess here can
+ * only change which reason is named, never a verdict.
+ */
+function lastCdSegmentStart(command: string): number {
+  const starts = andSegmentStarts(command);
+  let found = 0;
+  for (let k = 0; k < starts.length; k++) {
+    const segment = command.slice(starts[k]);
+    if (/^\s*bun(\s|$)/.test(segment)) break;
+    if (/^\s*cd\s/.test(segment)) found = starts[k]!;
+  }
+  return found;
+}
+
+/**
+ * STE-951 review — the construct of the FIRST top-level `&&` segment before `end` (the last `cd`) that keeps a
+ * plain door call behind it from counting: each segment is asked whether `<segment> && bun run "<door>" gate-check /`
+ * would be read as a run. Null when none blocks. A segment that blocks for no construct of its own is named as the
+ * `&&` chain itself. Explanation only, like every near-miss reason.
+ */
+function blockingConstructBefore(command: string, end: number): string | null {
+  const starts = andSegmentStarts(command).filter((at) => at < end);
+  for (const [k, at] of starts.entries()) {
+    const segment = command.slice(at, k + 1 < starts.length ? starts[k + 1]! - 2 : end - 2);
+    if (announcesGateReceipt(`${segment} && bun run "${OWN_FRONT_DOOR}" gate-check /`)) continue;
+    const c = nonPlainConstruct(withoutPwdTarget(segment));
+    return c === null || c === "leadingWord" || c === "modulePath" ? "andAnd" : c;
+  }
+  return null;
+}
+
+/** STE-951 — the offsets at which the top-level `&&` segments of a command start, quote-aware for `'`, `"` and `\`. */
+function andSegmentStarts(command: string): number[] {
+  const starts = [0];
+  let single = false;
+  let double = false;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "\\" && !single) i++;
+    else if (c === "'" && !double) single = !single;
+    else if (c === '"' && !single) double = !double;
+    else if (!single && !double && c === "&" && command[i + 1] === "&") {
+      starts.push(i + 2);
+      i++;
+    }
+  }
+  return starts;
 }
 
 /**

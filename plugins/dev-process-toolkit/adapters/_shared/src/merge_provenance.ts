@@ -222,6 +222,29 @@ export async function uncoveredOperation(
 
 export type MergeClass = "incoming" | "auto" | "conflict-resolved" | "merge-adaptation";
 
+/**
+ * STE-950 — the tree and the conflicted paths in the output of
+ * `git merge-tree --write-tree --name-only -z` (exit `code` 0 or 1): the tree,
+ * then one NUL-terminated path per conflicted file, then an empty field before
+ * the informational messages. Null when the first field is no tree id. A name
+ * that is not valid UTF-8 decodes with U+FFFD, and two such names can decode to
+ * the same string, so a name holding U+FFFD is never put in the conflicted set:
+ * that path fails closed, as a hand edit.
+ */
+export function parseMergeTreeNames(out: string, code: number): { tree: string; conflicted: Set<string> } | null {
+  const fields = out.split("\0");
+  const tree = fields[0]?.trim() ?? "";
+  if (!SHA_RE.test(tree)) return null;
+  const conflicted = new Set<string>();
+  if (code === 1) {
+    for (const f of fields.slice(1)) {
+      if (f === "") break;
+      if (!f.includes("\uFFFD")) conflicted.add(f);
+    }
+  }
+  return { tree, conflicted };
+}
+
 /** STE-934 — `git write-tree` of the index; null on a git failure (an unmerged index included). */
 export async function stagedTree(repoRoot: string): Promise<string | null> {
   const out = await git(["write-tree"], repoRoot);
@@ -233,24 +256,22 @@ export async function stagedTree(repoRoot: string): Promise<string | null> {
  * STE-934 — the class of each of `paths` during a merge with exactly one
  * MERGE_HEAD, computed from git alone; null when there is no such merge or any
  * git call failed. `conflict-resolved` is exactly the set
- * `git merge-tree --write-tree --name-only HEAD MERGE_HEAD` reports conflicted.
+ * `git merge-tree --write-tree --name-only -z HEAD MERGE_HEAD` reports conflicted.
  */
 export async function mergeDoorClasses(repoRoot: string, paths: string[]): Promise<Map<string, MergeClass> | null> {
   const state = await mergeState(repoRoot);
   if (state === null || state.rebase || state.heads.length !== 1) return null;
   const head = state.heads[0]!;
-  const r = await gitRun(["merge-tree", "--write-tree", "--name-only", "HEAD", head], repoRoot);
+  // STE-950 — `-z`, so git prints each conflicted path whole: without it a
+  // path holding a non-ASCII character, a tab or a quote is printed quoted and
+  // never matches the staged paths, which are read with `-z` too. The output is
+  // the tree, then one NUL-terminated path per conflicted file, then an empty
+  // field before the informational messages.
+  const r = await gitRun(["merge-tree", "--write-tree", "--name-only", "-z", "HEAD", head], repoRoot);
   if (r === null || (r.code !== 0 && r.code !== 1)) return null;
-  const lines = r.out.split("\n");
-  const tree = lines[0]?.trim() ?? "";
-  if (!SHA_RE.test(tree)) return null;
-  const conflicted = new Set<string>();
-  if (r.code === 1) {
-    for (const l of lines.slice(1)) {
-      if (l === "") break;
-      conflicted.add(l);
-    }
-  }
+  const parsed = parseMergeTreeNames(r.out, r.code);
+  if (parsed === null) return null;
+  const { tree, conflicted } = parsed;
   const fromHead = await stagedDiffersFrom(repoRoot, head);
   const fromTree = await stagedDiffersFrom(repoRoot, tree);
   if (fromHead === null || fromTree === null) return null;
