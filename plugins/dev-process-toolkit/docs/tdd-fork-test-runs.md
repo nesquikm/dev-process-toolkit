@@ -25,6 +25,10 @@ Each form is a process-group timeout. In a tdd fork the `pre-fork-git-guard` hoo
 
 Never start a test run in the background: not with `run_in_background`, not with a trailing `&`, and not with `nohup … &`. A background run outlives the fork, and nobody is left to end it.
 
+**What the guard reads.** A bound counts per command, wherever that command stands: in a nested shell, a condition, a loop or a substitution. A bound on one command covers nothing else in the chain. The guard refuses a background start from every toolkit fork: a `&` after any command (a brace group, `if`, a loop or `case` included), `( … ) &`, `disown`, zsh's `&!`, `nohup`, `setsid` and `coproc`. Only `bounded-run` reaps a job its command leaves behind: under `timeout -k`, `gtimeout -k` or the perl form the job outlives the call, so the guard refuses it there; one started with `setsid` leaves the group, and no bound reaps it. Text a heredoc or here-string feeds a shell on stdin is read like `bash -c`, for test runs and git calls alike. A kill-after of `0` is no bound.
+
+**What still passes.** The guard cannot read a runner named through a variable (`b=bun; $b test`) or a script file run by path. Bound those yourself. A runner word from a variable (`bun $t`) is refused as unreadable, since it may be `test`. A runner word that holds a `/` names a file, not a subcommand; to run a script whose path is in a variable, write `bun run "$f"`.
+
 The implementer's defect check uses the perl form alone, written out in the implementer's files. Its runner is always a `bash -c` wrapper that ends on the TERM so its restore trap can run; `timeout -k` then sees its runner gone and never sends the KILL, so a descendant that ignores TERM survives. The same holds for a plain test run whose command is a wrapper that ends on TERM.
 
 ## Release what a test holds

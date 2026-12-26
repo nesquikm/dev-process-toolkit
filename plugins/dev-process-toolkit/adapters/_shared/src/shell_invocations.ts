@@ -19,6 +19,7 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { homedir } from "node:os";
+import { GIT_VALUE_GLOBAL_OPTIONS } from "./git_global_options.ts";
 
 // ---------------------------------------------------------------------------
 // Public vocabulary.
@@ -34,6 +35,8 @@ export interface ShellInvocation {
   unexpanded: string | null;
   /** The wrapper chain, outermost first (e.g. `["env", "time", "command"]`). */
   wrappers: string[];
+  /** Each wrapper's own words (name, flags, duration…), parallel to `wrappers`. */
+  wrapperWords: string[][];
   /** True once a `cd` (or `env -C`) has moved off the session directory. */
   moved: boolean;
   /** Leading `NAME=value` bindings (and `env` operands) the command runs under. */
@@ -53,6 +56,11 @@ export interface ShellInvocation {
    * at run time (`{}`), which are never a directory anyone can name.
    */
   unplaced: UnplacedWrapper | null;
+  /**
+   * True when the command runs in an asynchronous list (`cmd &`, `( cmd ) &`),
+   * nested shells included. The `&` of `|&` and one inside `$((…))` mark nothing.
+   */
+  background: boolean;
 }
 
 /** An unplaced wrapper and the placeholder words it substitutes at run time. */
@@ -80,6 +88,13 @@ export interface ReadingRules {
   nestedShells: boolean;
   /** Emit the commands inside `$(...)` substitutions. */
   substitutions: boolean;
+  /**
+   * STE-953 (AC-STE-953.16): also read as a script the literal text a heredoc or here-string feeds to a
+   * shell that the base grammar does not follow (`bash 0<<E`, `bash <<<'…'`, `source /dev/stdin <<E`,
+   * a shell behind `bounded-run` or the perl bound, a `{ …; } <<E` group, `cat <<E | bash`). Off in
+   * FULL_READING: only the fork guard turns it on, so no other reader's verdict moves.
+   */
+  stdinScripts?: boolean;
 }
 
 /**
@@ -481,9 +496,12 @@ function expandGitDirectories(
     } else if (token.startsWith("-C") && token.length > 2) {
       if (!literal.has(token)) out[i] = `-C${expandDirectory(token.slice(2), frame, NO_LITERALS, roots)}`;
       i += 1;
-    } else if (["-c", "--git-dir", "--work-tree", "--namespace"].includes(token)) i += 2;
+    } else if (GIT_VALUE_GLOBAL_OPTIONS.has(token)) i += 2;
     else i += 1;
   }
+  // The subcommand word is never replaced by a variable's value: the assignment
+  // that set it may not run (`s=commit; false && s=status; git $s`), so it stays
+  // unexpanded and its readers treat it as unreadable (review round 2).
   return out;
 }
 
@@ -595,9 +613,18 @@ type LexItem =
       quotedOperator: Set<number>;
       /** The heredocs this segment opened, their `body` filled once the lexer reaches it. */
       heredocs: PendingHeredoc[];
+      /** True when an unquoted `|` (or `|&`) ends this segment: its output is the next segment's input. */
+      pipe?: boolean;
     }
-  | { kind: "open" }
-  | { kind: "close" };
+  | { kind: "open"; background?: boolean }
+  | { kind: "close" }
+  /**
+   * STE-953 (AC-STE-953.14): the extent of an and-or list sent to the background with `&` when it holds a
+   * compound command (`{ job; } &`, `if …; fi &`). It marks background only; directory scoping stays with
+   * the open/close pair, so no other reader's placement moves.
+   */
+  | { kind: "bgopen" }
+  | { kind: "bgclose" };
 
 interface Lexed {
   items: LexItem[];
@@ -605,6 +632,8 @@ interface Lexed {
   balanced: boolean;
   /** True when this substitution sat deeper than `MAX_NESTING` and was not read. */
   exceeded: boolean;
+  /** True for the body of an arithmetic `$((…))`: a `&` in it is an operator, not a background mark. */
+  arithmetic?: boolean;
 }
 
 /** The body of a substitution nested too deep to read: nothing in it is run. */
@@ -970,8 +999,34 @@ function lex(
    * wrapped in an open/close pair and its `cd` cannot leak past the `&`.
    */
   const listStarts: number[] = [items.length];
+  /**
+   * STE-953 (AC-STE-953.14): per open scope, where the current and-or list began counting a compound
+   * command (`{ … }`, `if … fi`, a loop, `case … esac`) as ONE command, and how many compounds are open.
+   * A `;` inside a compound resets `listStarts` (scoping is unchanged) but not this start, so a `&` after
+   * the closer can mark the whole compound.
+   */
+  const bgStarts: number[] = [items.length];
+  const compound: number[] = [0];
+  const compoundOpen = (): boolean => (compound[compound.length - 1] as number) > 0 || cases.length > 0;
+  /** Unclosed `[` inside a word (`a[5&1]`, `$[5 & 1]`): a `&` there is an operator, not a background mark. */
+  let brackets = 0;
+  /** Unclosed `$[` arithmetic spans, which run across spaces: a `&` inside one is an operator. */
+  let dollarBrackets = 0;
   const newList = (): void => {
     listStarts[listStarts.length - 1] = items.length;
+    if (!compoundOpen()) bgStarts[bgStarts.length - 1] = items.length;
+  };
+  /** Count the compound openers and closers a just-pushed segment leads with (`!` and `time` skipped). */
+  const trackCompound = (ws: readonly string[]): void => {
+    const top = compound.length - 1;
+    let k = 0;
+    while (k < ws.length && (ws[k] === "!" || ws[k] === "time" || ws[k] === "-p")) k += 1;
+    for (; k < ws.length; k++) {
+      const w = ws[k] as string;
+      if (COMPOUND_OPENERS.has(w)) compound[top] = (compound[top] as number) + 1;
+      else if (COMPOUND_CLOSERS.has(w)) compound[top] = Math.max(0, (compound[top] as number) - 1);
+      else if (!RESERVED_WORDS.has(w)) break;
+    }
   };
 
   const pushSegment = (): void => {
@@ -1009,10 +1064,14 @@ function lex(
     }
     word = "";
     started = false;
+    brackets = 0;
   };
   const flush = (): void => {
     endWord();
-    if (words.length > 0) items.push({ kind: "segment", words, subs, caseArm: cases.length > 0, literal, quotedOperator, heredocs: opened });
+    if (words.length > 0) {
+      items.push({ kind: "segment", words, subs, caseArm: cases.length > 0, literal, quotedOperator, heredocs: opened });
+      trackCompound(words);
+    }
     clearWords();
     subs = [];
     opened = [];
@@ -1042,7 +1101,7 @@ function lex(
    */
   const readSub = (at: number): number => {
     const { end, body } = substitutionAt(text, at);
-    subs.push(body);
+    subs.push(text.startsWith("$((", at) && isArithmetic(text, at, new Map()) ? { ...body, arithmetic: true } : body);
     word += text.slice(at, end);
     started = true;
     return end - 1;
@@ -1243,6 +1302,13 @@ function lex(
     }
     if (ch === "$" && text[i + 1] === "{") braces += 1;
     else if (ch === "}" && braces > 0) braces -= 1;
+    else if (ch === "$" && text[i + 1] === "[") {
+      dollarBrackets += 1;
+      word += "$[";
+      started = true;
+      i += 1;
+      continue;
+    } else if (ch === "]" && dollarBrackets > 0) dollarBrackets -= 1;
 
     // Before any paren handling: a `$(` opens a WORD, not a scope. Swallowing
     // the whole span here is what keeps `git -C $(pwd) commit` in one segment.
@@ -1287,6 +1353,8 @@ function lex(
       flush();
       items.push({ kind: "open" });
       listStarts.push(items.length);
+      bgStarts.push(items.length);
+      compound.push(0);
       depth += 1;
       continue;
     }
@@ -1296,7 +1364,11 @@ function lex(
         return { lexed: { items, balanced, exceeded: false }, end: i + 1, closed: true };
       }
       items.push({ kind: "close" });
-      if (listStarts.length > 1) listStarts.pop();
+      if (listStarts.length > 1) {
+        listStarts.pop();
+        bgStarts.pop();
+        compound.pop();
+      }
       if (depth === 0) balanced = false;
       else depth -= 1;
       if (wordParens !== null && depth <= wordParens) wordParens = null;
@@ -1341,10 +1413,23 @@ function lex(
     if (ch === "&") {
       const redirect = next === ">" || (started && (word.endsWith(">") || word.endsWith("<")));
       if (!redirect) {
+        // STE-953 (AC-STE-953.19): inside `((…))`, `${…}` or a word's `[…]` the `&` is an operator. The text
+        // splits as it always did (no reader's result moves); only the background mark is withheld.
+        const operator = wordParens !== null || braces > 0 || brackets > 0 || dollarBrackets > 0;
+        // The `&` of `|&` is a pipe, not a background mark: `word` is empty here only after an unquoted `|`.
+        const piped = text[i - 1] === "|" && !started;
         flush();
-        const from = listStarts[listStarts.length - 1] as number;
-        items.splice(from, 0, { kind: "open" });
-        items.push({ kind: "close" });
+        const top = listStarts.length - 1;
+        const from = listStarts[top] as number;
+        const bgFrom = compoundOpen() ? from : Math.min(bgStarts[top] as number, from);
+        const background = !piped && !operator;
+        items.splice(from, 0, { kind: "open", background });
+        if (background && bgFrom < from) {
+          items.splice(bgFrom, 0, { kind: "bgopen" });
+          items.push({ kind: "close" }, { kind: "bgclose" });
+        } else {
+          items.push({ kind: "close" });
+        }
         newList();
         continue;
       }
@@ -1357,7 +1442,10 @@ function lex(
       continue;
     }
     if (ch === ";" || ch === "|" || ch === "\n") {
+      const before = items.length;
       flush();
+      const last = items[items.length - 1];
+      if (ch === "|" && items.length > before && last !== undefined && last.kind === "segment") last.pipe = true;
       if (ch !== "|") newList();
       if (ch === "\n" && pending.length > 0) {
         i = skipHeredocBodies(text, i + 1, pending) - 1;
@@ -1373,6 +1461,8 @@ function lex(
       continue;
     }
 
+    if (ch === "[" && started) brackets += 1;
+    else if (ch === "]" && brackets > 0) brackets -= 1;
     word += ch;
     started = true;
   }
@@ -1659,12 +1749,17 @@ function leadingReservedWords(words: readonly string[]): number {
   return k;
 }
 
+/** STE-953 (AC-STE-953.14): reserved words that open and close a compound command. */
+const COMPOUND_OPENERS: ReadonlySet<string> = new Set(["{", "if", "while", "until", "for", "select"]);
+const COMPOUND_CLOSERS: ReadonlySet<string> = new Set(["}", "fi", "done"]);
+
 /** Shells whose `-c STRING` is read recursively. */
 export const NESTED_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 
 interface Stripped {
   argv: string[];
   wrappers: string[];
+  wrapperWords: string[][];
   chdirs: string[];
   assignments: string[];
   /** The outermost unplaced wrapper that carried the command, if any. */
@@ -1681,6 +1776,7 @@ interface Stripped {
  */
 function stripWrappers(words: readonly string[], quotedOperator: ReadonlySet<number> = new Set()): Stripped[] {
   const wrappers: string[] = [];
+  const wrapperWords: string[][] = [];
   const chdirs: string[] = [];
   const assignments: string[] = [];
   let i = 0;
@@ -1704,18 +1800,20 @@ function stripWrappers(words: readonly string[], quotedOperator: ReadonlySet<num
     const step = reader(words, i);
     if (step === null) break;
     wrappers.push(name);
+    wrapperWords.push(words.slice(i, step.next));
     chdirs.push(...(step.chdirs ?? []));
     assignments.push(...(step.assignments ?? []));
     if (step.unplaced !== undefined) {
       const { by, placeholders, commands, text } = step.unplaced;
       const unplaced: UnplacedWrapper = { by, placeholders };
       if (text !== undefined) {
-        return [{ argv: [], wrappers, chdirs, assignments, unplaced, text }];
+        return [{ argv: [], wrappers, wrapperWords, chdirs, assignments, unplaced, text }];
       }
       return commands.flatMap((command) =>
         stripWrappers(command).map((inner) => ({
           argv: inner.argv,
           wrappers: [...wrappers, ...inner.wrappers],
+          wrapperWords: [...wrapperWords, ...inner.wrapperWords],
           chdirs: [...chdirs, ...inner.chdirs],
           assignments: [...assignments, ...inner.assignments],
           unplaced: {
@@ -1728,7 +1826,7 @@ function stripWrappers(words: readonly string[], quotedOperator: ReadonlySet<num
     }
     i = step.next;
   }
-  return [{ argv: words.slice(i), wrappers, chdirs, assignments, unplaced: null }];
+  return [{ argv: words.slice(i), wrappers, wrapperWords, chdirs, assignments, unplaced: null }];
 }
 
 /** A nested command string this argv runs, and whether it runs in THIS shell. */
@@ -1962,6 +2060,142 @@ function heredocScript(
 }
 
 // ---------------------------------------------------------------------------
+// STE-953 (AC-STE-953.16): stdin scripts the base grammar does not follow. Read
+// only under `ReadingRules.stdinScripts`, which only the fork guard turns on.
+// ---------------------------------------------------------------------------
+
+/** The literal text an unquoted here-string (`<<<WORD`) in these words feeds on stdin, or null. */
+function hereStringText(words: readonly string[], quotedOperator: ReadonlySet<number>): string | null {
+  for (let k = 0; k < words.length; k++) {
+    if (quotedOperator.has(k)) continue;
+    const w = words[k] as string;
+    if (w === "<<<" && k + 1 < words.length) return words[k + 1] as string;
+    if (w.startsWith("<<<") && w.length > 3) return w.slice(3);
+  }
+  return null;
+}
+
+/** True when this argv runs its stdin as a script: a shell with no `-c` and no script operand, or `source /dev/stdin`. */
+function readsStdinScript(argv: readonly string[]): boolean {
+  const prog = programName(argv[0] ?? "");
+  if (prog === "source" || prog === ".") return ["/dev/stdin", "/dev/fd/0", "-"].includes(argv[1] ?? "");
+  if (!isNestedShell(argv[0] ?? "")) return false;
+  const { sawC, sawS, noRun, refused, operand } = readShellOptions(argv, new Set());
+  if (sawC || noRun || refused) return false;
+  // `bash 0<<E`: the reader keeps the fd number `0` as a word; it names stdin, not a script file.
+  return operand === -1 || sawS || (operand === argv.length - 1 && argv[operand] === "0");
+}
+
+const WHOLE_SECONDS = /^0*[1-9]\d*$/;
+
+/**
+ * The command a bound wrapper runs, read through `bounded-run <s>` and the perl bound (its `-e`
+ * program, an optional `--`, and the seconds word its `shift` takes), with the standard wrappers
+ * after each stripped too. `chain` holds the words of every wrapper passed, outermost first.
+ */
+function throughBounds(argv: readonly string[]): { argv: string[]; chain: string[][] } {
+  let rest = [...argv];
+  const chain: string[][] = [];
+  for (let guard = 0; guard < MAX_NESTING; guard++) {
+    const prog = programName(rest[0] ?? "");
+    let start = -1;
+    if (prog === "bounded-run" && WHOLE_SECONDS.test(rest[1] ?? "")) start = 2;
+    else if (prog === "gtimeout") {
+      let k = 1;
+      while (k < rest.length) {
+        const w = rest[k] as string;
+        if (w === "--") { k += 1; break; }
+        if (w === "-k" || w === "--kill-after" || w === "-s" || w === "--signal") k += 2;
+        else if (w.startsWith("-") && w !== "-") k += 1;
+        else break;
+      }
+      start = k + 1;
+    } else if (prog === "perl") {
+      const e = rest.findIndex((w, i) => i > 0 && /^-[A-Za-z]*[eE]$/.test(w));
+      if (e > 0) {
+        start = e + 2;
+        if (rest[start] === "--") start += 1;
+        if (/\bshift\b/.test(rest[e + 1] ?? "") && /^\d+(\.\d+)?$/.test(rest[start] ?? "")) start += 1;
+      }
+    }
+    if (start < 0 || start >= rest.length) break;
+    chain.push(rest.slice(0, start));
+    const inner = stripWrappers(rest.slice(start))[0];
+    if (inner === undefined) break;
+    chain.push(...inner.wrapperWords);
+    rest = inner.argv;
+  }
+  return { argv: rest, chain };
+}
+
+/** What a segment feeds a shell on stdin, under `stdinScripts`, and the wrapper words in front of that shell. */
+function stdinFed(
+  argv: readonly string[],
+  item: Extract<LexItem, { kind: "segment" }>,
+  next: LexItem | undefined,
+): { body: string; quoted: boolean; chain: string[][] } | null {
+  const here = hereStringText(item.words, item.quotedOperator);
+  const doc = item.heredocs[item.heredocs.length - 1];
+  const input = here !== null ? { body: here, quoted: true } : doc !== undefined && doc.body !== null ? { body: doc.body, quoted: doc.quoted } : null;
+  if (input === null) return null;
+  const inner = throughBounds(argv);
+  if (readsStdinScript(inner.argv)) return { ...input, chain: [...inner.chain, [inner.argv[0] as string]] };
+  if (item.pipe === true && next !== undefined && next.kind === "segment") {
+    const words = next.words.slice(leadingRedirections(next.words, next.quotedOperator));
+    const stripped = stripWrappers(words.slice(leadingReservedWords(words)))[0];
+    const fed = stripped === undefined ? null : throughBounds(withoutRedirections(stripped.argv, new Set()));
+    if (fed !== null && readsStdinScript(fed.argv)) return { ...input, chain: [...(stripped?.wrapperWords ?? []), ...fed.chain, [fed.argv[0] as string]] };
+  }
+  return null;
+}
+
+/** True when these command words run a shell that reads its script from stdin (bound wrappers read through). */
+function stdinShellWords(words: readonly string[]): boolean {
+  const stripped = stripWrappers(words)[0];
+  if (stripped === undefined) return false;
+  return readsStdinScript(throughBounds(withoutRedirections(stripped.argv, new Set())).argv);
+}
+
+/**
+ * The text a `{ …; } <<E` group's closer feeds the group on stdin, under `stdinScripts`, or null. The
+ * group counts only when it holds a shell that reads its script from stdin, directly or at the end of a
+ * pipe inside the group (review round 2): `{ cat > f.sh; } <<E` stays data.
+ */
+function groupFed(items: readonly LexItem[], index: number): { body: string; quoted: boolean } | null {
+  const item = items[index];
+  if (item === undefined || item.kind !== "segment") return null;
+  const k = leadingRedirections(item.words, item.quotedOperator);
+  if (item.words[k] !== "}") return null;
+  const here = hereStringText(item.words, item.quotedOperator);
+  const doc = item.heredocs[item.heredocs.length - 1];
+  const input = here !== null ? { body: here, quoted: true } : doc !== undefined && doc.body !== null ? { body: doc.body, quoted: doc.quoted } : null;
+  if (input === null) return null;
+  let depth = 0;
+  let holds = false;
+  for (let j = index - 1; j >= 0; j--) {
+    const it = items[j];
+    if (it === undefined || it.kind !== "segment") continue;
+    const ws = it.words.slice(leadingRedirections(it.words, it.quotedOperator));
+    if (ws[0] === "}") {
+      depth += 1;
+      continue;
+    }
+    let opener = false;
+    let r = 0;
+    while (r < ws.length && RESERVED_WORDS.has(ws[r] as string)) {
+      if (ws[r] === "{") {
+        if (depth === 0) opener = true;
+        else depth -= 1;
+      }
+      r += 1;
+    }
+    if (stdinShellWords(ws.slice(r))) holds = true;
+    if (opener) break;
+  }
+  return holds ? input : null;
+}
+
+// ---------------------------------------------------------------------------
 // Walking: lexed items → invocations, with the directory model applied.
 // ---------------------------------------------------------------------------
 
@@ -1980,13 +2214,19 @@ interface Carrier {
   level: number;
   /** The wrapper chain so far, outermost first. */
   chain: readonly string[];
+  /** The words of each link in `chain`. */
+  chainWords: readonly (readonly string[])[];
   /** True inside a `case` arm. */
   caseArm: boolean;
   /** The outermost unplaced wrapper, once one has carried the command. */
   unplaced: UnplacedWrapper | null;
+  /** True when the carrying command runs in an asynchronous list. */
+  background?: boolean;
+  /** True while walking an arithmetic `$((…))` body, whose `&` marks nothing. */
+  arith?: boolean;
 }
 
-const TOP_LEVEL: Carrier = { level: 0, chain: [], caseArm: false, unplaced: null };
+const TOP_LEVEL: Carrier = { level: 0, chain: [], chainWords: [], caseArm: false, unplaced: null };
 
 /**
  * Lex and walk a nested command STRING (`sh -c`, `eval`, `watch`, `env -S`) one
@@ -2005,17 +2245,34 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
   let frame = start;
   /** The frames the enclosing subshells will restore on their `)`. */
   const scopes: ShellFrame[] = [];
+  /** Per open scope: whether it is an asynchronous list. */
+  const scopeBackground: boolean[] = [];
+  let backgroundDepth = 0;
 
-  for (const item of lexed.items) {
+  for (let index = 0; index < lexed.items.length; index++) {
+    const item = lexed.items[index] as LexItem;
+    if (item.kind === "bgopen") {
+      if (carrier.arith !== true) backgroundDepth += 1;
+      continue;
+    }
+    if (item.kind === "bgclose") {
+      if (carrier.arith !== true) backgroundDepth = Math.max(0, backgroundDepth - 1);
+      continue;
+    }
     if (item.kind === "open") {
       // A subshell INHERITS the current frame and hands it back on close.
       scopes.push(frame);
+      const bg = item.background === true && carrier.arith !== true;
+      scopeBackground.push(bg);
+      if (bg) backgroundDepth += 1;
       continue;
     }
     if (item.kind === "close") {
       frame = scopes.pop() ?? frame;
+      if (scopeBackground.pop() === true) backgroundDepth -= 1;
       continue;
     }
+    const background = carrier.background === true || backgroundDepth > 0;
 
     const caseArm = carrier.caseArm || item.caseArm;
     const down = carrier.level + 1;
@@ -2027,7 +2284,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
       for (const sub of [...item.subs, ...item.heredocs.flatMap((h) => h.subs)]) {
         if (sub.exceeded) continue;
         if (!sub.balanced) state.balanced = false;
-        walk(sub, frame, { ...carrier, level: down, caseArm, unplaced: null }, state);
+        walk(sub, frame, { ...carrier, level: down, caseArm, unplaced: null, background, arith: sub.arithmetic === true }, state);
       }
     }
 
@@ -2036,6 +2293,13 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
     // for `stripWrappers`, which skips redirections before the command name.
     if (rules.reservedWords) skip += leadingReservedWords(item.words.slice(skip));
     let words = item.words.slice(skip);
+    if (rules.stdinScripts === true) {
+      const group = groupFed(lexed.items, index);
+      if (group !== null) {
+        const inherited = group.quoted ? { ...frame, vars: new Map([...frame.vars].filter(([, v]) => v.exported)) } : frame;
+        walkString(group.body, inherited, { ...carrier, level: down, chain: [...carrier.chain, "{"], chainWords: [...carrier.chainWords, ["{"]], caseArm, background }, state);
+      }
+    }
     if (rules.reservedWords) {
       if (HEADER_WORDS.has(words[0] as string)) {
         // `for NAME in …`: the loop variable takes a value per iteration.
@@ -2050,7 +2314,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
     }
     const strippedList: Stripped[] = rules.wrappers
       ? stripWrappers(words, shiftOperators(item.quotedOperator, skip))
-      : [{ argv: words.slice(), wrappers: [], chdirs: [], assignments: [], unplaced: null }];
+      : [{ argv: words.slice(), wrappers: [], wrapperWords: [], chdirs: [], assignments: [], unplaced: null }];
     for (const stripped of strippedList) {
       const { argv: raw } = stripped;
       const operators = argvOperators(item.words, item.quotedOperator, raw);
@@ -2060,6 +2324,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
       const argv = withoutRedirections(raw, operators);
       const unplaced = carrier.unplaced ?? stripped.unplaced;
       const wrappers = [...carrier.chain, ...stripped.wrappers];
+      const wrapperWords = [...carrier.chainWords, ...stripped.wrapperWords];
 
       // `env -C DIR` and `sudo -D DIR` move this command only, not the shell.
       let here = frame.cwd;
@@ -2068,7 +2333,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
 
       // `watch CMD`, `env -S STRING`: a command string, read like a nested shell.
       if (stripped.text !== undefined) {
-        walkString(stripped.text, at, { level: down, chain: wrappers, caseArm, unplaced }, state);
+        walkString(stripped.text, at, { level: down, chain: wrappers, chainWords: wrapperWords, caseArm, unplaced, background }, state);
         continue;
       }
       if (argv.length === 0) {
@@ -2081,7 +2346,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
 
       const nested = rules.nestedShells ? nestedString(raw, operators) : null;
       if (nested !== null) {
-        const carried: Carrier = { level: down, chain: [...wrappers, argv[0] as string], caseArm, unplaced };
+        const carried: Carrier = { level: down, chain: [...wrappers, argv[0] as string], chainWords: [...wrapperWords, [argv[0] as string]], caseArm, unplaced, background };
         // A child shell (`sh -c`) sees only exported variables; a string the
         // outer shell expanded (no quoted `$`) already carries the values.
         const inherited =
@@ -2107,9 +2372,18 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
           ? heredocScript(raw, item.words, item.heredocs, item.quotedOperator, stripped.unplaced)
           : null;
       if (script !== null) {
-        const carried: Carrier = { level: down, chain: [...wrappers, argv[0] as string], caseArm, unplaced };
+        const carried: Carrier = { level: down, chain: [...wrappers, argv[0] as string], chainWords: [...wrapperWords, [argv[0] as string]], caseArm, unplaced, background };
         const inherited = script.quoted ? { ...at, vars: new Map([...at.vars].filter(([, v]) => v.exported)) } : at;
         if (walkString(script.body as string, inherited, carried, state) !== null) continue;
+      }
+      // STE-953 (AC-STE-953.16), guard reading only: stdin text the base grammar does not follow is read
+      // like `bash -c` too. The command itself is still emitted below, so nothing it says is lost.
+      if (script === null && nested === null && rules.stdinScripts === true) {
+        const fed = stdinFed(argv, item, lexed.items[index + 1]);
+        if (fed !== null) {
+          const inherited = fed.quoted ? { ...at, vars: new Map([...at.vars].filter(([, v]) => v.exported)) } : at;
+          walkString(fed.body, inherited, { level: down, chain: [...wrappers, ...fed.chain.map((w) => w[0] as string)], chainWords: [...wrapperWords, ...fed.chain], caseArm, unplaced, background }, state);
+        }
       }
 
       // An unread heredoc script is carried as the shell's last word, as an
@@ -2120,12 +2394,14 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
         dir: here.dir,
         unexpanded: here.dir === null ? here.word : null,
         wrappers,
+        wrapperWords,
         moved: here.moved,
         assignments: [...frame.exported, ...stripped.assignments],
         // A nested string or heredoc script deeper than MAX_NESTING went unread.
         nestingExceeded: nested !== null || script !== null,
         caseArm,
         unplaced,
+        background,
       });
 
       // A builtin run by an unplaced wrapper runs in a child process, not this shell.

@@ -17,7 +17,8 @@
 // checkout lookup. Synthetic paths only.
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { resolveCommitTarget } from "../adapters/_shared/src/commit_target_repo";
@@ -1169,8 +1170,40 @@ describe("AC-STE-910.30 — a redirection word between a program's own words is 
   }
 
   describe("guards — a quoted redirection word, and a non-create request, stay non-calls", () => {
+    // Amended by AC-STE-954.3, decided by the release orchestrator, 2026-12-26: git 2.55 runs any word as an
+    // alias through `alias.<word>.command` (`2>&1` included), so the lookup now runs for this word. The row's
+    // point stands: the quoted `2>&1` is argv, not a redirection, and with a readable config that defines no
+    // such alias it is no commit. Its twin: with a config the lookup cannot read, the reader fails closed.
     test("`git '2>&1' commit -m x` → no commit", () => {
-      expect(commitOf("git '2>&1' commit -m x").isCommit).toBe(false);
+      expect(resolveCommitTarget("git '2>&1' commit -m x", "/s/a", ROOTS, () => null).isCommit).toBe(false);
+    });
+    test("twin (AC-STE-954.3): `git '2>&1' commit -m x` with an unreadable config fails closed", () => {
+      expect(resolveCommitTarget("git '2>&1' commit -m x", "/s/a", ROOTS, () => undefined).isCommit).toBe(true);
+    });
+    test("(AC-STE-954.3) in a readable repository, `git '2>&1' commit` and `git frobnicate` are no commit through the default lookup", () => {
+      const root = mkdtempSync(join(tmpdir(), "ste954-910-"));
+      try {
+        const env: Record<string, string> = {};
+        for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("GIT_")) env[k] = v;
+        writeFileSync(join(root, "empty"), "");
+        Object.assign(env, { GIT_CONFIG_GLOBAL: join(root, "empty"), GIT_CONFIG_NOSYSTEM: "1" });
+        const repo = join(root, "r");
+        expect(Bun.spawnSync(["git", "init", "-q", repo], { env }).exitCode).toBe(0);
+        const saved = { g: process.env.GIT_CONFIG_GLOBAL, s: process.env.GIT_CONFIG_NOSYSTEM };
+        process.env.GIT_CONFIG_GLOBAL = env.GIT_CONFIG_GLOBAL;
+        process.env.GIT_CONFIG_NOSYSTEM = "1";
+        try {
+          expect(resolveCommitTarget(`git -C ${repo} '2>&1' commit -m x`, repo).isCommit).toBe(false);
+          expect(resolveCommitTarget(`git -C ${repo} frobnicate`, repo).isCommit).toBe(false);
+        } finally {
+          if (saved.g === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+          else process.env.GIT_CONFIG_GLOBAL = saved.g;
+          if (saved.s === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
+          else process.env.GIT_CONFIG_NOSYSTEM = saved.s;
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     });
     test("`gh 2>&1 pr view` → no request", () => {
       expect(prOf("gh 2>&1 pr view").isPr).toBe(false);
