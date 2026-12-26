@@ -613,9 +613,16 @@ describe("AC-STE-511.2 — both paths render from one renderer, compared to each
     // that the report module re-derives nothing, and the leg below still pins
     // that directly. `evaluateSkipDelta` stays at one caller: the entry point
     // writes a baseline, it never evaluates one.
+    // Amended by AC-STE-966.2 (M_498ac7): `release_written_tree.ts` is a third
+    // caller, a grader like the capture entry point and not a second row shape.
+    // It needs bun's `total` and `errors` apart (the CHANGELOG closing line and
+    // the refusal of an error outside any test), which `deriveRunCounts` folds
+    // together, and its `--no-count` rule asks every parser whether it can read
+    // the output.
     expect(callers("parseTestOutput(")).toEqual([
       "adapters/_shared/src/capture_skip_baseline.ts",
       "adapters/_shared/src/deliver_stage_evidence.ts",
+      "adapters/_shared/src/release_written_tree.ts",
     ]);
     expect(callers("evaluateSkipDelta(")).toEqual([
       "adapters/_shared/src/deliver_stage_evidence.ts",

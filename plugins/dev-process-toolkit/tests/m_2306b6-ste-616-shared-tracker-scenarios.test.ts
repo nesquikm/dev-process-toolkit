@@ -30,6 +30,7 @@
 // with a dynamic import so its absence reds the registry clauses by name
 // while every scenario still runs and is graded on its behaviour.
 
+import { skipCallSites } from "./_skip_call_sites";
 import { describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -876,11 +877,7 @@ describe("AC-STE-616.16 — no new probe, capability key or smoke leg", () => {
     for (const pat of ["tests/**/*.ts", "adapters/**/*.test.ts"]) {
       for (const f of new Glob(pat).scanSync({ cwd: PLUGIN_ROOT })) {
         if (f.includes("m_2306b6-ste-616")) continue;
-        readFileSync(join(PLUGIN_ROOT, f), "utf-8")
-          .split("\n")
-          .forEach((l) => {
-            if (/\b(?:test|it|describe)\.(?:skip|skipIf|todo|todoIf|if)\(/.test(l)) now.push(`${f}: ${l.trim()}`);
-          });
+        now.push(...skipCallSites(f, readFileSync(join(PLUGIN_ROOT, f), "utf-8")));
       }
     }
     expect(now.sort()).toEqual([...pinned].sort());

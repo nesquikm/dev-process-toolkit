@@ -43,6 +43,8 @@ plugins/dev-process-toolkit/             → The plugin
 
 Users add the marketplace, install the plugin, then run `/dev-process-toolkit:setup`. The setup command detects the stack, generates CLAUDE.md, configures settings, and optionally creates spec files.
 
+A new git worktree of this repository needs `bun install --frozen-lockfile` at its root before the first `bun test`; without it the suite's preload stops and names that command.
+
 ## Release Checklist
 
 `/ship-milestone` reads the `release.files` list in `specs/settings.yaml` (formerly the `## Release Files` block here) to drive the per-release version bump. The list is the single source of truth for which files get rewritten on a release: a file that is listed there is rewritten by the ceremony, and a release surface that is not listed there is maintained by hand and will go stale. One documented exception: when `changelog_ci_owned: true`, `/ship-milestone` deliberately does not write `CHANGELOG.md` even though it is listed there — CI owns it. Being listed is therefore necessary for a file to be rewritten, and sufficient for every kind but `changelog` under that flag. That is the whole guarantee — the list does not make partial-update bugs impossible, it makes them a missing entry, which is a thing you can look for.

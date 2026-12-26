@@ -47,8 +47,19 @@
 //   * NO edit to `tests/m_8f07e0-ste-582-target-repo-refusal.test.ts`.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { runNestedBunTest } from "./_nested_bun_test";
 
 import {
@@ -749,16 +760,16 @@ describe("AC-STE-600.3 — the undeclared guard still has teeth", () => {
 
 describe("AC-STE-600.4 — the M129 suite is green with a real declaring plan", () => {
   // A plan file that uses the shipped feature exactly as a cross-repo milestone
-  // would. It declares an ABSOLUTE path that exists on every checkout, so the
-  // sweep's declared group resolves it whichever invoking repo it routes from.
+  // would. It declares an ABSOLUTE path that exists on every checkout (the
+  // throwaway copy the leg builds), so the sweep's declared group resolves it
+  // whichever invoking repo it routes from.
   //
   // The NAME sorts ahead of every plan in the corpus, and that is load-bearing
   // rather than cosmetic. `allPlanFiles()` sorts, and the M129 suite has a
   // second test that reaches for position 0 — so a probe plan landing anywhere
   // else leaves the first-slot hazard untested, which is how the repaired
   // premise survived one test below its own repair.
-  const DECLARING_PLAN_FILE = join(REPO_ROOT, "specs", "plan", "M_00600d.md");
-  const declaringPlan = (): string =>
+  const declaringPlan = (targetRepo: string): string =>
     [
       "---",
       "milestone: M_00600d",
@@ -767,7 +778,7 @@ describe("AC-STE-600.4 — the M129 suite is green with a real declaring plan", 
       "kickoff_branch: null",
       "frozen_at: null",
       "migration: none",
-      `target_repo: ${REPO_ROOT}`,
+      `target_repo: ${targetRepo}`,
       "---",
       "",
       "# Implementation Plan",
@@ -776,49 +787,73 @@ describe("AC-STE-600.4 — the M129 suite is green with a real declaring plan", 
       "",
     ].join("\n");
 
-  // SECOND NET, and the reason there has to be one. This probe plan is written
-  // into the LIVE `specs/plan/` tree, not a temp dir — it has to be, because
-  // the child `bun test` walks the real corpus and that is the whole point of
-  // the leg. The `finally` below covers every in-process outcome including a
-  // throw and bun's own per-test timeout; it does NOT cover the process dying
-  // under it. `exit` catches a normal or uncaught-exception exit, and the two
-  // signals catch an operator's Ctrl-C or a supervisor's SIGTERM.
-  //
-  // WHAT REMAINS, named rather than assumed away: SIGKILL cannot be caught by
-  // anything, so a hard kill still leaves the file. It is left UNTRACKED, so
-  // `git status` shows it and the pre-write guard below refuses the next run by
-  // name instead of quietly writing over it.
-  const sweepProbePlan = (): void => {
-    try {
-      rmSync(DECLARING_PLAN_FILE, { force: true });
-    } catch {
-      // A cleanup that throws on the way out would mask the real failure.
+  // The child `bun test` walks the plan corpus, so the probe plan has to sit in
+  // a `specs/plan/` the child sees. That tree is a COPY of the checkout in a
+  // temp dir — `plugins/`, `specs/` and the root files, uncommitted state
+  // included, with no `.git`, no `.dpt/` and no `.env*` file at any depth, and
+  // `node_modules` linked. The live `specs/plan` is never written, so a killed
+  // run leaves nothing in the checkout.
+  const copyCheckout = (dest: string): void => {
+    const skip = (name: string): boolean =>
+      name === ".git" ||
+      name === ".dpt" ||
+      name === "node_modules" ||
+      name.startsWith(".env");
+    for (const entry of readdirSync(REPO_ROOT, { withFileTypes: true })) {
+      if (skip(entry.name)) continue;
+      if (entry.isFile()) {
+        copyFileSync(join(REPO_ROOT, entry.name), join(dest, entry.name));
+      }
+    }
+    for (const dir of ["plugins", "specs"]) {
+      // verbatimSymlinks: a link is copied as the same link, never resolved to an
+      // absolute path in the live checkout that a write in the copy would reach.
+      cpSync(join(REPO_ROOT, dir), join(dest, dir), {
+        recursive: true,
+        verbatimSymlinks: true,
+        filter: (src) => !skip(basename(src)),
+      });
+    }
+    for (const rel of ["node_modules", join("plugins", "dev-process-toolkit", "node_modules")]) {
+      const from = join(REPO_ROOT, rel);
+      if (existsSync(from)) symlinkSync(from, join(dest, rel));
     }
   };
-  process.on("exit", sweepProbePlan);
-  process.on("SIGINT", sweepProbePlan);
-  process.on("SIGTERM", sweepProbePlan);
+
+  // Runs `fn` against a fresh throwaway copy holding the probe plan, then
+  // removes the copy and checks it is gone. `rm -rf`, not rmSync: bun's rmSync
+  // can leave a .git-like tree behind.
+  const withProbeCopy = (fn: (dir: string) => void): void => {
+    const dir = mkdtempSync(join(tmpdir(), "dpt-ste600-"));
+    try {
+      copyCheckout(dir);
+      writeFileSync(
+        join(dir, "specs", "plan", "M_00600d.md"),
+        declaringPlan(dir),
+        "utf-8",
+      );
+      fn(dir);
+    } finally {
+      spawnSync("rm", ["-rf", dir]);
+    }
+    expect(existsSync(dir), "the temp copy was left behind").toBe(false);
+  };
 
   test.skipIf(IS_SPAWNED_CHILD)(
     "MEASURED: with a declaring plan on disk, BOTH suites exit 0 with 0 fail",
     () => {
       // The 2026-09-16 failure, reproduced: writing the first plan that uses
       // `target_repo:` turned this suite red, and AC-STE-582.8 red with it.
-      expect(
-        existsSync(DECLARING_PLAN_FILE),
-        `${DECLARING_PLAN_FILE} already exists. This test owns that path, so it` +
-          " is debris from a run that was killed before its cleanup. Delete it" +
-          " (`rm specs/plan/M_00600d.md`) and re-run — never commit it.",
-      ).toBe(false);
-      writeFileSync(DECLARING_PLAN_FILE, declaringPlan(), "utf-8");
-      try {
+      withProbeCopy((dir) => {
+        const planFile = join(dir, "specs", "plan", "M_00600d.md");
+
         // A control first: the declaration really is one, so a green below
         // cannot come from a plan the reader never saw as declaring.
-        const decl = readTargetRepoDeclaration(read(DECLARING_PLAN_FILE));
+        const decl = readTargetRepoDeclaration(read(planFile));
         expect(decl.declared, "the probe plan does not read as declaring").toBe(
           true,
         );
-        expect(decl.value).toBe(REPO_ROOT);
+        expect(decl.value).toBe(dir);
 
         // BOTH suites, not just M129. Grading only the neighbour is how this
         // file came to re-home the forbidden invariant in its own corpus legs
@@ -830,21 +865,57 @@ describe("AC-STE-600.4 — the M129 suite is green with a real declaring plan", 
         // the spawn recurses without bound.
         for (const suite of [M129_SUITE_REL, OWN_SUITE_REL]) {
           const proc = runNestedBunTest([suite], {
-            cwd: PLUGIN_ROOT,
+            cwd: join(dir, "plugins", "dev-process-toolkit"),
             env: { ...process.env, DPT_STE600_CHILD: "1" },
           });
           const out = `${proc.stdout}\n${proc.stderr}`;
           expect(out, `${suite}: ${out.slice(0, 4000)}`).toMatch(/\b0 fail\b/);
           expect(proc.exitCode, suite).toBe(0);
+          // Non-vacuity: a run that found no tests also prints `0 fail`.
+          expect(out, `${suite}: no tests ran`).toMatch(/Ran [1-9]\d* tests? across 1 file/);
         }
-      } finally {
-        rmSync(DECLARING_PLAN_FILE, { force: true });
-      }
-      expect(existsSync(DECLARING_PLAN_FILE), "the probe plan was left behind")
-        .toBe(false);
+      });
     },
     180_000,
   );
+
+  // MUTATION: the original defect put back in a copy. The M129 sweep used to
+  // refuse every plan that declares a target repo; a copy whose M129 suite
+  // carries that refusal again must go red on the probe plan, and name it.
+  // Plain `test(` that returns early in the spawned child, so no extra skip
+  // call site exists.
+  test("MUTATION: restoring the refusal in the copy turns M129 red naming M_00600d.md", () => {
+    if (IS_SPAWNED_CHILD) return;
+    withProbeCopy((dir) => {
+      const copySuite = join(dir, "plugins", "dev-process-toolkit", M129_SUITE_REL);
+      const defect = [
+        "",
+        'test("MUTANT: no plan declares a target repo", async () => {',
+        '  const fs = await import("node:fs");',
+        '  const path = await import("node:path");',
+        '  const mod = await import("../adapters/_shared/src/target_repo");',
+        '  const planDir = path.join(import.meta.dir, "..", "..", "..", "specs", "plan");',
+        '  for (const name of fs.readdirSync(planDir).filter((n) => n.endsWith(".md"))) {',
+        '    const body = fs.readFileSync(path.join(planDir, name), "utf-8");',
+        "    const decl = mod.readTargetRepoDeclaration(body);",
+        "    expect(decl.declared, `${name} unexpectedly declares a target repo`).toBe(false);",
+        "  }",
+        "});",
+        "",
+      ].join("\n");
+      writeFileSync(copySuite, readFileSync(copySuite, "utf-8") + defect, "utf-8");
+
+      const proc = runNestedBunTest([M129_SUITE_REL], {
+        cwd: join(dir, "plugins", "dev-process-toolkit"),
+        env: { ...process.env, DPT_STE600_CHILD: "1" },
+      });
+      const out = `${proc.stdout}\n${proc.stderr}`;
+      expect(proc.exitCode, out.slice(0, 4000)).not.toBe(0);
+      expect(out).toContain("unexpectedly declares a target repo");
+      expect(out).toContain("M_00600d.md");
+      expect(out).toMatch(/\b[1-9]\d* fail\b/);
+    });
+  }, 180_000);
 
   // The pinned block, hoisted so the pin below and its non-vacuity control
   // read ONE definition. A control that restates the pin grades its own copy.

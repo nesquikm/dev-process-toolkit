@@ -91,8 +91,7 @@ function makeRepo(): Repo {
       'import { writeFileSync } from "node:fs";',
       'if (process.env.GATE_MARKER) writeFileSync(process.env.GATE_MARKER, "ran\\n");',
       'test("passes", () => { expect(1 + 1).toBe(2); });',
-      // spelled in two pieces: the suite-wide static skip scan (AC-STE-616.16) reads source lines
-      "test" + '.skip("parked", () => {});',
+      'test.skip("parked", () => {});',
       "",
     ].join("\n"),
   );

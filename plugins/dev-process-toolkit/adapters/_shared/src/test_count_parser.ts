@@ -78,7 +78,9 @@ const BUN_FAILED_RE = /(\d+)\s+fail\b/g;
 // `;`) prints two blocks, and the first may be the red one: every block is read
 // on its own and the blocks are summed.
 const BUN_RAN_RE = /Ran (\d+) tests? across \d+ files?\b/;
-const BUN_SUMMARY_COUNTER_RE = /^\s*(\d+)\s+(pass|fail|skip|todo)\b/;
+const BUN_SUMMARY_COUNTER_RE = /^\s*(\d+)\s+(pass|fail|skip|todo|errors?)\b/;
+// STE-966: bun prints `N error` (or `N errors`) when something failed outside a test; it is not a test.
+const BUN_ERROR_RE = /^\s*(\d+)\s+errors?\b/gm;
 const PYTEST_SKIPPED_RE = /(\d+)\s+skipped/g;
 // The pytest counters read the LAST summary, like `skipped` above: a gate
 // command running pytest twice, or a smoke step that prints its own
@@ -170,8 +172,9 @@ function bunSummaryBlocks(output: string): BunSummaryBlock[] {
       if (lines[j].trim() === "" || BUN_RAN_RE.test(lines[j])) break;
       const counter = BUN_SUMMARY_COUNTER_RE.exec(lines[j]);
       if (!counter) continue;
-      if (counters.has(counter[2])) break;
-      counters.set(counter[2], Number(counter[1]));
+      const key = counter[2].startsWith("error") ? "error" : counter[2]; // `1 error`, `2 errors`: one key
+      if (counters.has(key)) break;
+      counters.set(key, Number(counter[1]));
     }
     blocks.push({ ran: Number(ran[1]), counters });
   });
@@ -189,12 +192,15 @@ function parseBun(output: string): TestCountParseResult {
   // zero. `total` stays the `Ran N` sum (STE-683: pass + fail + skip,
   // AC-STE-683.2), and a todo test, which `Ran N` counts but never executes,
   // counts as not executed beside the skips — left out of both, it would read
-  // downstream as a pass. Bun does not emit a distinct "error" line; errors
-  // are folded into fail.
+  // downstream as a pass. Bun 1.3 prints a distinct `N error` line for an
+  // error thrown outside any test (an unhandled error between tests, a file
+  // that fails to load); it is read into `errors`, never into `fail` or the
+  // total, since it is not a test (STE-966).
   if (blocks.length > 0) {
     const lines = output.split(/\r?\n/);
     let total = 0;
     let failures = 0;
+    let errors = 0;
     let skipped = 0;
     let start = 0;
     let suite = 0;
@@ -204,15 +210,17 @@ function parseBun(output: string): TestCountParseResult {
       total += ran;
       if (counters.size > 0) {
         failures += counters.get("fail") ?? 0;
+        errors += counters.get("error") ?? 0;
         skipped += (counters.get("skip") ?? 0) + (counters.get("todo") ?? 0);
       } else {
         const segment = lines.slice(start, i).join("\n");
         failures += lastCountedMatch(segment, BUN_FAILED_RE) ?? 0;
+        errors += lastCountedMatch(segment, BUN_ERROR_RE) ?? 0;
         skipped += lastCountedMatch(segment, BUN_SKIPPED_RE) ?? 0;
       }
       start = i + 1;
     });
-    return { ok: true, count: { total, failures, errors: 0, skipped } };
+    return { ok: true, count: { total, failures, errors, skipped } };
   }
   // Fallback: last `N pass` line (older Bun versions or truncated output).
   // STE-323: last-match, not first — Bun emits per-file `N pass` / `N fail`
@@ -224,7 +232,8 @@ function parseBun(output: string): TestCountParseResult {
     const failures = lastCountedMatch(output, BUN_FAILED_RE) ?? 0;
     // STE-508: same last-match anchoring as `fail`.
     const skipped = lastCountedMatch(output, BUN_SKIPPED_RE) ?? 0;
-    return { ok: true, count: { total: lastPass + failures + skipped, failures, errors: 0, skipped } };
+    const errors = lastCountedMatch(output, BUN_ERROR_RE) ?? 0;
+    return { ok: true, count: { total: lastPass + failures + skipped, failures, errors, skipped } };
   }
   return {
     ok: false,

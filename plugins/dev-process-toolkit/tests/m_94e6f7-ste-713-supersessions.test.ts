@@ -30,6 +30,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { resolveSpecFile } from "./_spec_tree";
 
 const PLUGIN = realpathSync(resolve(import.meta.dir, ".."));
 const REPO = realpathSync(join(PLUGIN, "..", ".."));
@@ -237,8 +238,7 @@ describe("AC-STE-713.12 the rewritten probe #21 sentence", () => {
 // ---------------------------------------------------------------------------
 
 function frFile(): string {
-  for (const p of [join(REPO, "specs", "frs", "STE-713.md"), join(ARCHIVE, "STE-713.md")]) if (existsSync(p)) return p;
-  return "";
+  return resolveSpecFile(REPO, "specs/frs", "STE-713.md").abs;
 }
 
 function implementationNotes(fr: string): string {

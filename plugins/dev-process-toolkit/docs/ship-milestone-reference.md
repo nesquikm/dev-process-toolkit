@@ -384,6 +384,35 @@ The `BREAKING CHANGE:` footer joins the titles of every bound FR carrying `break
 - A plan with no bound FR: no FR file under `specs/frs/` or `specs/frs/archive/` names the plan's milestone.
 - Any other error while reading the spec files, reported with a generic remedy.
 
+## Grade the written tree — `release_written_tree.ts`
+
+Why: the pre-flight test run (refusal #3) runs before the release files are written, and the commit hook accepts any earlier gate run of the checkout. A release whose own files break a test therefore needs a run on the written tree.
+
+Order in step 7: bump, stamp, codename, agreement check, Token Stats rollup, then `start <projectRoot> <version>`, the gate with its test output and exit code saved by `<test command> > <path> 2>&1; echo $? > <path>.exit` (never `| tee`), then `check <projectRoot>`, then `git add`.
+
+```
+bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/release_written_tree.ts start <projectRoot> <version>
+bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/release_written_tree.ts check <projectRoot> [--stack <name> | --no-count] [--driven]
+```
+
+`start` refuses when `.dpt/ledger/` is not git-ignored or when the worktree digest cannot be taken (an untracked nested repository). Otherwise it writes the record (HEAD, worktree digest, time, version, mode) and prints a fresh output path under `.dpt/ledger/`; the gate's test output goes there.
+
+`check` refuses when (the FR's letters):
+
+- (a) no record exists;
+- (b) HEAD or the worktree digest differs from the record;
+- (c) the output file is missing or empty;
+- (d) `CLAUDE_CODE_SESSION_ID` is unset, or the session holds no gate-check receipt newer than the record;
+- (e) a gate outcome recorded for that receipt is `fail`;
+- (f) the output shows failures or errors, naming the first failing tests;
+- (g) the stack is detected and the output does not parse (an incomplete run).
+
+It also refuses a missing or non-zero exit code in `<path>.exit` (an output can read green while the command failed), bun's `N error` line, a run of 0 tests, a filtered run (`N filtered out`), and a total below the closing line's count unless `--lower-total <N>` names that count as intended (tests removed on purpose). With more than one declared `verification.test_commands` entry, each entry writes its own `<path>.N` and `<path>.N.exit` (in the declared order; `start` prints the lines to paste), and `check` grades each with that entry's own stack and adds the counts, refusing a missing output, a missing exit file or a non-zero code by entry. Colour codes are stripped before anything is read. The stack is the first `verification.test_commands` entry when one is declared, else the project's files; `--stack` and `--no-count` are allowed only when that guess cannot read the output at all (a cut-off run of the guessed runner stays an incomplete run). Under `optimizations.gate_commands: reuse`, door lines are decided line by line: a `dpt-gate-step:` line whose log lies under `.dpt/ledger/gate-steps/<session>/` is the door's, its exit always counts, and its log must be this run's (by the start time in its name); a `dpt-reuse:` line in the door's full form is refused, since nothing ran on the written tree; any other such text is the project's own output. It also refuses a flag the tree does not allow (`--stack` or `--no-count` on a detected stack; `--no-count` with `--driven`, on empty output, or when any parser reads the output), and a CHANGELOG section for the version that has no closing line, more than one, or one that is not the section's last line.
+
+The count line applies only in files mode, when the CHANGELOG is not CI-owned and not unversioned. It touches only the `## [<version>]` section's single closing line, rewritten when the counts differ and verified by read-back. A repeated `check` on an unchanged tree answers from the record without a new run. `--stack` and `--no-count` are for a project where no stack is detected; with no stack detected and neither flag, `check` refuses and names both. A `--no-count` pass prints a "not graded by code" line, and the final report quotes it.
+
+Limits: it stops mistakes, not deliberate forgery — an operator who edits the output or the record can still pass it. It parses one test output; other gate commands are covered only by the skill's GATE FAILED abort.
+
 ## Post-merge ceremony
 
 The recipe for shipping a milestone whose implementation PR already merged to `main` without a release commit. Start from a **fresh branch off `main`**, then run the three steps in order:
