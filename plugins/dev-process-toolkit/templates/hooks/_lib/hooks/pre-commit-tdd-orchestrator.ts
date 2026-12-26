@@ -596,9 +596,14 @@ if (import.meta.main) {
             gateEvidenceTarget("dev-process-toolkit:gate-check", payload.session_id, { roots: [root], sessionRoot: doorSessionRoot }),
           )
         : null;
-      const announced = new Set<string>((relayed ?? []).map((a) => a.digest));
+      // STE-950 — each announced digest, with the transcript line of its newest
+      // announcement: a stale tree is named by the newest announcement, never
+      // by the order receipt files happen to sort in the store.
+      const announcedAt = new Map<string, number>();
+      for (const a of relayed ?? []) announcedAt.set(a.digest, Math.max(announcedAt.get(a.digest) ?? -1, a.line));
       let opened = false;
       let otherTree: string | null = null;
+      let otherTreeLine = -1;
       let outcomesRecorded = false;
       let unpassed = false;
       // A receipt naming the staged tree but minted while the working tree
@@ -615,12 +620,16 @@ if (import.meta.main) {
           const r = s.record;
           const ev = r.evidence as { tree?: unknown; index_matches_worktree?: unknown } | null;
           if (r.kind !== GATE_RECEIPT_KIND || r.subject !== gateSubject("gate-check")) continue;
-          if (!announced.has(receiptDigest(s.bytes))) continue;
+          const line = announcedAt.get(receiptDigest(s.bytes));
+          if (line === undefined) continue;
           if (ev?.tree === tree && ev?.index_matches_worktree === true) {
             if (!outcomesOn || passed.has(receiptDigest(s.bytes))) opened = true;
             else unpassed = true;
           } else if (ev?.tree === tree) mintedDirty = true;
-          else if (typeof ev?.tree === "string") otherTree = ev.tree;
+          else if (typeof ev?.tree === "string" && line > otherTreeLine) {
+            otherTree = ev.tree;
+            otherTreeLine = line;
+          }
         }
         outcomesRecorded = outcomesOn;
       } catch {
@@ -641,21 +650,23 @@ if (import.meta.main) {
         );
         process.exit(2);
       }
-      if (!opened && otherTree !== null) {
-        emitNFR10(
-          "Refusing",
-          `the staged tree ${tree} is not the tree ${otherTree} the gate receipt vouches for; something was staged after the gate ran.`,
-          "re-stage the receipt's tree, or run /dev-process-toolkit:gate-check again on the staged tree.",
-          "dev-process-toolkit:tdd",
-          "pre-commit-tdd-orchestrator",
-        );
-        process.exit(2);
-      }
+      // STE-950 — a receipt for the staged tree with no pass is the cause, so it
+      // is named before any receipt for another tree, which is only older work.
       if (!opened && outcomesRecorded && unpassed) {
         emitNFR10(
           "Refusing",
           "the gate receipt for the staged tree has no passing outcome recorded.",
           "run /dev-process-toolkit:gate-check on the staged tree until it passes and record the pass.",
+          "dev-process-toolkit:tdd",
+          "pre-commit-tdd-orchestrator",
+        );
+        process.exit(2);
+      }
+      if (!opened && otherTree !== null) {
+        emitNFR10(
+          "Refusing",
+          `the staged tree ${tree} is not the tree ${otherTree} the gate receipt vouches for; something was staged after the gate ran.`,
+          "re-stage the receipt's tree, or run /dev-process-toolkit:gate-check again on the staged tree.",
           "dev-process-toolkit:tdd",
           "pre-commit-tdd-orchestrator",
         );

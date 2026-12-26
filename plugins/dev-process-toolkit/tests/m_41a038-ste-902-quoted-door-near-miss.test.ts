@@ -192,7 +192,8 @@ describe("AC-STE-902.1 — a command that only mentions the call is no near miss
   test("GUARD: a real run followed by a trailing `#` comment is still a near miss", () => {
     const cmd = `bun run "${D}" gate-check "$PWD" # note`;
     // Amended by AC-STE-926.1 (M_29ab3f), then by review of #181: a comment leaves the call unread, so it is a near miss again.
-    expect([announcesGateReceipt(cmd), gateReceiptNearMiss(cmd), gateReceiptNearMiss(cmd, GATE)]).toEqual([false, "variable", "variable"]);
+    // Amended by AC-STE-951.3 (M_498ac7): the whole `$PWD` target is accepted, so the comment is named, not the variable.
+    expect([announcesGateReceipt(cmd), gateReceiptNearMiss(cmd), gateReceiptNearMiss(cmd, GATE)]).toEqual([false, "comment", "comment"]);
   });
 
   // The near miss stays; the construct is the first by position (`#` mid-word is a refused character).
@@ -296,7 +297,8 @@ describe("AC-STE-902.4 — mention plus run is still a near miss", () => {
     },
     { label: "timeout wrapper", command: `timeout 600 bun run "${D}" gate-check ${ABS}`, expected: "leadingWord" },
     { label: "xargs wrapper", command: `echo ${ABS} | xargs bun run ${D} gate-check`, expected: "pipe" },
-    { label: "env wrapper", command: `env bun run ${D} gate-check "$PWD"`, expected: "variable" },
+    // Amended by AC-STE-951.3 (M_498ac7): the whole `$PWD` target is accepted, so the wrapper word is named, not the variable.
+    { label: "env wrapper", command: `env bun run ${D} gate-check "$PWD"`, expected: "leadingWord" },
   ];
   for (const row of rows) {
     test(`${row.label} → ${row.expected}`, () => {
