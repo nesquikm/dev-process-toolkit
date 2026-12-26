@@ -2,7 +2,7 @@
 <html lang="__RV_LANG__">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-a8whM/dyOkTe2G/OEs0g1nWNGnzUCj1exGGv6XtXrzs='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Ltgka+c+h+4NuhROTqG82WGloPOj7dGMjhW9w0q6L3w='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__RV_TITLE__ · review</title>
 <style>
@@ -238,7 +238,7 @@ __RV_CONTENT__
     (children || []).forEach(function (c) { if (c) node.appendChild(c); });
     return node;
   }
-  function squash(s) { return String(s || "").replace(/\s+/g, " ").trim(); }
+  function squash(s) { return String(s || "").replace(/[\s\u001c-\u001e\u0085\u2028\u2029]+/g, " ").trim(); }
 
   function load() {
     try { var raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
@@ -455,12 +455,12 @@ __RV_CONTENT__
   });
 
   // Export.
-  function flat(v) { return String(v).replace(/[\r\n]+/g, " "); }
+  function flat(v) { return String(v).replace(/[\r\n\v\f\u001c-\u001e\u0085\u2028\u2029]+/g, " "); }
   function indent(text) { return String(text).trim().replace(/\n/g, "\n  "); }
   function ref(item) {
     var parts = [flat(item.id)];
     if (item.isAid) parts.push("reviewer aid: " + [item.node.getAttribute("data-sev"), item.node.getAttribute("data-kind")].filter(Boolean).map(flat).join(" "));
-    parts.push(anchorText(item.ranges));
+    parts.push(flat(anchorText(item.ranges)));
     return "[" + parts.join(" · ") + "]";
   }
   function line(item, fallback) {

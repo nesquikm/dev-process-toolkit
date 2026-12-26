@@ -55,8 +55,11 @@ general page.
    to) and `--invocation-file <path>`, so a driven-run marker is seen. Write the invocation
    text you received to a file in the fragment temp dir with a quoted heredoc
    (`cat > <dir>/invocation.txt <<'DPT_INVOCATION'`), as the toolkit does for
-   `check_marker_runtime.ts`; never pass it as a shell-argument string. It opens the page only on a terminal outside a driven run; otherwise
-   it prints `not opened:` with the reason and the `file://` link. Open nothing yourself.
+   `check_marker_runtime.ts`; never pass it as a shell-argument string. Pass `--open` only on your final build, the one with no errors left to fix; earlier
+   builds run without it. The front door then opens the page only outside a driven run,
+   outside CI, outside an SSH session and with a display; otherwise it prints
+   `not opened:` with the reason and the `file://` link. A failed opener also prints the
+   link. Open nothing yourself.
 7. Reply in chat with only: the `file://` link, the three most important reviewer aids
    (one line each), and the build summary (coverage, warnings left). Do not repeat the
    document. In FR mode, also list the cross-cutting spec files the same run edited
@@ -107,7 +110,9 @@ how the change works. Shape the page around them and fold the rest.
 Plain HTML from an allowlist; the build rejects everything else. Allowed tags:
 section, div, span, h2, h3, h4, p, ul, ol, li, table, thead, tbody, tr, th, td,
 details, summary, a, code, pre, em, strong, b, i, br, hr, blockquote, small, sub, sup,
-kbd. Allowed attributes: class, id, title and the `data-*` attributes this contract
+kbd. Close every allowed element except `br` and `hr` with its own closing tag, `p` and `li`
+included, as the build refuses an element left open; a self-closing slash (`<details/>`)
+does not close one. Allowed attributes: class, id, title and the `data-*` attributes this contract
 names, on any allowed tag; `href` (only `#id`) on `a`; `colspan` and `rowspan` on
 `th` and `td`; `open` on `details`; `start` on `ol`. No `style`, `hidden`, `src`,
 event handlers, comments, doctypes or SVG. Escape `<`, `>` and `&` in text taken from the

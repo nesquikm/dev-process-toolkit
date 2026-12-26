@@ -32,27 +32,12 @@ import {
   MILESTONE_BRANCH_TEMPLATE,
   canonicalBranchTemplate,
   isProtectedTrunk,
+  milestoneBranchInput,
   milestoneBranchToken,
 } from "./branch_proposal";
 import { normalizeFrontmatterSource } from "./frontmatter";
-import { parseMilestoneToken } from "./milestone_token";
 
-/**
- * The `{N}` substitution INPUT for a full milestone id.
- *
- * `buildBranchProposal` takes `{N}` asymmetrically and that asymmetry is
- * shipped: a numeric milestone arrives BARE (`"19"` → `m19`, because
- * `milestoneBranchToken` passes an unparseable value through untouched and
- * `"M19"` would render `mM19`), while an epic-keyed one arrives as the FULL
- * token (`"M_PROJ_500"` → `m_proj_500`). Callers holding an FR's
- * `milestone:` frontmatter hold the full token in both cases, so the mapping
- * belongs here rather than at every call site.
- */
-export function milestoneBranchInput(milestoneId: string): string | null {
-  const token = parseMilestoneToken(milestoneId);
-  if (token === null) return null;
-  return token.kind === "numeric" ? String(token.number) : milestoneId;
-}
+export { milestoneBranchInput };
 
 /**
  * The branch SEGMENT a milestone id renders to under the milestone-keyed

@@ -235,6 +235,27 @@ export function undoSte900(lines: readonly string[]): { lines: string[] } | { er
   return { lines: out };
 }
 
+// Amended by AC-STE-957.6 (M_498ac7): line 49 (index 48), step 0.b″, names the full `M_<key>`
+// token for any key-shaped milestone, not only an Epic key. The same phrase appears twice on that
+// line, so it is admitted only as this exact in-place substitution, made exactly twice, adding zero
+// lines; undoing it gives back the frozen bytes, so one changed byte, a third copy or any other edit
+// on the line fails. Undone before STE-900's substitution on the same line.
+export const STE_957_INDEX = 48;
+export const STE_957_OLD = "the full `M_<epic-key>` token for an Epic-keyed one";
+export const STE_957_NEW =
+  "the full `M_<key>` token for any key-shaped milestone (Epic key, minted ULID tail, Linear 6-hex) — `M_<epic-key>` when it is an Epic key";
+
+/** The lines with the AC-STE-957.6 substitution reversed, or the reason it is not carried exactly. */
+export function undoSte957(lines: readonly string[]): { lines: string[] } | { error: string } {
+  const out = [...lines];
+  const line = out[STE_957_INDEX] ?? "";
+  if (line.split(STE_957_NEW).length !== 3 || line.includes(STE_957_OLD)) {
+    return { error: "line 49 does not carry its AC-STE-957.6 milestone-token wording exactly twice" };
+  }
+  out[STE_957_INDEX] = line.split(STE_957_NEW).join(STE_957_OLD);
+  return { lines: out };
+}
+
 // STE-920 (M_c11bba) — the fix-diff review. /implement sits at its NFR-1 line cap, so
 // STE-920 adds no line: it inserts one clause into each of three existing lines (154, the
 // Stage B round rule; 211, step h.; 341, the rounds rule). Each insertion is admitted only

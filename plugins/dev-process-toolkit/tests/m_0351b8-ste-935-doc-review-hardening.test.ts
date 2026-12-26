@@ -2,8 +2,9 @@
 // New exports the implementer adds (named here, read through namespace imports so a missing one
 // fails at its assertion, not at import):
 //   doc_review_page.ts: buildDocReviewPage({..., skipValidation?: true}), checkApplyTarget(root, path, sha)
-//     -> { ok: boolean; reason: string }, shouldOpenPage({ isTTY, invocationText }) -> { open: boolean; reason: string },
-//     main(argv, write, env?: { opener?: (path: string) => void; isTTY?: boolean; invocationText?: string }),
+//     -> { ok: boolean; reason: string }, shouldOpenPage({ invocationText, env, platform }) -> { open: boolean; reason: string },
+//     main(argv, write, env?: { opener?: (path: string) => void | Promise<void>; invocationText?: string; env?; platform? })
+//       -> a number, or a Promise of one when --open reaches the opener (Amended by AC-STE-959.12),
 //     CLI `apply-target <projectRoot> <path> <sha>`.
 //   project_settings.ts: docReviewSwitchOn(projectRoot), "doc_review" in NEW_KEYS.
 
@@ -52,8 +53,17 @@ const put = (rel: string, text: string): string => {
 const sampleText = readFileSync(SAMPLE_MD, "utf-8");
 const sampleLines = sampleText.replace(/\n$/, "").split("\n").length;
 const run = (argv: string[], env?: unknown) => {
+  // AC-STE-959.10: --open goes only through runOpen, which requires an injected opener,
+  // so no test in this file can reach the real browser opener.
+  if (argv.includes("--open")) throw new Error("run(): use runOpen() with an injected opener for --open");
   const out: string[] = [];
   const code = dr.main(argv, (s: string) => out.push(s), env);
+  return { code: code as number, out: out.join("") };
+};
+const runOpen = async (argv: string[], env: { opener: (path: string) => void | Promise<void> } & Record<string, unknown>) => {
+  if (typeof env.opener !== "function") throw new Error("runOpen(): inject env.opener as a function");
+  const out: string[] = [];
+  const code = await dr.main(argv, (s: string) => out.push(s), env);
   return { code: code as number, out: out.join("") };
 };
 const buildSample = (rel: string, fragmentText?: string, extra: Record<string, unknown> = {}) => {
@@ -64,7 +74,7 @@ const buildSample = (rel: string, fragmentText?: string, extra: Record<string, u
 const probe = (name: string) => readFileSync(join(PROBES, `frag-${name}.html`), "utf-8");
 const errs = (html: string, n = 10): string[] => dr.parseFragment(html, n).errors;
 
-describe("AC-STE-935.1-.6 the contribution's page tests stay (see tests/doc-review-page.test.ts)", () => {
+describe("AC-STE-935.1-.6 the page builder's own suite stays green (tests/doc-review-page.test.ts)", () => {
   test("the shipped example still builds clean under the switch", () => {
     const r = buildSample("specs/frs/X.md");
     expect(r.errors).toEqual([]);
@@ -347,32 +357,35 @@ describe("AC-STE-935.20 / .21 / .22 / .23 skill prose", () => {
   });
 });
 
-describe("AC-STE-935.22 opener decision", () => {
-  const cases: Array<[string, boolean, string, boolean]> = [
-    ["neither", true, "review specs/frs/X.md", true],
-    ["driven", true, `go ${DRIVEN_MARKER}`, false],
-    ["headless", false, "review specs/frs/X.md", false],
-    ["both", false, `go ${DRIVEN_MARKER}`, false],
+// Amended by AC-STE-959.12: the decision no longer reads stdin's TTY state (an agent's shell
+// never has one); it reads the driven-run marker, CI, SSH and the display.
+describe("AC-STE-935.22 opener decision (Amended by AC-STE-959.12)", () => {
+  const cases: Array<[string, Record<string, string>, string, string, boolean]> = [
+    ["neither", {}, "darwin", "review specs/frs/X.md", true],
+    ["driven", {}, "darwin", `go ${DRIVEN_MARKER}`, false],
+    ["CI", { CI: "true" }, "darwin", "review specs/frs/X.md", false],
+    ["no display", {}, "linux", "review specs/frs/X.md", false],
+    ["all", { CI: "1", SSH_TTY: "/dev/ttys001" }, "linux", `go ${DRIVEN_MARKER}`, false],
   ];
-  for (const [name, isTTY, invocationText, open] of cases) {
+  for (const [name, env, platform, invocationText, open] of cases) {
     test(`shouldOpenPage: ${name}`, () => {
-      expect(dr.shouldOpenPage({ isTTY, invocationText }).open).toBe(open);
+      expect(dr.shouldOpenPage({ invocationText, env, platform }).open).toBe(open);
       expect(isDrivenRun(invocationText)).toBe(invocationText.includes(DRIVEN_MARKER));
     });
   }
   const setup = () => ({ source: put("specs/frs/X.md", sampleText), fragment: put("frag.html", readFileSync(SAMPLE_FRAG, "utf-8")) });
-  test("--open starts the injected opener on a terminal outside a driven run", () => {
+  test("--open starts the injected opener where a person can see the page", async () => {
     const { source, fragment } = setup();
     const opened: string[] = [];
-    const r = run([root, source, fragment, "--open"], { opener: (p: string) => opened.push(p), isTTY: true, invocationText: "review it" });
+    const r = await runOpen([root, source, fragment, "--open"], { opener: (p: string) => { opened.push(p); }, env: {}, platform: "darwin", invocationText: "review it" });
     expect(r.code).toBe(0);
     expect(opened.length).toBe(1);
     expect(opened[0]!.startsWith(docReviewPagesDir(root))).toBe(true);
   });
-  test("--open in a driven run prints 'not opened:' and the file:// link, never opens", () => {
+  test("--open in a driven run prints 'not opened:' and the file:// link, never opens", async () => {
     const { source, fragment } = setup();
     const opened: string[] = [];
-    const r = run([root, source, fragment, "--open"], { opener: (p: string) => opened.push(p), isTTY: true, invocationText: DRIVEN_MARKER });
+    const r = await runOpen([root, source, fragment, "--open"], { opener: (p: string) => { opened.push(p); }, env: {}, platform: "darwin", invocationText: DRIVEN_MARKER });
     expect(opened).toEqual([]);
     expect(r.out).toContain("not opened:");
     expect(r.out).toContain("file://");
@@ -467,12 +480,12 @@ describe("AC-STE-935 follow-ups from the GREEN round", () => {
     expect(SKILL).toContain("--invocation-file");
     expect(SKILL).not.toMatch(/--invocation-text "</);
   });
-  test("AC-STE-935.22: --invocation-file carrying the driven marker keeps the opener shut", () => {
+  test("AC-STE-935.22: --invocation-file carrying the driven marker keeps the opener shut", async () => {
     const source = put("doc.md", sampleText);
     const fragment = put("frag-inv.html", readFileSync(SAMPLE_FRAG, "utf-8"));
     const inv = put("invocation.txt", `run it\n${DRIVEN_MARKER}\n`);
     const opened: string[] = [];
-    const r = run([root, source, fragment, "--open", "--invocation-file", inv], { opener: (p: string) => opened.push(p), isTTY: true });
+    const r = await runOpen([root, source, fragment, "--open", "--invocation-file", inv], { opener: (p: string) => { opened.push(p); }, env: {}, platform: "darwin" });
     expect(opened).toEqual([]);
     expect(r.out).toContain("not opened:");
   });
@@ -621,7 +634,9 @@ describe("AC-STE-935.27-.32 allowlist round", () => {
     expect(errs(sec("L1"))).toEqual([]);
   });
   test("AC-STE-935.29 the template script squashes line breaks in copied ids and kinds", () => {
-    expect(TEMPLATE).toMatch(/replace\(\/\[\\r\\n\]\+?\/g|\\r\?\\n/);
+    // Amended by AC-STE-959.1 (M_498ac7): flat()'s class widened from [\r\n] to every line
+    // break (\v, \f, U+0085, U+2028, U+2029 too); the pin still requires \r and \n in it.
+    expect(TEMPLATE).toMatch(/function flat\(v\) \{ return String\(v\)\.replace\(\/\[\\r\\n[^\]]*\]\+\/g, " "\)/);
   });
 
   test("AC-STE-935.30 duplicate class attributes are refused", () => {

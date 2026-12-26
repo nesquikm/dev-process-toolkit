@@ -6,10 +6,9 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MAKEFILE_NAMES } from "./detect_runnability";
+import { MAKEFILE_NAMES, makefileDeclaresTarget } from "./detect_runnability";
 
 const DRIVE_NAME_RE = /^[A-Za-z0-9_-]+-drive$/;
-const DEV_UP_TARGET_RE = /^dev-up[ \t]*:(?!:?=)/;
 
 function devUpRunCmd(projectRoot: string): string | null {
   for (const name of MAKEFILE_NAMES) {
@@ -19,7 +18,7 @@ function devUpRunCmd(projectRoot: string): string | null {
     } catch {
       continue;
     }
-    return body.split("\n").some((l) => DEV_UP_TARGET_RE.test(l)) ? "make dev-up" : null;
+    return makefileDeclaresTarget(body, "dev-up") ? "make dev-up" : null;
   }
   return null;
 }

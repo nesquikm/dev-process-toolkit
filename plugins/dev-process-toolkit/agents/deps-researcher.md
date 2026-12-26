@@ -27,10 +27,8 @@ This is a strict architectural twin of `spec-researcher` (STE-230) — same Haik
 
 The block has **three parts**: a literal banner line, a fenced `deps-research-result` block with three canonical sections (plus optional fourth `## Missing deps`), and the closing fence. The entire block (banner + opening fence + sections + closing fence) MUST be ≤ 25 lines — count before emitting; truncate aggressively if needed.
 
-```
+````
 > [dependency reference — sibling-package docs surfaced for context; verify against source before treating as authority]
-```
-
 ```deps-research-result
 ## Relevant Packages
 - <name> — <1-line summary of what the package does and why it matched the topic>
@@ -44,6 +42,7 @@ The block has **three parts**: a literal banner line, a fenced `deps-research-re
 ## Missing deps
 - <name> (checkout absent at <relative path>) — operator can run /deps sync
 ```
+````
 
 **Section names (byte-identical, in this order):** `## Relevant Packages`, `## API Surface Highlights`, `## Reusable Patterns`. The fourth `## Missing deps` subsection is **optional** — emit it only when ≥ 1 manifest entry's sibling checkout is absent on disk. The closing fence sits on its own line.
 

@@ -17,7 +17,9 @@
 //   bun run doc_review_page.ts apply-target <projectRoot> <path> <sha>
 //
 // The page is always written to `docReviewPagesDir(projectRoot)/<slug>.html`;
-// there is no --out option. --open opens it when a person is at the terminal.
+// there is no --out option. --open opens it only outside a driven run, outside
+// CI, outside an SSH session and with a display (STE-959); otherwise, or when the
+// opener fails, it prints `not opened:` with the reason, and the link either way.
 // Exit status: 0 = page written (read the warnings), 1 = errors, nothing
 // written, 2 = usage error.
 
@@ -60,7 +62,7 @@ const FORBIDDEN_TAGS: Readonly<Record<string, string>> = {
   animatetransform: "SVG animation can rewrite a link at run time",
 };
 const LINES_SPEC = /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/;
-const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
+const HEADING = /^(#{1,6})\s+([^\r\n]+?)\s*#*\s*$/;
 const FENCE = /^\s*(```|~~~)/;
 // A number as a reader sees it. A letter, digit or dot right before it marks an
 // identifier (L12, A3, v2.1), which is skipped in the fragment.
@@ -279,6 +281,13 @@ export function parseFragment(html: string, nLines: number): Fragment {
     }
   };
 
+  const VOID_TAGS = new Set(["br", "hr"]);
+  const openStack: Array<{ tag: string; line: number; selfClosed: boolean }> = [];
+  /** The error for an element left open, naming a self-close as the cause. */
+  const unclosed = (o: { tag: string; selfClosed: boolean }, before: string): string =>
+    o.selfClosed
+      ? `<${o.tag}/> is never closed${before}: a self-closing slash does not close <${o.tag}>, write </${o.tag}>`
+      : `<${o.tag}> is never closed${before}`;
   let i = 0;
   let textStart = 0;
   const flushText = (end: number): void => {
@@ -301,6 +310,16 @@ export function parseFragment(html: string, nLines: number): Fragment {
     if (end) {
       const name = end[1]!.toLowerCase();
       if (!ALLOWED_TAGS.has(name)) error(`</${name}> is not an allowed tag`);
+      else if (VOID_TAGS.has(name)) error(`</${name}> is not allowed: <${name}> is void and takes no closing tag`);
+      else {
+        // Close the nearest open element of this name; every element skipped on the way
+        // was left open, and gets one error each. No match anywhere: a stray close.
+        const at = openStack.map((o) => o.tag).lastIndexOf(name);
+        if (at < 0) error(`</${name}> closes nothing open`);
+        else {
+          for (const skipped of openStack.splice(at).slice(1)) error(unclosed(skipped, ` before </${name}>`));
+        }
+      }
       i = textStart = lt + end[0].length;
       continue;
     }
@@ -315,6 +334,7 @@ export function parseFragment(html: string, nLines: number): Fragment {
     let j = lt + open[0].length;
     const attrs: Array<[string, string]> = [];
     let ok = true;
+    let selfClosed = false;
     while (true) {
       const ws = /\s*/y;
       ws.lastIndex = j;
@@ -327,6 +347,7 @@ export function parseFragment(html: string, nLines: number): Fragment {
       }
       if (html.startsWith("/>", j)) {
         j += 2;
+        selfClosed = true;
         break;
       }
       ATTR.lastIndex = j;
@@ -352,8 +373,13 @@ export function parseFragment(html: string, nLines: number): Fragment {
       continue;
     }
     startTag(tag, attrs);
+    if (!VOID_TAGS.has(tag)) openStack.push({ tag, line: lineAt(lt), selfClosed });
   }
   flushText(html.length);
+  for (const open of openStack) {
+    line = open.line;
+    error(unclosed(open, ""));
+  }
   return result;
 }
 
@@ -676,24 +702,65 @@ export function checkApplyTarget(projectRoot: string, path: string, sha: string)
   return { ok: true, reason: "" };
 }
 
-/** AC-STE-935.22: open the page only on a terminal outside a driven run. */
-export function shouldOpenPage(i: { isTTY: boolean; invocationText: string }): { open: boolean; reason: string } {
-  if (!i.isTTY) return { open: false, reason: "stdin is not a terminal" };
+/** AC-STE-959.8: open the page only for a human-driven run on a machine with a display. */
+export function shouldOpenPage(i: {
+  invocationText: string;
+  env: Record<string, string | undefined>;
+  platform: string;
+}): { open: boolean; reason: string } {
+  const set = (k: string): boolean => (i.env[k] ?? "") !== "";
   if (isDrivenRun(i.invocationText)) return { open: false, reason: "this is a driven run" };
+  if (set("CI")) return { open: false, reason: "CI is set" };
+  if (set("SSH_CONNECTION") || set("SSH_CLIENT") || set("SSH_TTY")) return { open: false, reason: "this is an SSH session" };
+  const display = i.platform === "darwin" || (i.platform === "linux" && (set("DISPLAY") || set("WAYLAND_DISPLAY")));
+  if (!display) return { open: false, reason: "no display is available" };
   return { open: true, reason: "" };
 }
 
-function defaultOpener(path: string): void {
-  const cmd = process.platform === "darwin" ? "open" : "xdg-open";
-  const child = spawn(cmd, [path], { detached: true, stdio: "ignore" });
-  child.on("error", () => {});
-  child.unref();
+/** How long the opener may take to start before the helper gives up on it. */
+export const OPENER_TIMEOUT_MS = 5000;
+
+/** `work`, or a rejection naming the wait when it has not settled within `ms`. */
+function withTimeout(work: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((_, rej) => {
+    timer = setTimeout(() => rej(new Error(`timed out after ${ms} ms`)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
-export type OpenEnv = { opener?: (path: string) => void; isTTY?: boolean; invocationText?: string };
+/** Spawn `command` detached; resolves once it has started, rejects when it cannot. */
+export function openWith(command: string, args: readonly string[]): Promise<void> {
+  return new Promise((res, rej) => {
+    const child = spawn(command, [...args], { detached: true, stdio: "ignore" });
+    child.once("error", (e) => rej(new Error(`${command}: ${e.message}`)));
+    child.once("spawn", () => {
+      child.unref();
+      res();
+    });
+  });
+}
+
+/** The system opener for `path`: `open` on darwin, `xdg-open` elsewhere; platform and spawner injectable for tests. */
+export function defaultOpener(
+  path: string,
+  platform: string = process.platform,
+  open: (command: string, args: readonly string[]) => Promise<void> = openWith,
+): Promise<void> {
+  return open(platform === "darwin" ? "open" : "xdg-open", [path]);
+}
+
+export type OpenEnv = {
+  opener?: (path: string) => void | Promise<void>;
+  /** Bound on the opener's start, in ms (default `OPENER_TIMEOUT_MS`). */
+  openerTimeoutMs?: number;
+  invocationText?: string;
+  env?: Record<string, string | undefined>;
+  platform?: string;
+};
 
 /** CLI: returns the exit code and writes the report to `write`. */
-export function main(argv: readonly string[], write: (s: string) => void = (s) => process.stdout.write(s), env: OpenEnv = {}): number {
+export function main(argv: readonly string[], write: (s: string) => void = (s) => process.stdout.write(s), env: OpenEnv = {}): number | Promise<number> {
   if (argv[0] === "apply-target") {
     if (argv.length !== 4) {
       write("usage: bun run doc_review_page.ts apply-target <projectRoot> <path> <sha>\n");
@@ -768,12 +835,26 @@ export function main(argv: readonly string[], write: (s: string) => void = (s) =
     const href = pathToFileURL(result.outPath).href;
     lines.push(`page: ${href}`);
     if (openFlag) {
+      const platform = env.platform ?? process.platform;
       const d = shouldOpenPage({
-        isTTY: env.isTTY ?? process.stdin.isTTY === true,
         invocationText: env.invocationText ?? flags["invocation-text"] ?? process.env.DPT_INVOCATION_TEXT ?? "",
+        env: env.env ?? process.env,
+        platform,
       });
-      if (d.open) (env.opener ?? defaultOpener)(result.outPath);
-      else lines.push(`not opened: ${d.reason}; open ${href}`);
+      if (d.open) {
+        const outPath = result.outPath;
+        return (async () => {
+          try {
+            const opening = Promise.resolve().then(() => (env.opener ? env.opener(outPath) : defaultOpener(outPath, platform)));
+            await withTimeout(opening, env.openerTimeoutMs ?? OPENER_TIMEOUT_MS);
+          } catch (e) {
+            const m = e instanceof Error ? e.message : String(e);
+            lines.push(`not opened: opener failed (${env.opener ? "opener: " : ""}${m}); open ${href}`);
+          }
+          write(lines.join("\n") + "\n");
+          return 0;
+        })();
+      } else lines.push(`not opened: ${d.reason}; open ${href}`);
     }
   }
   write(lines.join("\n") + "\n");
@@ -781,5 +862,5 @@ export function main(argv: readonly string[], write: (s: string) => void = (s) =
 }
 
 if (import.meta.main) {
-  process.exit(main(process.argv.slice(2)));
+  process.exit(await main(process.argv.slice(2)));
 }

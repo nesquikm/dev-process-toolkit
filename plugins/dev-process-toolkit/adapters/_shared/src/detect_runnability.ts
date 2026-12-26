@@ -66,19 +66,88 @@ const RUN_SCRIPT_KEYS = ["dev", "start"] as const;
 /** Makefile names, in GNU make's own resolution order (first present wins). */
 export const MAKEFILE_NAMES = ["GNUmakefile", "makefile", "Makefile"] as const;
 
+/** Blank out `$(...)` / `${...}` references so their `:` and `=` never read as syntax. */
+function maskReferences(line: string): string {
+  let out = "";
+  let depth = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (depth === 0 && c === "$" && (line[i + 1] === "(" || line[i + 1] === "{")) {
+      depth = 1;
+      i++;
+      out += "__";
+      continue;
+    }
+    if (depth > 0) {
+      if (c === "(" || c === "{") depth++;
+      else if (c === ")" || c === "}") depth--;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+const TARGET_VAR_RE = /^(?:(?:export|override|private|unexport)\s+)*[^\s=:;]+\s*(?:::?|[?+!])?=/;
+
 /**
- * A target line declaring EXACTLY `run` — `run:`, `run :`, `run: deps`, and
- * make's double-colon rule `run::`.
+ * True when some line of a makefile body declares `target` as a rule — `run:`,
+ * `run :`, `run: deps`, `run::` — and not an assignment (`run :=`, `run ::=`,
+ * `run ?=`, `run =`).
  *
- * The lookahead excludes GNU/POSIX make's colon-bearing ASSIGNMENT operators,
- * which are variable definitions and not targets: `run :=` (simply expanded)
- * and `run ::=` (its POSIX spelling). `run ?=` needs no lookahead — it carries
- * no `:` for the literal to match. Excluding exactly `=` and `:=` after the
- * colon is deliberately the NARROWEST edit that covers all three forms: a
- * broader class (say `(?![:=])`) would also swallow the legitimate `run::`
- * double-colon target.
+ * A line ending in a backslash continues on the next: the two are read as one
+ * logical line, as make reads them (inside a define body too, where a
+ * continued line can swallow the `endef`), so a continued variable or recipe
+ * never shows a target and a continued target list does.
+ *
+ * Limits, each pinned by a test so a change to it is a visible decision:
+ *  - A rule inside `ifdef`/`ifeq` is counted whatever the condition.
+ *  - A variable target such as `$(T):` is not expanded, so it never matches.
  */
-const RUN_TARGET_RE = /^run[ \t]*:(?!:?=)/;
+export function makefileDeclaresTarget(body: string, target: string): boolean {
+  // CRLF files split on `\r\n` too: a stray `\r` would end `#.*$` early and keep a comment.
+  const physical = body.split(/\r?\n/);
+  let inDefine = 0;
+  for (let i = 0; i < physical.length; i++) {
+    let raw = physical[i]!;
+    // Join backslash-continued lines into one logical line (an odd run of
+    // trailing backslashes continues; an even run is escaped backslashes).
+    while (/(?:^|[^\\])(?:\\\\)*\\\r?$/.test(raw) && i + 1 < physical.length) {
+      raw = raw.replace(/\\\r?$/, "") + " " + physical[++i]!.replace(/^[ \t]+/, "");
+    }
+    if (inDefine > 0) {
+      // A tab-led line in a define body is body text, even when it reads `endef`.
+      if (raw.startsWith("\t")) continue;
+      const trimmed = raw.trim();
+      if (/^endef\b/.test(trimmed)) inDefine--;
+      else if (/^(?:(?:override|export|private)\s+)*define\s/.test(trimmed)) inDefine++;
+      continue;
+    }
+    const trimmed = raw.trim();
+    // A tab-led line is a recipe line, never a rule or a directive; a recipe's
+    // continued lines are joined onto it above, so they stay recipe text.
+    if (raw.startsWith("\t")) continue;
+    if (/^(?:(?:override|export|private)\s+)*define\s/.test(trimmed)) {
+      inDefine++;
+      continue;
+    }
+    const line = maskReferences(raw).replace(/#.*$/, "");
+    const colon = line.indexOf(":");
+    if (colon < 0) continue;
+    // An `=` before the first colon is an assignment's operator (`=`, `?=`,
+    // `+=`, `!=`), so the colon belongs to the value: `MSG = other run: now`.
+    const eq = line.indexOf("=");
+    if (eq >= 0 && eq < colon) continue;
+    const after = line.slice(colon + 1);
+    if (/^:{0,2}=/.test(after)) continue; // `:=`, `::=`, `:::=` assignment
+    const targets = line.slice(0, colon).split(/\s+/).filter((t) => t !== "" && t !== "&");
+    if (!targets.map((t) => (t.endsWith("&") ? t.slice(0, -1) : t)).includes(target)) continue;
+    const prereqs = after.replace(/^:/, "").split(";")[0]!.trim();
+    if (TARGET_VAR_RE.test(prereqs)) continue;
+    return true;
+  }
+  return false;
+}
 
 /** Normalized heading texts that mean "here is how you run it", matched EXACTLY. */
 const RUN_HEADING_PHRASES = ["running", "getting started", "development"] as const;
@@ -204,8 +273,7 @@ function detectMakefileRunTarget(projectRoot: string): RunnabilitySource | null 
   for (const name of MAKEFILE_NAMES) {
     const body = readTextOrNull(join(projectRoot, name));
     if (body === null) continue;
-    for (const line of body.split("\n")) {
-      if (!RUN_TARGET_RE.test(line)) continue;
+    if (makefileDeclaresTarget(body, "run")) {
       return {
         source: "makefile_run_target",
         evidence: `${name} declares a \`run\` target`,
