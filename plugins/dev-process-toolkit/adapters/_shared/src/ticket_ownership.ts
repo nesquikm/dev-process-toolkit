@@ -141,10 +141,10 @@ export function projectMismatch(
  * STE-867 — the fields `decideTicketOwnership` needs that a readable `ticket`
  * answer lacks, all of them; empty for an answer that cannot be read at all.
  */
-export function missingOwnershipFields(projectRoot: string, ticket: unknown): string[] {
+export function missingOwnershipFields(projectRoot: string, ticket: unknown, wanted?: string): string[] {
   const root = resolve(projectRoot);
   const adapter = adapterOf(root);
-  const read = readTrackerItem(adapter, ticket);
+  const read = readTrackerItem(adapter, ticket, wanted);
   const unkeyed = adapter === "jira" && !read.ok ? unkeyedJiraItem(ticket) : null;
   if (unkeyed !== null) return missingContainerFields(unkeyed, adapter, readWorkspaceBinding(join(root, "CLAUDE.md"), adapter).shared);
   if (!read.ok) return [];
@@ -158,14 +158,18 @@ export function decideTicketOwnership(input: {
   projectRoot: string;
   ticket: unknown;
   binding?: WorkspaceBinding;
+  /** The key asked for: it picks one of several entities of a renamed Linear fetch. */
+  wanted?: string;
 }): OwnershipDecision {
   const projectRoot = resolve(input.projectRoot);
   const adapter = adapterOf(projectRoot);
   const binding = input.binding ?? readWorkspaceBinding(join(projectRoot, "CLAUDE.md"), adapter);
-  const read = readTrackerItem(adapter, input.ticket);
+  const read = readTrackerItem(adapter, input.ticket, input.wanted);
   if (!read.ok) throw new Error(`ticket_ownership: ${read.reason}`);
   const [ticket] = normalizeContainerItems([read.item], adapter, binding.shared);
   if (ticket === undefined) throw new Error("ticket_ownership: no ticket read");
+  // STE-968 — a trashed issue is deleted: nothing in it can be owned or adopted.
+  if (adapter === "linear" && read.item.trashed === true) throw new Error(`ticket_ownership: ${ticket.key} is in the tracker's trash; a person must restore it before anything is written to it`);
   if (ticket.project === null) throw new Error(`ticket_ownership: required field \`project\` is missing on ticket ${ticket.key}`);
   const cls = classifyTicket(ticket, binding);
   // A container is refused whatever binds it, so it never pays the git read.
@@ -213,7 +217,7 @@ function runConfirm(projectRoot: string, key: string, ticketPath: string, adopt:
   const root = resolve(projectRoot);
   const adapter = adapterOf(root);
   const binding = readWorkspaceBinding(join(root, "CLAUDE.md"), adapter);
-  const decision = decideTicketOwnership({ projectRoot: root, ticket: readTicket(ticketPath), binding });
+  const decision = decideTicketOwnership({ projectRoot: root, ticket: readTicket(ticketPath), binding, wanted: key });
   if (decision.key !== key) {
     console.error(printable(`confirm: ticket file is ${decision.key}, not ${key}; refusing`));
     return 1;

@@ -17,6 +17,7 @@
 import { resolve, sep } from "node:path";
 
 import { ATLASSIAN_EXECUTE_TOOLS } from "./atlassian_call";
+import { isLinearServer, mcpName } from "./linear_call";
 
 /** Tool names that count as scaffolding for the first-turn contract. */
 export const SCAFFOLDING_TOOLS = ["Write", "Edit", "NotebookEdit"] as const;
@@ -37,6 +38,9 @@ export const TRACKER_CREATE_TOOLS = [
   "mcp__atlassian__createJiraIssue",
   "mcp__linear__save_issue",
 ] as const;
+
+/** STE-969 — the create of Linear's renamed server, under any Linear server spelling. */
+export const LINEAR_RENAMED_CREATE_TOOLS: readonly string[] = ["CreateIssue"];
 
 export type TrackerCreateTool = (typeof TRACKER_CREATE_TOOLS)[number];
 
@@ -131,6 +135,8 @@ function isScaffoldingTool(name: string | undefined): name is ScaffoldingTool {
 function isTrackerCreate({ name, operation }: TranscriptEntry): boolean {
   if (!name) return false;
   if ((TRACKER_CREATE_TOOLS as readonly string[]).includes(name)) return true;
+  const at = mcpName(name);
+  if (at !== null && isLinearServer(at.server) && LINEAR_RENAMED_CREATE_TOOLS.includes(at.tool)) return true;
   const tool = MCP_TOOL.exec(name)?.[1];
   if (tool === undefined || !ATLASSIAN_EXECUTE_TOOLS.includes(tool)) return tool === "createJiraIssue";
   const unnamed = operation === "" || (operation === undefined && /atlassian/i.test(name));

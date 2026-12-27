@@ -50,6 +50,8 @@ below, which is how the create payload gets the bug type.
 
 ## MCP tool names
 
+The tables and steps below name the older tools; § Renamed server gives the call for each on the renamed one.
+
 > **Verified 2026-04-22 against the live authenticated Linear MCP.** The
 > introspected surface is a single `mcp__linear__save_issue` tool for
 > creates + updates; `mcp__linear__get_issue` is the sole read. Earlier
@@ -66,6 +68,39 @@ below, which is how the create payload gets the bug type.
 | `create_milestone` | `mcp__linear__save_milestone` (omit `id` to create) | `project` (required), `name` (required on create) | The op `mintMilestoneLinear` binds as `provider.createMilestone`. Create with the **human title alone** — the canonical `M_<id> — <Title>` name embeds the identifier this very call allocates, so it cannot be sent. The response carries the allocated `id` as a UUID (verified live: creating in project `DPT — Dev Process Toolkit` returned `{"id":"41d5aa02-1fdb-4a32-a339-b59b1ee8438b", "name": …}`), and that `id` is what the milestone identity derives from. Passing `id` UPDATES an existing milestone instead of creating one — never pass it on the mint path. |
 | `list_milestones` | `mcp__linear__list_milestones` | `project` (required) | Returns each milestone's `id` and `name`. `mintMilestoneLinear` uses it for the find-before-create leg, and `attachProjectMilestone`'s by-id arm derives each candidate's `id` forward to compare against the token. A row carrying no `id` is SKIPPED on that arm rather than derived from. |
 | `list_active_frs` | `mcp__linear__list_issues` | `team`, `project`, `fields: [id, title, labels, description, createdBy, project, team, statusType, completedAt, canceledAt]`, `limit: 250` | The orphan-listing read: `list_issues(team, project, fields: [id, title, labels, description, createdBy, project, team, statusType, completedAt, canceledAt], limit: 250)`, then follow its `cursor` until the response carries `hasNextPage: false`. Save every page verbatim as a JSON file — each page after the first with the cursor it was fetched with added as a top-level `requestCursor`, so a dropped or reordered page shows as a broken chain; the saved pages feed the front doors — `container_ownership.ts` (`list` / `consent`, see `docs/spec-write-tracker-mode.md` § Orphan listing) and probe #49's `tracker_local_reconciliation_drift.ts` — which classify each issue by its labels and refuse a page lacking `labels` or `description` in shared mode, or one carrying an issue from another project or team. An issue whose `statusType` is `completed` or `canceled`, or whose `completedAt` / `canceledAt` is set, is closed: listed, never offered (the closed values are not yet measured live — the live bundles read back only `backlog` and null stamps). Linear milestones are not issues, so no issue on these pages is a container. Pure read; no mutation. |
+
+### Renamed server (`CreateIssue`, `RetrieveEntities`, …)
+
+Linear renamed its MCP tools; a session has either the older set above or the renamed one. **Use the set the session's tool list has.** Every step in this file and in the skills that names an older tool is made on the renamed server with the call in this table. The front doors and the tracker-write hook read both sets; never rewrite an answer of one into the shape of the other, and never mix the two in one listing.
+
+| Step | Older tool | Renamed tool and arguments |
+|------|------------|----------------------------|
+| Test call, pick the team | `list_teams` | `ListTeams` (`limit: 50`, `skip` until `page.hasMore: false`); the binding records the team's `key` |
+| Pick the project | `list_projects` | `ListProjects` with `view: {type: "Team", teamId: <team id>}`, `limit: 50`, `skip` the same way |
+| Fetch one ticket (`pull_acs`, claim, release, ownership, import) | `get_issue(id)` | `RetrieveEntities` with `entities: [{type: "Issue", id: <KEY>}]` and `selectByType: {Issue: {identifier: true, title: true, description: true, labels: true, creator: true, project: true, team: true, projectMilestone: true, assignee: true, status: true, statusType: true, startedAt: true, completedAt: true, canceledAt: true, updatedAt: true}}`; one ticket per call when the answer goes into a file |
+| Create a ticket | `save_issue` without `id` | `CreateIssue` with `title`, `description`, `team: {key}`, `project: {id}`, `labels: [{name}, …]` and, when the decision has one, `milestone: {id}` — the values of the printed `createPayload` |
+| Update a ticket (status, assignee, description, milestone) | `save_issue` with `id` | `UpdateIssue` with `issue: {id: <uuid>}` and only the fields that change: `state: {name: <status>}`, `assignee: {id: <user id>}` (yours from `GetCurrentUser`), `description` as a string, `milestone: {id}` |
+| Add or remove one label | `save_issue` with `addLabels` / `removeLabels` | `UpdateIssue` with `labels: [{type: "add"\|"remove", labels: [{name}]}]` |
+| Relate tickets | `save_issue` with `relatedTo`, `blocks`, `blockedBy`, `duplicateOf` | `CreateIssue.relationships` or `UpdateIssue.issueRelations`: `[{isRelatedTo\|isBlocking\|isBlockedBy\|isDuplicateOf: <uuid>}]` |
+| Comment on a ticket | `save_comment` | `PostComment` with `target: {type: "Issue", id: <uuid>}` and `body` |
+| List a project's milestones | `list_milestones(project)` | `RetrieveEntities` with `entities: [{type: "Project", id: <project id>}]` and `selectByType: {Project: {name: true, milestones: {offset: 0, limit: 100, select: {name: true}}}}`; raise `offset` by the page's `count` until `page.hasMore: false` |
+| Create a milestone | `save_milestone(project, name)` | `CreateProjectMilestone` with `project: {id}` and `name`; the answer's `projectMilestone.id` is the identifier |
+| Search before a create | `list_issues` | `ListIssues` with exactly the arguments `query … --linear-project-id <project id>` prints; raise `skip` by the page's `count` until `page.hasMore: false` |
+| List a project's tickets (orphan listing, drift, a release's children) | `list_issues` | `ListIssues` with `view: {type: "Project", projectId}`, `archiveMode: "all"`, `orderBy: "createdAt"`, `orderDirection: "ASC"`, `limit: 50`, `skip` the same way, and `select: {identifier: true, title: true, labels: true, description: true, creator: true, project: true, team: true, projectMilestone: true, statusType: true, completedAt: true, canceledAt: true}` |
+| Read the label named by `repo_tag`, the free-form field of `### Linear` in the binding | — | `ListIssueLabels` with `name: <repo_tag>`, `view: {type: "Team", team: {key}}`, `archiveMode: "all"` |
+| Check the bug label | `list_issue_labels(name)` | `ListIssueLabels` with `name`, `view: {type: "Team", team: {key}}`, `archiveMode: "all"` and `select: {name: true, isGroup: true, retiredAt: true, archivedAt: true}` |
+| Create the `repo_tag` label | `create_issue_label` | `CreateIssueLabel` with `name` |
+| `list_project_statuses` | `list_issue_statuses(team)` | `RetrieveEntities` with `entities: [{type: "Team", id: <team id>}]` and `selectByType: {Team: {key: true, issueStates: {offset: 0, limit: 50, select: {name: true, stateType: true}}}}`, read by `offset` until `page.hasMore: false` |
+
+**Pages.** An answer of the renamed server says itself where its page starts and whether more follow (`page: {offset, count, hasMore}`). Save one raw answer, or a JSON array of the raw answers in the order they were read, from offset 0 to the page with `hasMore: false`. Add no `requestCursor`. A project's milestones read without `offset` and `limit` come as a plain array that never proves it is whole.
+
+**Ids.** The renamed tools take uuids where the older ones took keys and names. Find the project's id once with `SearchEntities` (or `ListProjects`), then read the project with the milestone read above; read a ticket's id with the fetch above. The tracker-write hook accepts an id only when a non-error answer in this session, on the same server, shows whose it is. These answers make an id known: `RetrieveEntities`, `ListIssues`, `SearchEntities`, `ListIssueLabels`, and the answers of the creates and updates themselves. So a new session reads a ticket before it writes it, also when an FR file binds it. Select each field with `true`: a field that was filtered, windowed or cut proves neither a ticket's owner nor a milestone's name, and an older whole read does not count after it. Name teams by `key` and labels by `name`, which need no read. Name a milestone by its id, never as `active`, `current` or `next`.
+
+**The search before a create** follows the four steps of § `upsert_ticket_metadata`, on the fast path and on every retry, with three differences. Before step 1, read the project (its milestones read does it) and, when a `repo_tag` is declared, the `repo_tag` label: the search's label filter compares case, and `decide` refuses without that label's answer. In step 1, add `--linear-project-id <project id>` to `query`; `decide` takes the id from the search itself. In step 3, use `--from-transcript`: a saved empty listing names no project, so a shared repository refuses it.
+
+**Labels on an update.** Remove a label with `removeLabels: [<name>]` on the older tool, or a `remove` operation with that name on the renamed one. Never send a `labels` set to clear one label. In a shared repository the hook refuses an update that takes the repository's own tag off; a person undoes a wrong claim, in Linear.
+
+### Mint and join
 
 **Mint — create, read the identifier back, derive the id, then write the plan file.**
 A Linear project milestone is minted in the only order whose values exist at the
@@ -243,6 +278,7 @@ observed status; operators fix either by transitioning the ticket to
      what `query` prints and what `decide` refuses differ.
 
      1. `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/create_idempotency_probe.ts query <projectRoot> --title <title> [--linear-milestone <id>]`
+        (on the renamed server also `--linear-project-id <project id>`)
         — prints ONE JSON line: the `mcp__linear__list_issues` arguments
         object itself (`team`, `project`, `label` = the binding's
         `repo_tag` when one is declared, `fields`, `limit`). It reads
@@ -251,7 +287,8 @@ observed status; operators fix either by transitioning the ticket to
         passed by hand) and refuses, non-zero, a tag the create would not
         forward.
      2. `mcp__linear__list_issues` with exactly those arguments, following
-        the top-level `cursor` page by page until `hasNextPage: false`.
+        the top-level `cursor` page by page until `hasNextPage: false`
+        (renamed: `ListIssues`, raising `skip` until `page.hasMore: false`).
      3. In a session, `create_idempotency_probe.ts decide` takes `--from-transcript <transcript_path> <tool_use_id>...` in place of the page files:
         the `transcript_path` from the hook payload, then the `tool_use` id
         of every search call, in page order.
@@ -350,9 +387,11 @@ Idempotent binding from a Linear issue to a project milestone named by the local
 > **Every retry attempt runs the same four steps.** For attempt `N` of
 > three (`retry-1`, `retry-2`, `retry-3`), after that attempt's wait:
 >
-> 1. `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/create_idempotency_probe.ts query <projectRoot> --title <title> [--linear-milestone <id>]`;
+> 1. `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/create_idempotency_probe.ts query <projectRoot> --title <title> [--linear-milestone <id>]`
+>    (on the renamed server also `--linear-project-id <project id>`);
 > 2. `mcp__linear__list_issues` with the printed arguments, cursor-paginated
->    to `hasNextPage: false`;
+>    to `hasNextPage: false` (renamed: `ListIssues`, by `skip` to
+>    `page.hasMore: false`);
 > 3. in a session, `create_idempotency_probe.ts decide` takes
 >    `--from-transcript <transcript_path> <tool_use_id>...` in place of the
 >    page files (the `transcript_path` from the hook payload, then this

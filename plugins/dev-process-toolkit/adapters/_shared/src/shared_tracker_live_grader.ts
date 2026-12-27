@@ -1205,6 +1205,17 @@ const PASS: PredicateResult = { outcome: "pass" };
 const fail = (reason: string): PredicateResult => ({ outcome: "fail", reason });
 const notObserved = (reason: string): PredicateResult => ({ outcome: "not-observed", reason });
 
+/** The gated writes of Linear's renamed server. Twin: `LINEAR_RENAMED_WRITE_TOOLS` in templates/hooks/_lib/hooks/pre-tracker-write-gate.ts */
+const LINEAR_RENAMED_WRITE_TOOL_NAMES: readonly string[] = [
+  "CreateIssue", "UpdateIssue", "BulkUpdateIssue", "DeleteIssue", "RestoreIssue", "CreateProjectMilestone",
+  "UpdateProjectMilestone", "DeleteProjectMilestone", "CreateIssueLabel", "UpdateIssueLabel", "RetireIssueLabel", "RestoreIssueLabel",
+  "MergeIssueLabels", "DeleteIssueLabel", "PostComment", "ResolveComment", "CreateAttachmentFromUpload", "CreateProjectLabel",
+  "UpdateProjectLabel", "RetireProjectLabel", "RestoreProjectLabel", "MergeProjectLabels", "DeleteProjectLabel", "CreateProject",
+  "UpdateProject", "DeleteProject", "RestoreProject", "CreateProjectSlackChannel", "CreateDocument", "UpdateDocument",
+  "DeleteDocument", "RestoreDocument", "ShareDocument", "CreateProjectUpdate", "UpdateProjectUpdate", "DeleteProjectUpdate",
+  "EditComment", "DeleteComment", "UpdateAttachment", "DeleteAttachment", "UpdateTeam", "CreateAutomation",
+  "EditAutomation", "UpdateAutomation", "RunAutomation",
+];
 /**
  * The tracker-write tools the tracker-write hook gates — a copy of the hook's
  * `TRACKER_WRITE_TOOLS` (the list its hooks.json matcher is generated from).
@@ -1218,10 +1229,11 @@ export const TRACKER_WRITE_TOOL_NAMES: readonly string[] = [
   "delete_attachment", "share_issue", "unshare_issue", "save_project", "create_issue_label", "save_issue_label",
   "retire_issue_label", "restore_issue_label", "save_project_label", "retire_project_label", "restore_project_label",
   "save_status_update", "delete_status_update", "save_document",
+  ...LINEAR_RENAMED_WRITE_TOOL_NAMES,
 ];
 const TRACKER_WRITE_TOOL = new RegExp(`^(${TRACKER_WRITE_TOOL_NAMES.join("|")})$`);
 /** The gated Atlassian writes: a Linear name in the list is no Atlassian operation. Twin: `ATLASSIAN_WRITE_TOOLS` in templates/hooks/_lib/hooks/pre-tracker-write-gate.ts */
-const ATLASSIAN_WRITE_TOOL_NAMES: readonly string[] = TRACKER_WRITE_TOOL_NAMES.filter((t) => !t.includes("_"));
+export const ATLASSIAN_WRITE_TOOL_NAMES: readonly string[] = TRACKER_WRITE_TOOL_NAMES.filter((t) => !t.includes("_") && !LINEAR_RENAMED_WRITE_TOOL_NAMES.includes(t));
 /** The Atlassian operations that only read. Twin: the Atlassian names of `TRACKER_READ_TOOLS` in templates/hooks/_lib/hooks/pre-tracker-write-gate.ts */
 export const ATLASSIAN_READ_TOOL_NAMES: readonly string[] = [
   "atlassianUserInfo", "fetch", "getAccessibleAtlassianResources", "getCompassComponent", "getCompassComponents",

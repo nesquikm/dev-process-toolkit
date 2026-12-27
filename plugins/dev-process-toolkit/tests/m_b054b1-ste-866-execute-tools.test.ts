@@ -272,7 +272,7 @@ describe("AC-STE-866.1 — the matcher covers the execute tools", () => {
   });
   test("the registered matcher is the one generated from both lists", async () => {
     const m = await hook();
-    expect(m.TRACKER_WRITE_MATCHER).toBe(`^mcp__.+__(${[...m.TRACKER_WRITE_TOOLS, ...m.TRACKER_EXECUTE_TOOLS].join("|")})$`);
+    expect(m.TRACKER_WRITE_MATCHER).toBe(`^mcp__.+__(${[...m.TRACKER_WRITE_TOOLS, ...m.TRACKER_EXECUTE_TOOLS].join("|")})$|^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__.+$`);
     expect(registered()).toBe(m.TRACKER_WRITE_MATCHER);
   });
   for (const server of SERVERS) {
@@ -537,6 +537,12 @@ const V1_NON_JIRA = [
   "createConfluenceInlineComment", "createConfluencePage", "updateConfluencePage",
 ] as const;
 
+/** The tools recorded on Linear's renamed server, and the one AC-STE-967.19 lists by name: a plan hides it from the recording. */
+const LINEAR_RENAMED: ReadonlySet<string> = new Set([
+  "SubmitPullRequestReview",
+  ...(JSON.parse(readFileSync(join(import.meta.dir, "..", "adapters", "_shared", "data", "tracker-tool-inventory.json"), "utf-8")).linear_renamed?.tools ?? []),
+]);
+
 describe("AC-STE-866.4 — a listed non-Jira write passes in a declared container", () => {
   for (const op of [...V1_NON_JIRA, ...V2_CONFLUENCE_WRITES]) {
     test(`SILENT — executeWrite and executeRead: ${op}`, async () => {
@@ -552,7 +558,8 @@ describe("AC-STE-866.4 — a listed non-Jira write passes in a declared containe
     }
   });
   test("the Atlassian entries are exactly the Confluence and Compass names, and no Jira operation is listed", async () => {
-    const names = Object.keys((await hook()).UNGATED_WRITE_TOOLS);
+    // Linear's renamed tools (AC-STE-967.19) are not Atlassian names; only the recorded ones are left out.
+    const names = Object.keys((await hook()).UNGATED_WRITE_TOOLS).filter((n) => !LINEAR_RENAMED.has(n));
     expect(names.filter((n) => /confluence|compass/i.test(n)).sort()).toEqual([...V1_NON_JIRA, ...V2_CONFLUENCE_WRITES].sort());
     // Linear's names are snake_case; an Atlassian name holds no underscore.
     expect(names.filter((n) => !n.includes("_") && !/confluence|compass/i.test(n))).toEqual([]);
@@ -920,10 +927,13 @@ describe("AC-STE-866.6 — the grader's copies of the hook's lists are the hook'
     const g = (await import("../adapters/_shared/src/shared_tracker_live_grader.ts")) as unknown as {
       ATLASSIAN_READ_TOOL_NAMES: readonly string[];
       ATLASSIAN_UNGATED_WRITE_TOOL_NAMES: readonly string[];
+      ATLASSIAN_WRITE_TOOL_NAMES: readonly string[];
     };
-    const atlassian = (names: readonly string[]): string[] => names.filter((n) => !n.includes("_")).sort();
+    const atlassian = (names: readonly string[]): string[] => names.filter((n) => !n.includes("_") && !LINEAR_RENAMED.has(n)).sort();
     expect([...g.ATLASSIAN_READ_TOOL_NAMES].sort()).toEqual(atlassian(hook.TRACKER_READ_TOOLS));
     expect([...g.ATLASSIAN_UNGATED_WRITE_TOOL_NAMES].sort()).toEqual(atlassian(Object.keys(hook.UNGATED_WRITE_TOOLS)));
+    // Leaving out more than the recorded Linear names would hide a Jira write from the grader.
+    expect([...(g.ATLASSIAN_WRITE_TOOL_NAMES ?? [])].sort()).toEqual(atlassian(hook.TRACKER_WRITE_TOOLS));
     const both = [...g.ATLASSIAN_READ_TOOL_NAMES, ...g.ATLASSIAN_UNGATED_WRITE_TOOL_NAMES];
     expect(hook.TRACKER_WRITE_TOOLS.filter((t) => both.includes(t))).toEqual([]);
   });

@@ -100,13 +100,13 @@ export class MilestoneAttachmentError extends Error {
         : binding === "epic"
           ? `re-fetch the ticket via the tracker's get-issue call (e.g. mcp__atlassian__getJiraIssue) and confirm the \`parent\` field is the Epic key "${expected}"; if the parent silently dropped, verify the attach wrote the Epic key to the issue's parent field. Re-run /implement Phase 1 to retry.`
           : binding === "milestone-id"
-            ? `re-fetch the ticket via mcp__linear__get_issue and confirm projectMilestone.id is the milestone identifier "${identifier ?? "unknown"}" — the milestone token "${expected}" was derived from it, so the NAME on the milestone is not what binds and renaming it fixes nothing. If Linear silently dropped the param, verify the adapter forwarded \`milestone: "${identifier ?? "unknown"}"\` to mcp__linear__save_issue. Re-run /implement Phase 1 to retry.`
+            ? `re-fetch the ticket via mcp__linear__get_issue (RetrieveEntities on the renamed server) and confirm projectMilestone.id is the milestone identifier "${identifier ?? "unknown"}" — the milestone token "${expected}" was derived from it, so the NAME on the milestone is not what binds and renaming it fixes nothing. If Linear silently dropped the param, verify the adapter forwarded \`milestone: "${identifier ?? "unknown"}"\` to mcp__linear__save_issue, or \`milestone: {id}\` to UpdateIssue. Re-run /implement Phase 1 to retry.`
             : // STE-540 — `mcp__linear__save_issue` documents `milestone` as
               // "Milestone name or ID", so BOTH forms are accepted. This
               // binding is the grandfathered numeric `M<N>` arm, which sends
               // the name; the identifier-keyed arm sends the identifier and
               // reports under the `milestone-id` binding above.
-              `re-fetch the ticket via mcp__linear__get_issue and confirm the projectMilestone.name field; if Linear silently dropped the param, verify the adapter forwarded \`milestone: "${expected}"\` to mcp__linear__save_issue — the schema takes a "Milestone name or ID", and this binding sends the name. Re-run /implement Phase 1 to retry.`;
+              `re-fetch the ticket via mcp__linear__get_issue (RetrieveEntities on the renamed server) and confirm the projectMilestone.name field; if Linear silently dropped the param, verify the adapter forwarded \`milestone: "${expected}"\` to mcp__linear__save_issue — the schema takes a "Milestone name or ID", and this binding sends the name; UpdateIssue on the renamed server takes the milestone's id only. Re-run /implement Phase 1 to retry.`;
     super(
       `MilestoneAttachmentError: ticket binding mismatch — expected ${noun} "${expected}", got ${actual ? `"${actual}"` : "null"}.\n` +
         `Remedy: ${remedy}\n` +
@@ -1488,7 +1488,7 @@ async function runAttachFrontDoor(argv: readonly string[]): Promise<string[]> {
 
   // The STE-608 listing parser — imported lazily: that module imports this
   // one, and the front door is the only consumer here.
-  const { readListingFile } = await import("./resolve_milestone_identity");
+  const { readListingFile, UNWINDOWED_REMEDY, UNWINDOWED_WHY } = await import("./resolve_milestone_identity");
   const listing = readListingFile({ mode, project, listingFile });
 
   let listed = false;
@@ -1505,6 +1505,13 @@ async function runAttachFrontDoor(argv: readonly string[]): Promise<string[]> {
   // answer of a full LINEAR_MILESTONE_WINDOW rows proves nothing about the
   // milestones past it: a same-name milestone there would be duplicated.
   // Identifier-keyed misses already refuse inside the resolver.
+  if (target.surface === "object-create" && listing.unwindowed) {
+    throw attachRefusal(
+      `Refusing: "${milestoneName}" is not in the listing, but ${UNWINDOWED_WHY}, so its absence is not proven and a create could duplicate it.`,
+      UNWINDOWED_REMEDY,
+      `mode=${mode}, project=${project}, milestone=${milestoneName}, rows=${listing.rowKeys.length}, complete=false`,
+    );
+  }
   if (target.surface === "object-create" && !listing.complete) {
     throw attachRefusal(
       `Refusing: "${milestoneName}" is not in the listing, but the listing holds ${listing.rowKeys.length} rows — a full list_milestones window, which proves nothing about the milestones past it — so its absence is not proven and a create could duplicate it.`,

@@ -29,7 +29,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readLocalFRBindings } from "./reconcile_tracker_local";
 import { readTaskTrackingSection } from "./resolver_config";
-import { readTrackerListing, readTrackerPage, trackerItemKey } from "./tracker_answer";
+import { linearClosed, linearFieldName, readTrackerListing, readTrackerPage, trackerItemKey } from "./tracker_answer";
 // The import cycle with ticket_ownership.ts (it imports `normalizeContainerItems`,
 // `classifyTicket`, `adapterOf` and `readJsonFile` from here; this module imports
 // `projectMismatch` from it) is inert: every name crossing it is a function
@@ -77,9 +77,9 @@ export function missingContainerFields(row: Record<string, unknown>, adapter: Wo
     if (str((fields["issuetype"] as { name?: unknown } | null | undefined)?.name) === undefined) missing.push("issuetype");
     return shared ? [...missing, ...missingShared(fields, ["labels", "description", "creator"])] : missing;
   }
-  if (trackerItemKey("linear", row) === null) missing.push("id");
+  if (trackerItemKey("linear", row) === null) missing.push(linearFieldName(row, "id"));
   if (str(row["title"]) === undefined) missing.push("title");
-  return shared ? [...missing, ...missingShared(row, ["labels", "description", "createdBy"])] : missing;
+  return shared ? [...missing, ...missingShared(row, ["labels", "description", "createdBy"]).map((f) => linearFieldName(row, f))] : missing;
 }
 
 function str(v: unknown): string | undefined {
@@ -99,24 +99,6 @@ function jiraClosed(fields: Record<string, unknown>): boolean | null {
   if (!status || typeof status !== "object") return null;
   const key = str(((status as Record<string, unknown>)["statusCategory"] as { key?: unknown } | undefined)?.key);
   return key === undefined ? null : key === "done";
-}
-
-// STE-653 — the Linear closed vocabulary. Provenance: the `list_issues` answers in
-// the live bundles tests/fixtures/shared-tracker-live/linear-2026-09-25-shr15b24814,
-// linear-2026-09-25-shr8f740e57 and linear-2026-09-26-shrced1db1d carry top-level
-// `statusType` ("backlog" only), `completedAt: null` and `canceledAt: null`. The
-// closed values — statusType "completed" / "canceled" and a string completedAt /
-// canceledAt — are unmeasured live (not yet measured): no bundle read back a
-// completed or canceled issue.
-const LINEAR_CLOSED_STATUS_TYPES: ReadonlySet<string> = new Set(["completed", "canceled"]);
-
-/** STE-653 — a Linear issue is closed by its statusType, or by a completedAt / canceledAt timestamp; none of the fields is no signal. */
-function linearClosed(row: Record<string, unknown>): boolean | null {
-  const type = str(row["statusType"]);
-  const stamped = typeof row["completedAt"] === "string" || typeof row["canceledAt"] === "string";
-  if (stamped || (type !== undefined && LINEAR_CLOSED_STATUS_TYPES.has(type))) return true;
-  if (type === undefined && row["completedAt"] === undefined && row["canceledAt"] === undefined) return null;
-  return false;
 }
 
 function nameOf(v: unknown): string | null {

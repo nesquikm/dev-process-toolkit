@@ -529,7 +529,12 @@ function verdict(r: { notes: string[]; violations: unknown[] }): string {
  */
 function withoutRunStart(raw: string): unknown {
   // Amended by AC-STE-865.7 and AC-STE-866.1 (M_b054b1): the tracker-write matcher's exact v2 and execute names are taken out.
+  // Amended by AC-STE-967.18 (M_498ac7): Linear's renamed write names and the branch for any linear server are taken out, exactly as spelled.
   const text = raw
+    .replace(
+      "|save_document|CreateIssue|UpdateIssue|BulkUpdateIssue|DeleteIssue|RestoreIssue|CreateProjectMilestone|UpdateProjectMilestone|DeleteProjectMilestone|CreateIssueLabel|UpdateIssueLabel|RetireIssueLabel|RestoreIssueLabel|MergeIssueLabels|DeleteIssueLabel|PostComment|ResolveComment|CreateAttachmentFromUpload|CreateProjectLabel|UpdateProjectLabel|RetireProjectLabel|RestoreProjectLabel|MergeProjectLabels|DeleteProjectLabel|CreateProject|UpdateProject|DeleteProject|RestoreProject|CreateProjectSlackChannel|CreateDocument|UpdateDocument|DeleteDocument|RestoreDocument|ShareDocument|CreateProjectUpdate|UpdateProjectUpdate|DeleteProjectUpdate|EditComment|DeleteComment|UpdateAttachment|DeleteAttachment|UpdateTeam|CreateAutomation|EditAutomation|UpdateAutomation|RunAutomation|executeRead|executeWrite|executeDestructive)$|^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__.+$",
+      "|save_document|executeRead|executeWrite|executeDestructive)$",
+    )
     .replace("|addCommentToJiraIssue|addOrEditJiraIssueComment|", "|addCommentToJiraIssue|")
     .replace("|addWorklogToJiraIssue|addOrEditJiraIssueWorklog|createIssueLink|createJiraIssueLink|", "|addWorklogToJiraIssue|createIssueLink|")
     .replace("|addTeamworkGraphContext|addGraphContext|", "|addTeamworkGraphContext|")

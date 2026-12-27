@@ -26,7 +26,7 @@ default) never reads this document — the `mode: none` branch runs unchanged.
 ; absence is an NFR-10 canonical-shape error.
 - **Test call on completion.** After MCP detection / install /
   confirmation, `/setup` runs a harmless live call (Linear
-  `list_teams`, Jira `search` no-criteria). On failure, surface NFR-10
+  `list_teams` or `ListTeams`, Jira `search` no-criteria). On failure, surface NFR-10
   canonical shape and refuse to record mode.
 - **Per-tenant discovery.** Jira AC custom-field. Records
   `jira_ac_field` in `## Task Tracking`.
@@ -117,7 +117,7 @@ After detection / install / confirmation, run exactly one harmless call:
 
 | Tracker | Test call |
 |---------|-----------|
-| Linear  | `mcp__linear__list_teams` |
+| Linear  | `mcp__linear__list_teams`, or `ListTeams` on the renamed server |
 | Jira    | `mcp__atlassian__search` with empty criteria |
 
 If the call fails (network error, unauthorized, timeout), surface this

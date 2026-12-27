@@ -229,9 +229,58 @@ export function undoSte925(text: string): string {
   return lines.join("\n");
 }
 
-/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35); Amended by AC-STE-923.4 (M_c11bba); Amended by AC-STE-924.4 (M_29ab3f); Amended by AC-STE-925.6 (M_29ab3f); Amended by AC-STE-929.3 (M_29ab3f) */
+/**
+ * STE-969 (M_498ac7) — probes #26, #49 and #72 name the tools, or the paging, of Linear's renamed server
+ * beside the older ones. Five in-place rewrites on lines 82, 129 and 160, as exact bytes; nothing else in
+ * the file moves. Amended by AC-STE-969.11 (M_498ac7; decided by the release orchestrator, 2026-12-26, dpt#217)
+ */
+export const STE_969_EDITS: ReadonlyArray<{ line: number; prefix: string; before: string; after: string }> = [
+  {
+    line: 82,
+    prefix: "26. ",
+    before: "(Linear; `mcp__linear__get_issue`) routes",
+    after: "(Linear; `mcp__linear__get_issue`, or `RetrieveEntities` on the renamed server) routes",
+  },
+  {
+    line: 82,
+    prefix: "26. ",
+    before: "canonical heading via `mcp__linear__save_issue`, or — when",
+    after: "canonical heading via `mcp__linear__save_issue` (renamed server: attach the milestone by id with `UpdateIssue`), or — when",
+  },
+  {
+    line: 82,
+    prefix: "26. ",
+    before: "`mcp__linear__save_issue(milestone=<identifier>)` write that restores",
+    after: "`mcp__linear__save_issue(milestone=<identifier>)` / `UpdateIssue` (`milestone: {id}`) write that restores",
+  },
+  {
+    line: 129,
+    prefix: "49. ",
+    before: "equal to the previous page's cursor) or the final",
+    after: "equal to the previous page's cursor; pages of Linear's renamed server carry their own offsets instead) or the final",
+  },
+  {
+    line: 160,
+    prefix: "72. ",
+    before: "`mcp__linear__save_issue`) as `forbidden before",
+    after: "`mcp__linear__save_issue`, `mcp__linear__CreateIssue`) as `forbidden before",
+  },
+];
+
+/** The file with the STE-969 rewrites taken out, or the input unchanged if one is not byte-for-byte in place. Amended by AC-STE-969.11 (M_498ac7) */
+export function undoSte969(text: string): string {
+  const lines = text.split("\n");
+  for (const e of STE_969_EDITS) {
+    const line = lines[e.line - 1];
+    if (line === undefined || !line.startsWith(e.prefix) || line.split(e.after).length !== 2) return text;
+  }
+  for (const e of STE_969_EDITS) lines[e.line - 1] = lines[e.line - 1]!.replace(e.after, () => e.before);
+  return lines.join("\n");
+}
+
+/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35); Amended by AC-STE-923.4 (M_c11bba); Amended by AC-STE-924.4 (M_29ab3f); Amended by AC-STE-925.6 (M_29ab3f); Amended by AC-STE-929.3 (M_29ab3f); Amended by AC-STE-969.11 (M_498ac7) */
 export function undoGateCheckM_d1e7b1(text: string): string {
-  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(undoSte898(undoSte923(undoSte924(undoSte925(undoSte929(text))))))))));
+  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(undoSte898(undoSte923(undoSte924(undoSte925(undoSte929(undoSte969(text)))))))))));
 }
 
 /** Where a pre-M_d1e7b1 1-based line of gate-check/SKILL.md sits now (both insertions). */

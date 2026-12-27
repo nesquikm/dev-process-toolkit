@@ -38,12 +38,13 @@ export interface FirstTurnTrackerCreateClauseReport {
 
 // The first-turn tracker-create prohibition, as byte-checkable literals the
 // SKILL body MUST carry:
-//   - the two tracker-create MCP tool names, so the prohibition names the
+//   - the tracker-create MCP tool names (Linear's older and renamed one), so the prohibition names the
 //     exact tools the arbiter forbids;
 //   - a first-turn-forbidden anchor phrase.
 export const TRACKER_CREATE_CLAUSE_REQUIRED_LITERALS = [
   "mcp__atlassian__createJiraIssue",
   "mcp__linear__save_issue",
+  "mcp__linear__CreateIssue",
   "forbidden before the first ask/refusal",
 ] as const;
 
@@ -54,7 +55,7 @@ const REMEDY =
   "document the first-turn tracker-create prohibition in " +
   "skills/spec-write/SKILL.md: the FIRST ACTION contract MUST name the " +
   "tracker-create MCP tools (`mcp__atlassian__createJiraIssue`, " +
-  "`mcp__linear__save_issue`) as `forbidden before the first ask/refusal` " +
+  "`mcp__linear__save_issue`, `mcp__linear__CreateIssue`) as `forbidden before the first ask/refusal` " +
   "(the same magpie bypass as scaffolding — the autonomous-mode reminder is " +
   "the escalation trigger to resist).";
 

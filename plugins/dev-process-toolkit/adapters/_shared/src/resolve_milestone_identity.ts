@@ -62,7 +62,7 @@ import { join, resolve } from "node:path";
 import { adoptOrMintMilestoneId, type MilestoneMinter } from "./adopt_or_mint_milestone_id";
 import { checkVersionFloor, nfr10Message, runningDptVersion } from "./dpt_version";
 import { mergeMilestoneLabel } from "./attach_project_milestone";
-import { LINEAR_MILESTONE_WINDOW, readTrackerPage } from "./tracker_answer";
+import { LINEAR_MILESTONE_WINDOW, readTrackerListing, readTrackerPage, savedAnswers } from "./tracker_answer";
 import { announceReceipt, oneLine, printable, writeReceipt } from "./tracker_receipts";
 import { readWorkspaceBinding } from "./workspace_binding";
 import { verifySpan } from "./spans_repos";
@@ -503,13 +503,20 @@ export interface ReadListing {
   rowKeys: string[];
   /**
    * False when the listing may not hold every container: a Linear milestones
-   * answer of a full LINEAR_MILESTONE_WINDOW rows. A Jira listing that does
+   * answer of a full LINEAR_MILESTONE_WINDOW rows, or a project's milestones
+   * read without a window (STE-968). A Jira listing that does
    * not prove it is the last page is refused instead, so it is always true.
    */
   complete: boolean;
+  /** STE-968 — a project entity whose milestones were read without a window: the list says nothing about its length. */
+  unwindowed?: true;
   jiraRows?: (JiraDecisionRow & { statusName?: string })[];
   linearRows?: LinearDecisionRow[];
 }
+
+/** STE-968 — why a milestones array proves nothing, and the read that does; shared by both front doors. */
+export const UNWINDOWED_WHY = "the milestones were read without `offset` and `limit`, so nothing in the answer says it holds them all";
+export const UNWINDOWED_REMEDY = "Read the milestones again with `offset` and `limit` until `page.hasMore` is false, save every answer in one JSON array, and decide again.";
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -550,25 +557,42 @@ export function readListingFile(args: Pick<FrontDoorArgs, "mode" | "project" | "
       `Refusing: the listing file ${args.listingFile} is not a recognised ${args.mode} listing — ${what}.`,
       args.mode === "jira"
         ? `save the raw searchJiraIssuesUsingJql answer ({ issues: [...] }) for project ${args.project}'s Epics.`
-        : `save the raw list_milestones answer ({ milestones: [...] }) for project ${args.project}.`,
+        : `save the raw list_milestones answer ({ milestones: [...] }) for project ${args.project}, or on Linear's renamed server the raw RetrieveEntities answer on that project with milestones read by offset and limit (adapters/linear.md § Renamed server).`,
       context,
     );
 
   // Both listings are read by the one reader of tracker answers
   // (`tracker_answer.ts`): an answer in no observed shape is not a listing.
-  const read = readTrackerPage(args.mode, parsed, "milestones");
-  if (!read.ok) throw shape(read.reason);
-
   if (args.mode === "linear") {
+    // One raw answer, or a JSON array of the raw answers in page order (STE-968).
+    const read = readTrackerListing("linear", savedAnswers(parsed), "milestones");
+    if (!read.ok) throw shape(read.reason);
+    // The renamed read says itself that more follow, so there is nothing to ask the operator: read on.
+    if (read.renamed && !read.last && !read.unwindowed) {
+      throw new FrontDoorRefusal(
+        `Refusing: the listing file ${args.listingFile} stops before the last page of project ${args.project}'s milestones (\`page.hasMore: true\`), so a milestone past it is unseen.`,
+        `read on with \`offset\` until \`page.hasMore\` is false, save every answer in one JSON array, and decide again.`,
+        `${context}, rows=${read.items.length}, complete=false`,
+      );
+    }
+    if (read.project !== undefined && ![read.project.name, read.project.id].includes(args.project)) {
+      throw new FrontDoorRefusal(
+        `Refusing: the listing file ${args.listingFile} holds the milestones of project "${read.project.name}", not of ${args.project}.`,
+        `read project ${args.project}'s milestones, save that answer, and decide again.`,
+        `${context}, listed=${read.project.name}`,
+      );
+    }
     const rows: LinearDecisionRow[] = [];
-    for (const m of read.page.items) {
+    for (const m of read.items) {
       if (typeof m.id !== "string" || m.id === "" || typeof m.name !== "string") {
         throw shape("a milestone row carries no string `id` and `name`");
       }
       rows.push({ id: m.id, name: m.name });
     }
-    return { sha256, rowKeys: rows.map((r) => r.id!), linearRows: rows, complete: read.page.last };
+    return { sha256, rowKeys: rows.map((r) => r.id!), linearRows: rows, complete: read.last, ...(read.unwindowed ? { unwindowed: true } : {}) };
   }
+  const read = readTrackerPage(args.mode, parsed);
+  if (!read.ok) throw shape(read.reason);
 
   // A page that does not PROVE it is the last one has not proven the container
   // absent — the rule create_idempotency_probe applies to the same Jira search
@@ -678,7 +702,9 @@ async function runDecisionFrontDoor(argv: readonly string[]): Promise<string[]> 
       ? `${rowCount} rows, ${listing.jiraRows!.filter((r) => r.statusCategory === "done").length} closed excluded`
       : `${rowCount} rows, closed rule not applicable (Linear milestones carry no status)${
           possiblyCapped
-            ? `, possibly capped (list_milestones returns at most ${LINEAR_MILESTONE_WINDOW} milestones, so a same-title milestone past the window is unseen)`
+            ? listing.unwindowed
+              ? `, not proven whole (${UNWINDOWED_WHY})`
+              : `, possibly capped (list_milestones returns at most ${LINEAR_MILESTONE_WINDOW} milestones, so a same-title milestone past the window is unseen)`
             : ""
         }`;
 
@@ -723,7 +749,9 @@ async function runDecisionFrontDoor(argv: readonly string[]): Promise<string[]> 
   // operator answers it, after searching the tracker for the title by hand.
   const cappedCreate = possiblyCapped && decision.act === "create";
   const gate = cappedCreate
-    ? `${sentence.gate} The listing holds exactly ${LINEAR_MILESTONE_WINDOW} milestones and may be capped: search project ${args.project} for "${args.title ?? ""}" past the first ${LINEAR_MILESTONE_WINDOW} before approving.`
+    ? listing.unwindowed
+      ? `${sentence.gate} ${UNWINDOWED_REMEDY} Only if that read is not possible, search project ${args.project} for "${args.title ?? ""}" by hand before approving.`
+      : `${sentence.gate} The listing holds exactly ${LINEAR_MILESTONE_WINDOW} milestones and may be capped: search project ${args.project} for "${args.title ?? ""}" past the first ${LINEAR_MILESTONE_WINDOW} before approving.`
     : sentence.gate;
   const forbidden = sentence.forbidden || cappedCreate;
 

@@ -16,7 +16,7 @@
  */
 
 import { join } from "node:path";
-import { readCompleteList, readTrackerPage } from "./tracker_answer";
+import { readCompleteList, readTrackerListing, savedAnswers } from "./tracker_answer";
 import { readWorkspaceBinding } from "./workspace_binding";
 
 export type BugTrackerTypeInput =
@@ -31,7 +31,7 @@ function refuse(verdict: string, remedy: string, context: string): never {
 function unreadable(tracker: string, key: string, name: string, why: string): never {
   return refuse(
     `bug type refused: the saved ${tracker} listing is incomplete or unreadable — ${why}`,
-    `re-fetch the whole listing (Linear: list_issue_labels filtered by name; Jira: the project's issue types) and re-run the check`,
+    `re-fetch the whole listing (Linear: list_issue_labels, or ListIssueLabels on the renamed server, filtered by name; Jira: the project's issue types) and re-run the check`,
     `mode=${tracker.toLowerCase()}, ${key}=${name}, skill=/spec-write`,
   );
 }
@@ -87,17 +87,22 @@ function checkJira(issueType: string, epicKey: string, listing: unknown, declare
 }
 
 function checkLinear(label: string, listing: unknown): string {
-  const read = readTrackerPage("linear", listing, "labels");
+  // One raw answer, or a JSON array of the raw answers in page order (STE-968).
+  const read = readTrackerListing("linear", savedAnswers(listing), "labels");
   if (!read.ok) unreadable("Linear", "linear_bug_label", label, read.reason);
-  const hit = read.page.items.find((l) => eq(l.name, label));
+  const hit = read.items.find((l) => eq(l.name, label));
   // A page that is not proven last says nothing about the labels after it.
-  if (!hit && !read.page.last) unreadable("Linear", "linear_bug_label", label, `its first page has no "${label}" and more pages follow`);
+  if (!hit && !read.last) unreadable("Linear", "linear_bug_label", label, `its first page has no "${label}" and more pages follow`);
   if (!hit) {
     refuse(
       `bug label refused: Linear label "${label}" does not exist`,
       `create the label in Linear, or set linear_bug_label ${LINEAR_HOME} to an existing label`,
       `mode=linear, linear_bug_label=${label}, skill=/spec-write`,
     );
+  }
+  // The renamed tool leaves both dates out unless they are selected, and a label without them may be retired.
+  if (read.renamed && (hit.retiredAt === undefined || hit.archivedAt === undefined)) {
+    unreadable("Linear", "linear_bug_label", label, `the label "${label}" is listed without \`retiredAt\` and \`archivedAt\`, so it may be retired — select both`);
   }
   if (hit.retiredAt || hit.archivedAt) {
     refuse(

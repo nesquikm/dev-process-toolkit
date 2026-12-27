@@ -1250,10 +1250,15 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
   // Base line 89 is the pre-flight "Keep that run's parsed `TestCount`" paragraph, rewritten in place to name the written-tree run. Admitted as these exact bytes only.
   const SHIP_WRITTEN_TREE_LINE_89_TEXT =
     "   **Keep that run's parsed `TestCount`.** It is the measured side of both the CHANGELOG closing line (step 4) and the write-boundary check that grades it — the same run, parsed once. The gate runs a second time only at step 7's \"Grade the written tree\" step, where the written-tree run grades the committed tree (and its count replaces this one's in the closing line when they differ); never re-run the gate merely to re-measure the count, because a re-measure costs the whole ceremony's wall time again to re-derive a number this run already produced.";
+  // Amended by AC-STE-969.11 (M_498ac7; decided by the release orchestrator, 2026-12-26, dpt#217): line 91, permitted by its number until now,
+  // also names the renamed Linear server's listing (AC-STE-969.10). It is admitted by its exact bytes only from here on.
+  const SHIP_LINE_91_TEXT =
+    "4. **Sibling not provably idle**. A plan that declares `spans_repos:` has a copy in each sibling repository it names; refuse unless every declared sibling is provably `idle` — located, a git repository, toolkit-managed, bound to this repository's tracker project, holding the `M<N>` plan and at least one FR bound to it, with no active one in any worktree, local branch or remote-tracking ref. Run `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/sibling_release.ts <projectRoot> <planFile> <milestone> [--partial] [--children <listingFile>]`, `--children` required only in a repository declaring a shared container (`repo_tag`), `<listingFile>` the milestone's children as the tracker returns them (Jira: the milestone Epic's child issues, with fields `summary`, `issuetype`, `labels`, `description`, `creator`, `status` and `parent`, and on v2 `view: \"full\"`; Linear: the project's issues, fetched with `includeArchived: true`, or on the renamed server with `ListIssues` and `archiveMode: \"all\"`, raising `skip` until `page.hasMore` is false (save those pages as they come, with no `requestCursor`); a listing past one page is the JSON array of every page in order, each fetched with the previous page's top-level `cursor` until `hasNextPage` is false (Jira: `nextPageToken` until `isLast`, or — when the Atlassian server answers in its wrapped shape — `issues.pageInfo.endCursor` until `issues.pageInfo.hasNextPage` is false; save each page verbatim either way), each page after the first saved with that cursor as `requestCursor`): exit 1 ⇒ refuse with its stderr verbatim; exit 0 ⇒ its stdout lines are the `Spans:` footer. `--children` is not required for a numeric `M<N>` milestone under a Jira shared binding — it has no Epic, so no child listing — and the front door prints `children=none (no container)` in place of the count.";
   // Lines admitted by their exact bytes only, never by their number. A new entry takes one more ruling and no code change.
   const SHIP_EXACT_LINES: { line: number; text: string; ruling: string }[] = [
     { line: SHIP_DIRTY_TREE_REMEDY_LINE, text: SHIP_DIRTY_TREE_REMEDY_TEXT, ruling: "the orchestrator approved under the owner's delegation, 2026-12-10, dpt#162" },
     { line: 89, text: SHIP_WRITTEN_TREE_LINE_89_TEXT, ruling: "the release orchestrator under the owner's delegation, 2026-12-26, dpt#200" },
+    { line: SHIP_PERMITTED_LINE, text: SHIP_LINE_91_TEXT, ruling: "decided by the release orchestrator, 2026-12-26, dpt#217" },
   ];
   const SHIP_PERMITTED = [SHIP_PERMITTED_LINE, SHIP_EPIC_CLOSE_LINE, ...SHIP_SETTINGS_HOME_LINES, SHIP_TRUNK_OK_GATE_LINE, ...SHIP_EXACT_LINES.map((e) => e.line)];
 
@@ -1443,7 +1448,7 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     if (s.error) return [s.error];
     const out = driftBeyond(before, s.text, SHIP_PERMITTED);
     if (out.length > 0 && out[0]!.startsWith("line count")) return out;
-    // Lines 75 (AC-STE-931.12) and 89 (AC-STE-966.8) are admitted by their exact bytes only, never by their number.
+    // Lines 75 (AC-STE-931.12), 89 (AC-STE-966.8) and 91 (AC-STE-969.11) are admitted by their exact bytes only, never by their number.
     for (const x of SHIP_EXACT_LINES) {
       const was = before.split("\n")[x.line - 1];
       const is = s.text.split("\n")[x.line - 1];
@@ -1615,6 +1620,20 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     expect(w.region, "the region is the paragraph + its blank line").toEqual([SHIP_WRITTEN_TREE_PARAGRAPH, ""]);
     expect(shipAboveBase(now).split("\n")[88], "base line 89 is the STE-966 sentence, exact bytes").toBe(SHIP_WRITTEN_TREE_LINE_89_TEXT);
     expect(shipDrift(then, now)).toEqual([]);
+  });
+
+  test("AC-STE-969.10 — line 91 names the renamed server's `archiveMode` and `skip`, and is admitted by its exact bytes only", () => {
+    const now = readFileSync(join(REPO, SHIP), "utf-8");
+    const then = shipKickoff(SHIP);
+    expect(shipDrift(then, now)).toEqual([]);
+    expect(now.split("\n")[SHIP_PERMITTED_LINE - 1]).toBe(SHIP_LINE_91_TEXT);
+    expect(SHIP_LINE_91_TEXT).toContain('`archiveMode: "all"`');
+    expect(SHIP_LINE_91_TEXT).toContain("`skip`");
+    const edit = (n: number, f: (l: string) => string): string => now.split("\n").map((l, i) => (i === n - 1 ? f(l) : l)).join("\n");
+    // One byte changed, early on the line, inside the new text, or at its end.
+    for (const at of [SHIP_LINE_91_TEXT.indexOf("refuse unless"), SHIP_LINE_91_TEXT.indexOf("archiveMode"), SHIP_LINE_91_TEXT.length - 1]) expect(shipDrift(then, edit(SHIP_PERMITTED_LINE, (l) => `${l.slice(0, at)}\u0000${l.slice(at + 1)}`))).toEqual([`line ${SHIP_PERMITTED_LINE}`]);
+    // An edit to a neighbouring line.
+    for (const n of [SHIP_PERMITTED_LINE - 1, SHIP_PERMITTED_LINE + 1]) expect(shipDrift(then, edit(n, (l) => `${l}x`))).toEqual([`line ${n}`]);
   });
 
   test("NEGATIVE CONTROL — STE-966: the written-tree region and base line 89 admit nothing beyond their exact bytes", () => {

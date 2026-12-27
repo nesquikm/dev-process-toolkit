@@ -996,7 +996,7 @@ describe("AC-STE-865.7 — the hooks.json matcher covers every v1 and v2 direct 
   test("the registered matcher is the one generated from the write list", async () => {
     const m = await hook();
     expect(registered()).toBe(m.TRACKER_WRITE_MATCHER);
-    expect(registered()).toBe(`^mcp__.+__(${[...m.TRACKER_WRITE_TOOLS, ...m.TRACKER_EXECUTE_TOOLS].join("|")})$`);
+    expect(registered()).toBe(`^mcp__.+__(${[...m.TRACKER_WRITE_TOOLS, ...m.TRACKER_EXECUTE_TOOLS].join("|")})$|^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__.+$`);
   });
   for (const server of SERVERS) {
     for (const tool of V2) {

@@ -761,7 +761,7 @@ describe("AC-STE-616.11 — the tracker-write matcher against the classified inv
     expect(classificationErrors({ servers: {} })).toEqual(["the tool inventory is empty — the matcher cannot be graded against it"]);
     expect(classificationErrors({ servers: { atlassian: { tools: [] } } })).toEqual(["the tool inventory is empty — the matcher cannot be graded against it"]);
   });
-  test("the matcher hooks.json registers matches every gated write under two server names per tracker and no read", () => {
+  test("the matcher hooks.json registers matches every gated write under two server names per tracker, no Atlassian read, and every Linear read", () => {
     const matchers = trackerHookMatchers(PLUGIN_ROOT);
     expect(matchers.length, "hooks.json registers the tracker-write hook").toBeGreaterThan(0);
     const inv = readInventory();
@@ -778,7 +778,9 @@ describe("AC-STE-616.11 — the tracker-write matcher against the classified inv
       expect(reads.length, `${server} has reads`).toBeGreaterThan(0);
       for (const s of spellings) {
         for (const t of gated) if (!m(`mcp__${s}__${t}`)) misses.push(`write mcp__${s}__${t} unmatched`);
-        for (const t of reads) if (m(`mcp__${s}__${t}`)) misses.push(`read mcp__${s}__${t} matched`);
+        // Amended by AC-STE-967.16: on a Linear server the hook starts on every tool, reads too; the spawned cases below show it lets each read through.
+        const starts = server === "linear";
+        for (const t of reads) if (m(`mcp__${s}__${t}`) !== starts) misses.push(`read mcp__${s}__${t} ${starts ? "unmatched" : "matched"}`);
       }
     }
     expect(misses).toEqual([]);

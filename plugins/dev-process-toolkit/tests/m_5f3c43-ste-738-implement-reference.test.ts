@@ -20,7 +20,7 @@ import { join } from "node:path";
 // Amended by AC-STE-788.1 (M_870603): line 102's step-11 gate-check line is undone by undoSte788.
 // Amended by AC-STE-878.5 (M_43bc84): line 125's lens-read bullet is undone by undoSte878.
 // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): lines 270 and 282's matrix wording is undone by undoSte884 first.
-import { ADMITTED_INDEXES, LENS_READ_INDEX, LENS_READ_OLD, STEP_11_INDEX, STEP_11_OLD, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, undoSte920, undoSte957, undoSte921, STE_884_PROCEDURE_INDEX, STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD, STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD } from "./_m_5f3c43_ste738_implement_admissions";
+import { ADMITTED_INDEXES, LENS_READ_INDEX, LENS_READ_OLD, STEP_11_INDEX, STEP_11_OLD, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, undoSte920, undoSte957, STE_969_IMPLEMENT_EDITS, undoSte969, undoSte921, STE_884_PROCEDURE_INDEX, STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD, STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD } from "./_m_5f3c43_ste738_implement_admissions";
 import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 // Amended by AC-STE-774.4 (M_4daa6e): line 213 (index 212), Phase 3 step i, carries one exact append — the
@@ -68,7 +68,10 @@ describe("AC-STE-738.4 — /implement SKILL.md is main's bytes", () => {
     // RULING (STE-900, M_41a038, operator 2026-12-01): line 49's trunk-OK wording is undone before everything.
     // Amended by STE-921 (M_c11bba): the commit-message hook check is undone before everything.
     // Amended by AC-STE-929.3 (M_29ab3f): the STE-929 clause sentence (line 282) is undone before everything.
-    const s921 = undoSte921(undoSte929(body).split("\n"));
+    // Amended by AC-STE-969.11 (M_498ac7): lines 51 and 345's renamed Linear tool names are undone before everything.
+    const s969 = undoSte969(undoSte929(body).split("\n"));
+    if ("error" in s969) return `REFUSED: ${s969.error}`;
+    const s921 = undoSte921(s969.lines);
     if ("error" in s921) return `REFUSED: ${s921.error}`;
     // Amended by STE-920 (M_c11bba): the three fix-diff-review insertions are undone before everything.
     const s920 = undoSte920(s921.lines);
@@ -235,6 +238,36 @@ describe("AC-STE-884.4 / AC-STE-884.5 — the matrix-wording admission is exact"
     expect(r).not.toHaveProperty("error");
     const clean = (undoSte884(lines) as { lines: string[] }).lines[STE_884_PROCEDURE_INDEX];
     expect((r as { lines: string[] }).lines[STE_884_PROCEDURE_INDEX]).not.toBe(clean);
+  });
+});
+
+// Amended by AC-STE-969.11 (M_498ac7; decided by the release orchestrator, 2026-12-26, dpt#217). Kills: either line's admission
+// widened to a whole line, or not required byte for byte, exactly once.
+describe("AC-STE-969.11 — lines 51 and 345 admit only their exact renamed Linear tool names", () => {
+  const lines = readFileSync(join(PLUGIN, SKILL_REL), "utf8").split("\n");
+  const at = (index: number, line: string): string[] => lines.map((l, i) => (i === index ? line : l));
+
+  test("the shipped lines undo to the older wording, on those two lines and no other", () => {
+    const r = undoSte969(lines) as { lines: string[] };
+    expect(r).not.toHaveProperty("error");
+    expect(lines.flatMap((l, i) => (l === r.lines[i] ? [] : [i + 1]))).toEqual([51, 345]);
+    for (const e of STE_969_IMPLEMENT_EDITS) expect(r.lines[e.index]).toContain(e.before);
+  });
+
+  test("control: one changed byte, a second copy, or the older wording back again is refused", () => {
+    for (const e of STE_969_IMPLEMENT_EDITS) {
+      const line = lines[e.index]!;
+      const byte = line.indexOf(e.after) + Math.floor(e.after.length / 2);
+      for (const edited of [`${line.slice(0, byte)}\u0000${line.slice(byte + 1)}`, `${line} ${e.after}`, line.replace(e.after, () => e.before)]) expect(undoSte969(at(e.index, edited))).toHaveProperty("error");
+    }
+  });
+
+  test("control: an edit on a neighbouring line, or elsewhere on an admitted line, survives the undo", () => {
+    const clean = (undoSte969(lines) as { lines: string[] }).lines;
+    for (const n of [49, 50, 51, 343, 344, 345]) {
+      const r = undoSte969(at(n, `x${lines[n]}`)) as { lines: string[] };
+      expect(r.lines.flatMap((l, i) => (l === clean[i] ? [] : [i]))).toEqual([n]);
+    }
   });
 });
 

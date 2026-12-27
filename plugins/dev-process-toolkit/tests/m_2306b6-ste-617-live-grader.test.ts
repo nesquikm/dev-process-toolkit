@@ -2193,7 +2193,7 @@ describe("AC.13 — an unreadable registration or inventory is a named abort, ne
 describe("AC.13 — tool registration and classification", () => {
   function hooksWithout(dir: string, tool: string): string {
     const j = JSON.parse(readFileSync(HOOKS_JSON, "utf-8"));
-    for (const e of j.hooks.PreToolUse) if (typeof e.matcher === "string") e.matcher = e.matcher.replace(`${tool}|`, "").replace(`|${tool}`, "");
+    for (const e of j.hooks.PreToolUse) if (typeof e.matcher === "string") e.matcher = e.matcher.replace(`${tool}|`, "").replace(`|${tool}`, "").replace(/\|\^mcp__\.\*\[Ll\].*$/, ""); // STE-967: and the branch that matches every tool of a Linear server
     const p = join(dir, "hooks.json");
     writeFileSync(p, JSON.stringify(j));
     return p;

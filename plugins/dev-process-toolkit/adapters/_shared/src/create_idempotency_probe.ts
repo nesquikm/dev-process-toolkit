@@ -40,7 +40,8 @@
 // worked yesterday.
 
 import { type SiteDeclaration, siteMatches } from "./atlassian_site";
-import { linearTeamKeyOf, readTrackerListing, trackerItemKey } from "./tracker_answer";
+import type { KnownLinearIds, RecordedCall } from "./linear_call";
+import { isLinearUuid, linearClosed, linearTeamKeyOf, readTrackerListing, savedAnswers, trackerItemKey } from "./tracker_answer";
 
 // ---------------------------------------------------------------- the compare
 
@@ -291,6 +292,7 @@ export interface DecisionQuery {
   repoTag?: string;
 }
 
+/** `detail` (STE-968) — why, and what to do; only refusals of the renamed Linear tools' answers carry it. */
 export type CreateDecision =
   | { outcome: "reused"; key: string }
   | { outcome: "create"; reason?: "proven-absent"; capability?: typeof TRACKER_IDEMPOTENCY_UNCERTAIN }
@@ -299,10 +301,11 @@ export type CreateDecision =
       outcome: "refused";
       reason: IdempotencyRefusalReason;
       capability: typeof TRACKER_IDEMPOTENCY_UNCERTAIN;
+      detail?: string;
     };
 
-function refusal(reason: IdempotencyRefusalReason): CreateDecision {
-  return { outcome: "refused", reason, capability: TRACKER_IDEMPOTENCY_UNCERTAIN };
+function refusal(reason: IdempotencyRefusalReason, detail?: string): CreateDecision {
+  return { outcome: "refused", reason, capability: TRACKER_IDEMPOTENCY_UNCERTAIN, ...(detail === undefined ? {} : { detail }) };
 }
 
 /** Does `c` fail a conjunct the query carried? Only carried fields are graded. */
@@ -427,6 +430,10 @@ export const JIRA_QUERY_FIELDS = ["summary", "labels", "issuetype", "parent", "p
 /** The fields a Linear `list_issues` page must carry for `decide` to grade it. */
 export const LINEAR_QUERY_FIELDS = ["title", "labels", "projectMilestone", "project", "team", "statusType"] as const;
 export const LINEAR_QUERY_LIMIT = 250;
+/** STE-968 — the same fields as Linear's renamed `ListIssues` names them; its `id` is a uuid, so the key is selected too. */
+const LIST_ISSUES_SELECT = { identifier: true, title: true, labels: true, project: true, team: true, projectMilestone: true, statusType: true } as const;
+/** The most rows one `ListIssues` page returns. */
+const LIST_ISSUES_LIMIT = 50;
 
 interface QueryArgs {
   root: string;
@@ -436,6 +443,8 @@ interface QueryArgs {
   parentKey?: string;
   milestoneLabel?: string;
   linearMilestone?: string;
+  /** STE-968 — `--linear-project-id <uuid>`: the search is the renamed `ListIssues`, whose view takes the project's uuid. */
+  linearProjectId?: string;
 }
 
 /**
@@ -457,6 +466,7 @@ function parseQueryArgs(argv: readonly string[]): QueryArgs | null {
     else if (flag === "--parent") out.parentKey = value;
     else if (flag === "--milestone-label") out.milestoneLabel = value;
     else if (flag === "--linear-milestone") out.linearMilestone = value;
+    else if (flag === "--linear-project-id" && isLinearUuid(value)) out.linearProjectId = value;
     else return null; // --tag / --repo-tag included: the binding owns the tag.
   }
   if ((out.title === undefined) === (out.titleFile === undefined)) return null; // exactly one
@@ -523,6 +533,7 @@ function commandQuery({ mode, binding }: CommandBinding, args: QueryArgs): Decis
  */
 async function runQueryCommand(args: QueryArgs): Promise<string> {
   const loaded = await loadCommandBinding(args.root, "query");
+  if (args.linearProjectId !== undefined && loaded.mode !== "linear") throw new Error("query: --linear-project-id is for a linear binding only.");
   return JSON.stringify(printedSearch(loaded, args));
 }
 
@@ -535,6 +546,19 @@ function printedSearch(loaded: CommandBinding, args: QueryArgs): Record<string, 
   if (mode === "jira") {
     const jql = buildIdempotencyJql(commandQuery(loaded, args), { excludeEpics: true });
     return { jql, fields: [...JIRA_QUERY_FIELDS] };
+  }
+  // STE-968 — oldest first, so a ticket created while the session pages lands
+  // at the end; closed and archived ones stay in, so nothing shifts the pages.
+  if (args.linearProjectId !== undefined) {
+    return {
+      view: { type: "Project", projectId: args.linearProjectId },
+      archiveMode: "all",
+      orderBy: "createdAt",
+      orderDirection: "ASC",
+      limit: LIST_ISSUES_LIMIT,
+      ...(binding.repoTag ? { filter: { labels: { $any: [binding.repoTag] } } } : {}),
+      select: { ...LIST_ISSUES_SELECT },
+    };
   }
   // Linear: never `query` (full-text widens), never `projectMilestone` (checked
   // client-side by `decide`).
@@ -598,8 +622,12 @@ function parseDecideArgs(argv: readonly string[]): DecideArgs | null {
   return { ...q, pages, ...(transcript ? { transcript } : {}), attempt, ...(bug ? { bug: true } : {}) };
 }
 
-/** A page the decision cannot read. Never "no match". */
-class UnreadablePage extends Error {}
+/** A page the decision cannot read. Never "no match". `detail` is shown to the session (STE-968). */
+class UnreadablePage extends Error {
+  constructor(message: string, readonly detail?: string) {
+    super(message);
+  }
+}
 
 const isObj = (v: unknown): v is Record<string, any> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -645,9 +673,16 @@ function labelList(v: unknown, needed: boolean): string[] | undefined {
 function readPages(
   tracker: "jira" | "linear",
   raw: unknown[],
-): { items: Record<string, unknown>[]; capped: boolean } {
+  savedInShared = false,
+): { items: Record<string, unknown>[]; capped: boolean; renamed?: boolean } {
   const r = readTrackerListing(tracker, raw);
-  if (!r.ok) throw new UnreadablePage(r.reason);
+  if (!r.ok) throw new UnreadablePage(r.reason, r.renamed ? r.reason : undefined);
+  // STE-968 — an empty `ListIssues` answer names no project and no filter, so a file of it could be any search's.
+  if (savedInShared && r.renamed && r.items.length === 0) {
+    const why = "a saved ListIssues answer without a row does not show which project or label it was read for";
+    throw new UnreadablePage(why, `${why} — decide with --from-transcript, which reads the search itself.`);
+  }
+  if (r.renamed) return { items: r.items, capped: !r.last, renamed: true };
   return { items: r.items, capped: !r.last };
 }
 
@@ -685,9 +720,11 @@ function readJiraPages(
 function readLinearPages(
   raw: unknown[],
   q: DecisionQuery,
+  saved: boolean,
 ): { candidates: DecisionCandidate[]; capped: boolean } {
-  const { items, capped } = readPages("linear", raw);
+  const { items, capped, renamed } = readPages("linear", raw, saved && Boolean(q.repoTag));
   const candidates: DecisionCandidate[] = [];
+  let sameTitle: string | null = null;
   for (const issue of items) {
     if (typeof issue.title !== "string") {
       throw new UnreadablePage("a candidate lacks `title`");
@@ -707,26 +744,55 @@ function readLinearPages(
       throw new UnreadablePage(`candidate ${key} carries no team key in its identifier`);
     }
     const labels = labelList(issue.labels, Boolean(q.repoTag));
-    candidates.push({
+    const candidate: DecisionCandidate = {
       key,
       title: issue.title,
       project,
       milestone: milestoneId(issue.projectMilestone),
       ...(labels ? { labels } : {}),
-      ...(issue.statusType === "completed" || issue.statusType === "canceled" ? { closed: true } : {}),
-    });
+      ...(linearClosed({ statusType: issue.statusType, trashed: issue.trashed }) === true ? { closed: true } : {}),
+    };
+    // AC-STE-968.22 — the `ListIssues` search cannot ask for a team by its key, so another team's
+    // ticket is an honest answer to it, and no candidate: `list_issues` with its `team` would not
+    // have returned it. Only a row that says itself that it is another team's, and that meets the
+    // rest of the search, is passed over; any other row is graded below as before. An open one with
+    // the wanted title is refused, unless our own open ticket of that title stands beside it and shows
+    // that the binding's team is right: were the team wrong, it would be this very ticket.
+    if (renamed && q.team !== undefined) {
+      const { team, ...rest } = q;
+      const { key: said, name } = isObj(issue.team) ? issue.team : {};
+      // A binding that spells the team in another case, or by its name, still means this team.
+      const own = [said, name].some((v) => typeof v === "string" && v.toUpperCase() === team.toUpperCase());
+      if (typeof said === "string" && !own && said === linearTeamKeyOf(key) && !violatesQuery(candidate, rest)) {
+        if (candidate.closed !== true && normalizeTitleForCompare(candidate.title) === normalizeTitleForCompare(q.title)) {
+          sameTitle ??= `the open ticket ${key} has the wanted title and belongs to team "${said}", while the binding names team "${team}"`;
+        }
+        continue;
+      }
+    }
+    candidates.push(candidate);
+  }
+  if (sameTitle !== null && !candidates.some((c) => c.closed !== true && normalizeTitleForCompare(c.title) === normalizeTitleForCompare(q.title))) {
+    throw new PageViolatesQuery(sameTitle, `${sameTitle}. Check \`team\` in the binding: if it is wrong, correct it and decide again; if the ticket really is another team's, choose another title.`);
   }
   return { candidates, capped };
 }
 
-/** A named search call whose input is not the printed search. */
-class PageViolatesQuery extends Error {}
+/** A named search call whose input is not the printed search. `detail` is shown to the session (STE-968). */
+class PageViolatesQuery extends Error {
+  constructor(message: string, readonly detail?: string) {
+    super(message);
+  }
+}
 
 /** The search tool a mode's printed query is run with (any MCP server prefix). */
 const SEARCH_TOOL: Record<"jira" | "linear", RegExp> = {
   jira: /^mcp__[^_].*__searchJiraIssuesUsingJql$/,
   linear: /^mcp__[^_].*__list_issues$/,
 };
+/** STE-968 — Linear's renamed search tool. */
+const LIST_ISSUES = /^mcp__[^_].*__ListIssues$/;
+const isListIssues = (name: unknown): name is string => typeof name === "string" && LIST_ISSUES.test(name);
 /** STE-867 — the v2 read tool that runs the operation it names. */
 const EXECUTE_READ = /^mcp__[^_].*__executeRead$/;
 
@@ -753,31 +819,17 @@ function resultText(content: unknown): string {
   throw new UnreadablePage("a tool result with no readable content");
 }
 
-/**
- * STE-704 — read each named search call and its result out of the session
- * transcript (through the ONE transcript reader), in the order given. A call
- * is accepted only when its input equals the printed search exactly — plus the
- * page cursor after the first page, plus `cloudId` and a `full` view on Jira. A
- * narrowed search (an extra `query`, a changed label) is never read as a complete
- * miss. A Jira search through `executeRead` (STE-867) is unwrapped first and held
- * to the same. A Jira page from another site than the binding declares is refused
- * (STE-871).
- */
-async function readTranscriptPages(
-  mode: "jira" | "linear",
-  t: { path: string; ids: string[] },
-  printed: Record<string, unknown>,
-  site: SiteDeclaration,
-  searched: { site?: string | null } = {},
-): Promise<unknown[]> {
-  const { readTranscriptLines } = await import("../../../templates/hooks/_lib/session");
-  const { listingRequestCursor, withoutListingRequestPaging } = await import("./tracker_answer");
-  const { canonicalAtlassianCall } = await import("./atlassian_call");
-  const lines = readTranscriptLines({ transcript_path: t.path } as Parameters<typeof readTranscriptLines>[0]);
-  if (lines === null) throw new UnreadablePage(`transcript ${t.path} is missing or unreadable`);
+type TranscriptCalls = Map<string, { name: unknown; input: unknown }>;
+type TranscriptResults = Map<string, { content: unknown; isError: boolean }>;
 
-  const calls = new Map<string, { name: unknown; input: unknown }>();
-  const results = new Map<string, { content: unknown; isError: boolean }>();
+/** Every tool call and tool result of the session transcript, through the ONE transcript reader. */
+async function readTranscriptCalls(path: string): Promise<{ calls: TranscriptCalls; results: TranscriptResults }> {
+  const { readTranscriptLines } = await import("../../../templates/hooks/_lib/session");
+  const lines = readTranscriptLines({ transcript_path: path } as Parameters<typeof readTranscriptLines>[0]);
+  if (lines === null) throw new UnreadablePage(`transcript ${path} is missing or unreadable`);
+
+  const calls: TranscriptCalls = new Map();
+  const results: TranscriptResults = new Map();
   for (const line of lines) {
     if (line.trim() === "") continue;
     let rec: unknown;
@@ -796,9 +848,153 @@ async function readTranscriptPages(
       }
     }
   }
+  return { calls, results };
+}
 
+/** The result of call `id` as JSON, or the reason it cannot be read. */
+function resultJson(results: TranscriptResults, id: string): unknown {
+  const result = results.get(id);
+  if (!result) throw new UnreadablePage(`tool call ${id} has no result in the transcript`);
+  if (result.isError) throw new UnreadablePage(`tool call ${id} answered with an error`);
+  try {
+    return JSON.parse(resultText(result.content));
+  } catch (e) {
+    if (e instanceof UnreadablePage) throw e;
+    throw new UnreadablePage(`tool call ${id}: the result is not JSON`);
+  }
+}
+
+/** STE-968 — the transcript's finished calls, as `KnownLinearIds` reads them. */
+function recordedCalls({ calls, results }: { calls: TranscriptCalls; results: TranscriptResults }): RecordedCall[] {
+  return [...results].flatMap(([id, r]) => {
+    const call = calls.get(id);
+    if (!call) return [];
+    let answer: unknown;
+    try {
+      answer = JSON.parse(resultText(r.content));
+    } catch {
+      answer = undefined;
+    }
+    return [{ ...call, answer, isError: r.isError }];
+  });
+}
+
+/** The input keys of `ListIssueLabels` that do not narrow which labels of the name it returns. */
+const LABEL_READ_KEYS: readonly string[] = ["name", "view", "archiveMode", "limit", "skip", "orderBy", "select", "includeGroups"];
+
+/**
+ * STE-968 AC.21 — the search's label filter compares case and finds nothing for
+ * another spelling, without an error. So the tag's own label, as the bound team
+ * sees it, must be on record. Returns a line naming a second spelling, if any.
+ */
+async function checkTagLabel(recorded: readonly RecordedCall[], known: KnownLinearIds, server: string, binding: CommandBinding["binding"]): Promise<string | null> {
+  const { mcpName } = await import("./linear_call");
+  const tag = binding.repoTag!;
+  const team = binding.team ?? "";
+  const wanted = { name: tag, view: { type: "Team", team: { key: team } }, archiveMode: "all" };
+  const refuse = (why: string): never => {
+    throw new PageViolatesQuery(why, `${why}. Call ListIssueLabels with ${JSON.stringify(wanted)} on the server of the search, read every page, then decide again.`);
+  };
+  const boundTeam = (v: unknown): boolean => {
+    if (!isObj(v)) return false;
+    const key = typeof v.id === "string" ? known.get("team", v.id)?.key : v.key;
+    return typeof key === "string" && team !== "" && key.toUpperCase() === team.toUpperCase();
+  };
+  // Every answered read that may show this tag's label to the bound team; only another name or another team rules it out.
+  const near = recorded.filter((c) => {
+    const at = mcpName(c.name);
+    if (c.isError || at?.tool !== "ListIssueLabels" || at.server !== server) return false;
+    const { name, view } = isObj(c.input) ? c.input : {};
+    if (typeof name === "string" && name.toLowerCase() !== tag.toLowerCase()) return false;
+    if (!isObj(view) || view.type !== "Team" || !isObj(view.team) || boundTeam(view.team)) return true;
+    return typeof (typeof view.team.id === "string" ? known.get("team", view.team.id)?.key : view.team.key) !== "string";
+  });
+  const reads = near.filter((c) => {
+    if (!isObj(c.input)) return false;
+    const { name, view, archiveMode } = c.input;
+    return (
+      name === tag &&
+      archiveMode === "all" &&
+      isObj(view) && view.type === "Team" && boundTeam(view.team) &&
+      view.includeWorkspaceLabels !== false && view.includeInheritedLabels !== false &&
+      Object.keys(c.input).every((k) => LABEL_READ_KEYS.includes(k))
+    );
+  });
+  if (reads.length === 0) refuse(`the search filters on the label "${tag}", and no recorded ListIssueLabels answer shows how that label is spelled`);
+  if (near[near.length - 1] !== reads[reads.length - 1]) refuse(`the newest recorded ListIssueLabels answer for "${tag}" shows only part of what the label is, so the older one is out of date`);
+  // The newest reading: from its first page on.
+  let start = reads.length - 1;
+  while (start > 0 && isObj(reads[start]!.input) && (reads[start]!.input as Record<string, unknown>).skip) start--;
+  const listing = readTrackerListing("linear", reads.slice(start).map((c) => c.answer), "labels");
+  if (!listing.ok) return refuse(`the recorded ListIssueLabels answer for "${tag}" cannot be used: ${listing.reason}`);
+  if (!listing.last) refuse(`the recorded ListIssueLabels answer for "${tag}" is not complete`);
+  // The read asked for one name, so a row that shows none, or another one, does not say what the label is called.
+  if (listing.items.some((l) => typeof l.name !== "string" || l.name.toLowerCase() !== tag.toLowerCase())) refuse(`the recorded ListIssueLabels answer for "${tag}" holds a label without that \`name\``);
+  const same = listing.items;
+  if (same.some((l) => typeof l.isGroup !== "boolean")) refuse(`the recorded ListIssueLabels answer for "${tag}" does not say whether the label is a group (\`isGroup\`)`);
+  const labels = same.filter((l) => l.isGroup === false).map((l) => String(l.name));
+  const others = [...new Set(labels.filter((n) => n !== tag))].map((n) => JSON.stringify(n)).join(", ");
+  if (labels.includes(tag)) return others === "" ? null : `note: beside the label ${JSON.stringify(tag)} there is also ${others}; tickets that carry only that one are not found.`;
+  if (others !== "") {
+    const why = `the binding's repo_tag is ${JSON.stringify(tag)}, but the label in Linear is spelled ${others}, so the search finds none of its tickets`;
+    throw new PageViolatesQuery(why, `${why}. Correct repo_tag in the binding to the label's spelling, or have a person rename the label in Linear; then search and decide again.`);
+  }
+  return null; // no such label: no ticket can carry it
+}
+
+/** STE-968 — the renamed search was run on the bound project: its id is shown by a recorded answer of the same server, and by one project only. */
+function checkSearchedProject(known: KnownLinearIds, projectId: string, project: string): void {
+  const read = `Read it with RetrieveEntities ({"entities":[{"type":"Project","id":"${projectId}"}]}) on the server of the search, then decide again.`;
+  const name = known.get("project", projectId)?.name;
+  if (name === undefined) {
+    const why = `no recorded answer shows which project ${projectId} is`;
+    throw new PageViolatesQuery(why, `${why}. ${read}`);
+  }
+  if (name !== project) {
+    const why = `the search ran on project "${name}", not on the bound project "${project}"`;
+    throw new PageViolatesQuery(why, `${why}. Search the bound project, then decide again.`);
+  }
+  if (known.named("project", project).length > 1) {
+    const why = `more than one project is named "${project}", so its name does not show which one is bound`;
+    throw new PageViolatesQuery(why, `${why}. Have a person rename one of them in Linear, then read and decide again in a new session.`);
+  }
+}
+
+/** The searches `--from-transcript` names: their raw answers, and a line to print beside the decision. */
+interface TranscriptSearch {
+  pages: unknown[];
+  note: string | null;
+}
+
+/**
+ * STE-704 — read each named search call and its result out of the session
+ * transcript, in the order given. A call
+ * is accepted only when its input equals the printed search exactly — plus the
+ * page cursor after the first page, plus `cloudId` and a `full` view on Jira. A
+ * narrowed search (an extra `query`, a changed label) is never read as a complete
+ * miss. A Jira search through `executeRead` (STE-867) is unwrapped first and held
+ * to the same. A Jira page from another site than the binding declares is refused
+ * (STE-871). Linear's renamed `ListIssues` (STE-968) is held to its own printed
+ * search, `skip` apart: its answers carry their own offsets.
+ */
+async function readTranscriptPages(
+  loaded: CommandBinding,
+  args: DecideArgs,
+  searched: { site?: string | null } = {},
+): Promise<TranscriptSearch> {
+  const { mode, binding: site } = loaded;
+  const { listingRequestCursor, withoutListingRequestPaging } = await import("./tracker_answer");
+  const { canonicalAtlassianCall } = await import("./atlassian_call");
+  const t = args.transcript!;
+  const transcript = await readTranscriptCalls(t.path);
+  const { calls, results } = transcript;
+  if (mode === "linear" && t.ids.some((id) => args.linearProjectId !== undefined || isListIssues(calls.get(id)?.name))) {
+    return readListIssues(loaded, args, transcript);
+  }
+
+  const printed = printedSearch(loaded, args);
   const expected = canonical(printed);
-  return t.ids.map((id, n) => {
+  const pages = t.ids.map((id, n) => {
     const call = calls.get(id);
     if (!call) throw new UnreadablePage(`no tool call ${id} in the transcript`);
     let { name, input: request } = call;
@@ -837,29 +1033,56 @@ async function readTranscriptPages(
     if (canonical(input) !== expected) {
       throw new PageViolatesQuery(`tool call ${id} did not run the printed search`);
     }
-    const result = results.get(id);
-    if (!result) throw new UnreadablePage(`tool call ${id} has no result in the transcript`);
-    if (result.isError) throw new UnreadablePage(`tool call ${id} answered with an error`);
-    let page: unknown;
-    try {
-      page = JSON.parse(resultText(result.content));
-    } catch (e) {
-      if (e instanceof UnreadablePage) throw e;
-      throw new UnreadablePage(`tool call ${id}: the result is not JSON`);
-    }
+    const page = resultJson(results, id);
     return n > 0 && isObj(page) && cursor !== null ? { ...page, requestCursor: cursor } : page;
   });
+  return { pages, note: null };
 }
 
-/** The saved-page form of `decide`: each file is one page, verbatim. */
-async function readPageFiles(paths: readonly string[]): Promise<unknown[]> {
+/** STE-968 — the named `ListIssues` calls: the printed search each, on one server, the bound project and a known spelling of the tag. */
+async function readListIssues(loaded: CommandBinding, args: DecideArgs, transcript: { calls: TranscriptCalls; results: TranscriptResults }): Promise<TranscriptSearch> {
+  const { KnownLinearIds, mcpName } = await import("./linear_call");
+  const { binding } = loaded;
+  let server: string | null = null;
+  let projectId = args.linearProjectId;
+  const pages = args.transcript!.ids.map((id) => {
+    const call = transcript.calls.get(id);
+    if (!call) throw new UnreadablePage(`no tool call ${id} in the transcript`, `there is no tool call ${id} in the transcript.`);
+    if (!isListIssues(call.name)) {
+      throw new UnreadablePage(`tool call ${id} is not the ListIssues search`, `tool call ${id} is not a ListIssues call — name only the calls that ran the printed search.`);
+    }
+    const at = mcpName(call.name)!.server;
+    server ??= at;
+    if (server !== at) throw new PageViolatesQuery("two servers", `tool call ${id} ran on another server than the first page — read every page on one server.`);
+    const { skip: _skip, ...input } = isObj(call.input) ? call.input : {};
+    if (projectId === undefined && isObj(input.view) && isLinearUuid(input.view.projectId)) projectId = input.view.projectId;
+    if (projectId === undefined || canonical(input) !== canonical(printedSearch(loaded, { ...args, linearProjectId: projectId }))) {
+      const why = `tool call ${id} did not run the printed search`;
+      throw new PageViolatesQuery(why, `${why}. Run \`query … --linear-project-id <uuid>\`, call ListIssues with exactly what it prints (only \`skip\` may be added, for a later page), then decide again.`);
+    }
+    return resultJson(transcript.results, id);
+  });
+  const recorded = recordedCalls(transcript);
+  const known = new KnownLinearIds(recorded, server!);
+  checkSearchedProject(known, projectId!, binding.project);
+  return { pages, note: binding.repoTag ? await checkTagLabel(recorded, known, server!, binding) : null };
+}
+
+/** The saved-page form of `decide`: each file is one page, verbatim; a Linear file may hold an array of them (STE-968). */
+async function readPageFiles(mode: "jira" | "linear", paths: readonly string[]): Promise<unknown[]> {
   const { readFileSync } = await import("node:fs");
-  return paths.map((p) => {
+  return paths.flatMap((p) => {
+    let parsed: unknown;
     try {
-      return JSON.parse(readFileSync(p, "utf-8")) as unknown;
+      parsed = JSON.parse(readFileSync(p, "utf-8"));
     } catch (e) {
       throw new UnreadablePage(`page ${p}: ${e instanceof Error ? e.message : String(e)}`);
     }
+    if (mode === "jira") return [parsed];
+    const answers = savedAnswers(parsed);
+    // Left out in silence, it would hide that a page was never saved.
+    if (answers.length === 0) throw new UnreadablePage(`page ${p}: an empty array holds no answer`);
+    return answers;
   });
 }
 
@@ -902,17 +1125,18 @@ async function runDecideCommand(args: DecideArgs): Promise<string> {
 
   let decision: CreateDecision;
   const searched: { site?: string | null } = {};
+  let note: string | null = null;
   try {
     // Both sources yield the same raw pages; the chain / cap / match logic
     // below never knows which one it read.
-    const raw = args.transcript
-      ? await readTranscriptPages(mode, args.transcript, printedSearch(loaded, args), binding, searched)
-      : await readPageFiles(args.pages);
-    const page = mode === "jira" ? readJiraPages(raw, query) : readLinearPages(raw, query);
+    let raw: unknown[];
+    if (args.transcript) ({ pages: raw, note } = await readTranscriptPages(loaded, args, searched));
+    else raw = await readPageFiles(mode, args.pages);
+    const page = mode === "jira" ? readJiraPages(raw, query) : readLinearPages(raw, query, !args.transcript);
     decision = decideCreate(query, page, args.attempt);
   } catch (e) {
-    if (e instanceof PageViolatesQuery) decision = refusal("page-violates-query");
-    else if (e instanceof UnreadablePage) decision = refusal("page-unreadable");
+    if (e instanceof PageViolatesQuery) decision = refusal("page-violates-query", e.detail);
+    else if (e instanceof UnreadablePage) decision = refusal("page-unreadable", e.detail);
     else throw e;
   }
 
@@ -926,6 +1150,7 @@ async function runDecideCommand(args: DecideArgs): Promise<string> {
       ? { ...decision, createPayload: buildCreatePayload(mode, args, binding, bugType) }
       : decision;
   const lines = [JSON.stringify(out)];
+  if (note !== null) lines.push(note);
   // STE-604 §4 — a shared repository records what it decided; an undeclared
   // one writes nothing at all.
   if (binding.shared && (out.outcome === "create" || out.outcome === "reused")) {
@@ -1012,7 +1237,7 @@ if (import.meta.main) {
   }
   console.error(
     "usage: bun create_idempotency_probe.ts normalize <title>\n" +
-      "       bun create_idempotency_probe.ts query <projectRoot> (--title <t> | --title-file <path>) [--parent <EpicKey> | --milestone-label <label> | --linear-milestone <id>]\n" +
+      "       bun create_idempotency_probe.ts query <projectRoot> (--title <t> | --title-file <path>) [--parent <EpicKey> | --milestone-label <label> | --linear-milestone <id>] [--linear-project-id <uuid>]\n" +
       "       bun create_idempotency_probe.ts decide <projectRoot> <page.json>... (--title <t> | --title-file <path>) [container] --attempt <fast|retry-1|retry-2|retry-3> [--bug]\n" +
       "       bun create_idempotency_probe.ts decide <projectRoot> --from-transcript <transcript.jsonl> <tool_use_id>... (--title <t> | --title-file <path>) [container] --attempt <a> [--bug]\n" +
       "       bun create_idempotency_probe.ts jql <projectKey> <title> [parentKey] [repoTag]",

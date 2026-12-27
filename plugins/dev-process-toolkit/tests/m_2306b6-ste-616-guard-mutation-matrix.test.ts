@@ -52,6 +52,10 @@ const CONCURRENCY = 4;
 const H = "templates/hooks/_lib/hooks/pre-tracker-write-gate.ts";
 const S = "adapters/_shared/src";
 
+// Amended by AC-STE-967.16: the matcher has a second branch, every tool of a Linear server, so row (j) narrows both.
+const LINEAR_BRANCH = "|^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__.+$";
+const GATE_MATCHER = readFileSync(join(PLUGIN_ROOT, "hooks/hooks.json"), "utf-8").split("\n").find((l) => l.includes('"matcher": "^mcp__.+__(') && l.includes(LINEAR_BRANCH)) ?? "the gate's matcher line is ABSENT";
+
 type Pair = [string, Tracker];
 const both = (id: string): Pair[] => [
   [id, "jira"],
@@ -81,7 +85,7 @@ export const ROWS: MatrixRow[] = [
   { row: "g", guard: "the orphan listing drops its tag scope", file: `${S}/container_ownership.ts`, find: "const cls = classifyTicket(t, binding);", replace: "const cls = classifyTicket(t, { ...binding, shared: false });", pairs: both("S4"), signature: /class of the sibling's tagged ticket/, clauses: ["AC.7"] },
   { row: "h", guard: "the untagged-ticket detector treats a missing tag as present", file: `${S}/container_ownership.ts`, find: '? "sibling" : "unowned";', replace: '? "sibling" : "ours";', pairs: [...both("S4"), ...both("S13")], signature: /untagged ticket/, clauses: ["AC.7", "AC.17"] },
   { row: "i", guard: "readWorkspaceBinding drops repoTag", file: `${S}/workspace_binding.ts`, find: "  return { ...result, shared: result.repoTag !== undefined };", replace: "  delete result.repoTag;\n  return { ...result, shared: result.repoTag !== undefined };", pairs: both("S7"), signature: /a create with no receipt: expected the hook to block/, clauses: ["AC.9"] },
-  { row: "j", guard: "the hook matcher names one MCP server only", file: "hooks/hooks.json", find: '"matcher": "^mcp__.+__(', replace: '"matcher": "^mcp__(atlassian|linear)__(', pairs: both("S7"), signature: /no registered matcher matched/, clauses: ["AC.11"] },
+  { row: "j", guard: "the hook matcher names one MCP server only", file: "hooks/hooks.json", find: GATE_MATCHER, replace: GATE_MATCHER.replace("^mcp__.+__(", "^mcp__(atlassian|linear)__(").replace(LINEAR_BRANCH, "|^mcp__linear__.+$"), pairs: both("S7"), signature: /no registered matcher matched/, clauses: ["AC.11"] },
   { row: "l", guard: "the commit and PR hooks accept the session's own repository's evidence for a write into its sibling", file: `${S}/gate_receipt.ts`, find: "      : where.roots,", replace: "      : (own === null ? where.roots : [own]),", pairs: both("S12"), signature: /with only A's evidence must be refused/, clauses: ["AC.13"] },
   { row: "m", guard: "the sibling ship gate reads a busy sibling as idle", file: `${S}/sibling_release.ts`, find: 'const held = siblings.filter((s) => s.state !== "idle");', replace: 'const held = siblings.filter((s) => s.state !== "idle" && s.state !== "busy");', pairs: both("S5"), signature: /must be held/, clauses: ["AC.8"] },
   { row: "n", guard: "the repoint front door skips its old-container active-plan check", file: `${S}/repoint_tracker_binding.ts`, find: "else results.push(await decideRow7(args, containers.value));", replace: 'else results.push(row(7, "PASS", "old-container check skipped"));', pairs: both("S8"), signature: /active plan in its old container/, clauses: ["AC.12"] },
