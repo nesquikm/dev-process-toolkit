@@ -62,7 +62,7 @@ import { join, resolve } from "node:path";
 import { adoptOrMintMilestoneId, type MilestoneMinter } from "./adopt_or_mint_milestone_id";
 import { checkVersionFloor, nfr10Message, runningDptVersion } from "./dpt_version";
 import { mergeMilestoneLabel } from "./attach_project_milestone";
-import { LINEAR_MILESTONE_WINDOW, readTrackerListing, readTrackerPage } from "./tracker_answer";
+import { LINEAR_MILESTONE_WINDOW, readTrackerListing, readTrackerPage, savedAnswers } from "./tracker_answer";
 import { announceReceipt, oneLine, printable, writeReceipt } from "./tracker_receipts";
 import { readWorkspaceBinding } from "./workspace_binding";
 import { verifySpan } from "./spans_repos";
@@ -565,7 +565,7 @@ export function readListingFile(args: Pick<FrontDoorArgs, "mode" | "project" | "
   // (`tracker_answer.ts`): an answer in no observed shape is not a listing.
   if (args.mode === "linear") {
     // One raw answer, or a JSON array of the raw answers in page order (STE-968).
-    const read = readTrackerListing("linear", Array.isArray(parsed) ? parsed : [parsed], "milestones");
+    const read = readTrackerListing("linear", savedAnswers(parsed), "milestones");
     if (!read.ok) throw shape(read.reason);
     // The renamed read says itself that more follow, so there is nothing to ask the operator: read on.
     if (read.renamed && !read.last && !read.unwindowed) {

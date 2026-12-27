@@ -5,9 +5,10 @@
 // refusal has its accepted twin beside it.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkBugTrackerType } from "../adapters/_shared/src/bug_tracker_type";
+import { renderSettingsPointer } from "../adapters/_shared/src/project_settings";
 import { readListingFile } from "../adapters/_shared/src/resolve_milestone_identity";
 import { gradeChildren } from "../adapters/_shared/src/sibling_release";
 import { decideTicketOwnership, missingOwnershipFields } from "../adapters/_shared/src/ticket_ownership";
@@ -89,6 +90,86 @@ describe("AC-STE-968.6 — pages in order", () => {
     // The first page already says that nothing follows, so the second is no page of it.
     expect(read(issues(0, [issueRow(1)], false), issues(1, [issueRow(2)], false))).toContain("does not say more pages follow");
     expect(read(p1, { issues: [{ id: "STE-9", title: "x" }], hasNextPage: false })).toContain("another generation");
+  });
+});
+
+/** A repository that shares nothing: its binding names no `repo_tag`. */
+const plainRepo = (binding: string): string => {
+  const root = mkdtempSync(join(fx.scratch, "plain-"));
+  mkdirSync(join(root, "specs"));
+  writeFileSync(join(root, "CLAUDE.md"), `# Plain\n\n## Project Settings\n\n${renderSettingsPointer("3.0.0")}`);
+  writeFileSync(join(root, "specs", "settings.yaml"), `schema_version: 1\nmin_dpt_version: 3.0.0\ntask_tracking:\n${binding}`);
+  return root;
+};
+const plainLinear = (): string => plainRepo(`  mode: linear\n  linear:\n    team: ${LINEAR_TEAM}\n    project: ${LINEAR_PROJECT}\n`);
+
+/** What `decide` prints for saved files, each holding `contents[n]`. */
+const decideSaved = (s: RenamedSession, title: string, contents: unknown[], root = s.root): Obj => {
+  const r = s.run("create_idempotency_probe.ts", ["decide", root, ...contents.map((c) => s.file(c)), "--title", title, "--attempt", "fast"]);
+  const line = r.stdout.split("\n").find((l) => l.startsWith("{"));
+  if (!line) throw new Error(`decide printed no decision (exit ${r.code}): ${r.stderr}`);
+  return JSON.parse(line);
+};
+
+describe("AC-STE-968.6 — decide reads a saved array of answers as the milestone door does", () => {
+  const T = "Saved in one file";
+  const saved = () => {
+    const tracker = new RenamedLinear();
+    for (let n = 1; n <= 5; n++) tracker.addIssue(`Ticket ${n}`);
+    const s = newSession(tracker);
+    const search = s.printed(T);
+    const page = (skip: number, over: Obj = {}): Obj => tracker.answer("ListIssues", { ...search, limit: 2, skip, ...over });
+    return { s, page, whole: tracker.answer("ListIssues", search), pages: [page(0), page(2), page(4)] };
+  };
+
+  test("an array decides as the same pages in files of their own", () => {
+    const { s, whole, pages } = saved();
+    const [p1, p2, p3] = pages;
+    const outcome = (...contents: unknown[]): string => decideSaved(s, T, contents).outcome;
+    expect({ raw: outcome(whole), one: outcome([whole]), array: outcome(pages), files: outcome(p1, p2, p3), both: outcome([p1, p2], p3) }).toEqual({ raw: "create", one: "create", array: "create", files: "create", both: "create" });
+    // The wanted title stands on the last page only.
+    expect(decideSaved(s, "Ticket 5", [pages])).toMatchObject({ outcome: "reused", key: `${LINEAR_TEAM}-105` });
+  });
+
+  test("an array proves no more than its pages do", () => {
+    const { s, page, whole, pages } = saved();
+    const [p1, p2, p3] = pages;
+    const { page: _, ...incomplete } = p2!;
+    const bad: Record<string, unknown[]> = {
+      empty: [[]],
+      "empty beside a whole one": [[], whole],
+      nested: [[pages]],
+      "nested beside a whole one": [[whole, []]],
+      "no object": [[p1, null, p3]],
+      "no paging": [[p1, incomplete, p3]],
+      SearchEntities: [[{ results: [] }]],
+      skipped: [[p1, p3]],
+      headless: [[p2, p3]],
+      repeated: [[p1, p1, p2, p3]],
+      reordered: [[p2, p1, p3]],
+      "no last page": [[p1, p2]],
+      "a filter of another search": [[p1, page(2, { filter: { labels: { $any: [TAG_A, "Bug"] } } }), p3]],
+      "a page read without the filter": [[p1, p2, page(4, { filter: undefined })]],
+    };
+    const outcomes = Object.fromEntries(Object.entries(bad).map(([name, contents]) => [name, decideSaved(s, T, contents).outcome]));
+    expect(outcomes).toEqual(Object.fromEntries(Object.keys(bad).map((name) => [name, "refused"])));
+  });
+
+  test("a page of another search is named as that; without a filter there is none to compare", () => {
+    const filtered = (f: unknown, p: Obj): Obj => ({ generatedFilter: f, ...p });
+    const read = (...pages: Obj[]): string => why(readTrackerListing("linear", pages));
+    const [p1, p2] = [issues(0, [issueRow(1)], true), issues(1, [issueRow(2)], false)];
+    expect(read(filtered("a", p1), filtered("a", p2))).toBe("accepted");
+    expect(read(p1, p2)).toBe("accepted");
+    for (const [a, b] of [[filtered("a", p1), filtered("b", p2)], [filtered("a", p1), p2], [p1, filtered("b", p2)]]) expect(read(a!, b!)).toContain("another search");
+  });
+
+  test("a Jira file still holds one page", () => {
+    const root = plainRepo("  mode: jira\n  jira:\n    project: GK\n");
+    const s = newSession();
+    const page = { issues: [], isLast: true };
+    expect(decideSaved(s, T, [page], root).outcome).toBe("create");
+    for (const contents of [[[page]], [[]]]) expect(decideSaved(s, T, contents, root)).toMatchObject({ outcome: "refused", reason: "page-unreadable" });
   });
 });
 
@@ -321,6 +402,13 @@ describe("AC-STE-968.11 — decide reads the printed search, and no other", () =
       expect(s.decide(T, s.search(T, { over })).out).toMatchObject({ outcome: "refused", reason: "page-violates-query" });
     });
   }
+  test("a named call whose tool name is no text is not the search", () => {
+    const s = ready();
+    s.log.toolUse({ toString: 1 } as unknown as string, {});
+    const lines = readFileSync(s.log.file, "utf-8").trimEnd().split("\n");
+    const id = JSON.parse(lines[lines.length - 1]!).message.content[0].id;
+    for (const ids of [[id], [...s.search(T), id]]) expect(s.decide(T, ids).out).toMatchObject({ outcome: "refused", reason: "page-unreadable" });
+  });
   test("the project id must be shown to be the bound project's, and only one may carry its name", () => {
     const unread = newSession();
     unread.tagLabel();
@@ -451,6 +539,13 @@ describe("AC-STE-968.12 and .13 — saved files, and SearchEntities", () => {
     expect(empty.stdout).not.toContain('"outcome":"create"');
     tracker.addIssue("Another");
     expect(fromFile(s, tracker.answer("ListIssues", search)).stdout).toContain('"outcome":"create"');
+  });
+  test("without a `repo_tag` an empty saved listing is accepted, as an empty old page is", () => {
+    const root = plainLinear();
+    const s = newSession();
+    const empty = issues(0, [], false);
+    for (const content of [empty, [empty], { issues: [], hasNextPage: false }]) expect(decideSaved(s, T, [content], root).outcome).toBe("create");
+    for (const content of [empty, [empty]]) expect(decideSaved(s, T, [content])).toMatchObject({ outcome: "refused", detail: expect.stringContaining("--from-transcript") });
   });
   test("SearchEntities proves nothing, and the message names ListIssues", () => {
     const r = fromFile(newSession(), { results: [{ id: PROJECT_ID, type: "Project", name: LINEAR_PROJECT }] });
@@ -671,6 +766,14 @@ describe("AC-STE-968.16 — the re-list's age and place", () => {
     expect(create((s) => s.milestones({ at: at(100) })).gate?.code).toBe(0);
     expect(create((s) => s.milestones({ at: at(130) })).gate?.code).toBe(2);
     expect(create(() => {}).gate?.code).toBe(2);
+  });
+  test("a re-list whose `offset` is no number does not count, and is refused as one that was not made", () => {
+    const relist = (offset: unknown) => (s: RenamedSession): void => {
+      const input = { entities: [{ type: "Project", id: PROJECT_ID }], selectByType: { Project: { name: true, milestones: { offset, limit: 100, select: { name: true } } } } };
+      s.read("RetrieveEntities", input, { answer: milestones(0, [], 0) });
+    };
+    for (const offset of [{ toString: 1 }, [0], {}, true]) expect({ offset, said: create(relist(offset)).gate?.stderr }).toEqual({ offset, said: expect.stringContaining("no later, complete listing") });
+    expect(create(relist(0)).gate?.code).toBe(0);
   });
   test("a page chain counts from its first page to its last; half of one does not", () => {
     const tracker = new RenamedLinear();

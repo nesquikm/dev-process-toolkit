@@ -41,7 +41,7 @@
 
 import { type SiteDeclaration, siteMatches } from "./atlassian_site";
 import type { KnownLinearIds, RecordedCall } from "./linear_call";
-import { isLinearUuid, linearClosed, linearTeamKeyOf, readTrackerListing, trackerItemKey } from "./tracker_answer";
+import { isLinearUuid, linearClosed, linearTeamKeyOf, readTrackerListing, savedAnswers, trackerItemKey } from "./tracker_answer";
 
 // ---------------------------------------------------------------- the compare
 
@@ -792,6 +792,7 @@ const SEARCH_TOOL: Record<"jira" | "linear", RegExp> = {
 };
 /** STE-968 — Linear's renamed search tool. */
 const LIST_ISSUES = /^mcp__[^_].*__ListIssues$/;
+const isListIssues = (name: unknown): name is string => typeof name === "string" && LIST_ISSUES.test(name);
 /** STE-867 — the v2 read tool that runs the operation it names. */
 const EXECUTE_READ = /^mcp__[^_].*__executeRead$/;
 
@@ -987,7 +988,7 @@ async function readTranscriptPages(
   const t = args.transcript!;
   const transcript = await readTranscriptCalls(t.path);
   const { calls, results } = transcript;
-  if (mode === "linear" && t.ids.some((id) => args.linearProjectId !== undefined || LIST_ISSUES.test(String(calls.get(id)?.name)))) {
+  if (mode === "linear" && t.ids.some((id) => args.linearProjectId !== undefined || isListIssues(calls.get(id)?.name))) {
     return readListIssues(loaded, args, transcript);
   }
 
@@ -1047,7 +1048,7 @@ async function readListIssues(loaded: CommandBinding, args: DecideArgs, transcri
   const pages = args.transcript!.ids.map((id) => {
     const call = transcript.calls.get(id);
     if (!call) throw new UnreadablePage(`no tool call ${id} in the transcript`, `there is no tool call ${id} in the transcript.`);
-    if (typeof call.name !== "string" || !LIST_ISSUES.test(call.name)) {
+    if (!isListIssues(call.name)) {
       throw new UnreadablePage(`tool call ${id} is not the ListIssues search`, `tool call ${id} is not a ListIssues call — name only the calls that ran the printed search.`);
     }
     const at = mcpName(call.name)!.server;
@@ -1067,15 +1068,21 @@ async function readListIssues(loaded: CommandBinding, args: DecideArgs, transcri
   return { pages, note: binding.repoTag ? await checkTagLabel(recorded, known, server!, binding) : null };
 }
 
-/** The saved-page form of `decide`: each file is one page, verbatim. */
-async function readPageFiles(paths: readonly string[]): Promise<unknown[]> {
+/** The saved-page form of `decide`: each file is one page, verbatim; a Linear file may hold an array of them (STE-968). */
+async function readPageFiles(mode: "jira" | "linear", paths: readonly string[]): Promise<unknown[]> {
   const { readFileSync } = await import("node:fs");
-  return paths.map((p) => {
+  return paths.flatMap((p) => {
+    let parsed: unknown;
     try {
-      return JSON.parse(readFileSync(p, "utf-8")) as unknown;
+      parsed = JSON.parse(readFileSync(p, "utf-8"));
     } catch (e) {
       throw new UnreadablePage(`page ${p}: ${e instanceof Error ? e.message : String(e)}`);
     }
+    if (mode === "jira") return [parsed];
+    const answers = savedAnswers(parsed);
+    // Left out in silence, it would hide that a page was never saved.
+    if (answers.length === 0) throw new UnreadablePage(`page ${p}: an empty array holds no answer`);
+    return answers;
   });
 }
 
@@ -1124,7 +1131,7 @@ async function runDecideCommand(args: DecideArgs): Promise<string> {
     // below never knows which one it read.
     let raw: unknown[];
     if (args.transcript) ({ pages: raw, note } = await readTranscriptPages(loaded, args, searched));
-    else raw = await readPageFiles(args.pages);
+    else raw = await readPageFiles(mode, args.pages);
     const page = mode === "jira" ? readJiraPages(raw, query) : readLinearPages(raw, query, !args.transcript);
     decision = decideCreate(query, page, args.attempt);
   } catch (e) {

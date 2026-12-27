@@ -302,14 +302,14 @@ export function canonicalLinearCall(tool: string, input: Input, known: KnownLine
     case "PostComment":
     case "ResolveComment": {
       const target = tool === "PostComment" ? input.target : input.comment;
-      const type = isObj(target) ? target.type : undefined;
+      const type = isObj(target) && typeof target.type === "string" ? target.type : undefined;
       if (type === "PullRequestComment" || (tool === "PostComment" && type === "PullRequest")) return null;
       if (tool === "PostComment" && type === "Issue") {
         const problems = new Problems();
         const subjects = [ticketKey(target, known, problems)];
         return { tool: "save_comment", input: {}, subjects, ...(problems.first ? { problem: problems.first } : {}) };
       }
-      const why = `the call's target is ${type === undefined ? "not readable" : `a ${String(type)}`}, which names no ticket, so whose it is is not known`;
+      const why = `the call's target is ${type === undefined ? "not readable" : `a ${type}`}, which names no ticket, so whose it is is not known`;
       return { tool: "save_comment", input: {}, problem: { why, remedy: `comment on the ticket itself with PostComment and a target of type Issue, or ${PERSON}.` } };
     }
     default: {

@@ -12,8 +12,9 @@ import { join } from "node:path";
 import { canonicalLinearCall, KnownLinearIds, LINEAR_CORE_WRITES, LINEAR_ISSUE_KEYS, LINEAR_SERVER_WRITES, readsByName } from "../adapters/_shared/src/linear_call";
 import { renderSettingsPointer } from "../adapters/_shared/src/project_settings";
 import { TRACKER_WRITE_TOOL_NAMES } from "../adapters/_shared/src/shared_tracker_live_grader";
+import { linearEntityRows } from "../adapters/_shared/src/tracker_answer";
 import { TRACKER_READ_TOOLS, TRACKER_WRITE_MATCHER, TRACKER_WRITE_TOOLS, UNGATED_WRITE_TOOLS } from "../templates/hooks/_lib/hooks/pre-tracker-write-gate";
-import { createIssueInput, gateMatches, OTHER_PROJECT_ID, PROJECT_ID, RenamedLinear, RenamedSession, runGate, TEAM_ID, uuid, type Written } from "./_linear_renamed_fixture";
+import { createIssueInput, gateMatches, OTHER_PROJECT, OTHER_PROJECT_ID, PROJECT_ID, RenamedLinear, RenamedSession, runGate, TEAM_ID, uuid, type Written } from "./_linear_renamed_fixture";
 import { LINEAR_PROJECT, LINEAR_TEAM, makeSharedTrackerFixture, REAL_PLUGIN_ROOT, type SharedTrackerFixture, TAG_A, TAG_B } from "./_shared_tracker_fixture";
 
 setDefaultTimeout(120_000);
@@ -27,6 +28,8 @@ afterAll(() => fx?.cleanup());
 
 const NEW_WRITES = [...LINEAR_CORE_WRITES, ...LINEAR_SERVER_WRITES];
 const session = (tracker = new RenamedLinear(), server = "linear"): RenamedSession => new RenamedSession(fx, tracker, fx.a.root, server);
+/** Values JSON can hold that JavaScript cannot turn into text. */
+const UNREADABLE = [{ toString: 1 }, { toString: null, valueOf: null }, [{ toString: 1 }]];
 const said = (w: Written): string => (w.gate ? `exit ${w.gate.code}\n${w.gate.stdout}\n${w.gate.stderr}` : "the hook did not start");
 
 function allowed(w: Written): void {
@@ -49,8 +52,8 @@ function owning(over: Obj = {}, server = "linear") {
   return { tracker, s, mine, theirs, update: (input: Obj): Written => s.write("UpdateIssue", { issue: { id: mine.id }, ...input }) };
 }
 
-/** A session holding a create receipt for `title` under the repository's committed milestone, and the create it permits. */
-function decided(title: string, o: { tracker?: RenamedLinear; s?: RenamedSession } = {}) {
+/** A session holding a create receipt for `title` under the repository's committed milestone (`bare`: naming none), and the create it permits. */
+function decided(title: string, o: { tracker?: RenamedLinear; s?: RenamedSession; bare?: boolean } = {}) {
   const tracker = o.tracker ?? new RenamedLinear();
   const s = o.s ?? session(tracker);
   const m = fx.a.milestone;
@@ -58,7 +61,7 @@ function decided(title: string, o: { tracker?: RenamedLinear; s?: RenamedSession
   const attach = s.run("attach_project_milestone.ts", [s.root, "linear", LINEAR_PROJECT, join(s.root, "specs", "plan", `${m.token}.md`), s.file(s.milestones().answer)]);
   expect({ code: attach.code, err: attach.stderr }).toEqual({ code: 0, err: "" });
   s.tagLabel();
-  const extra = ["--linear-milestone", m.key];
+  const extra = o.bare ? [] : ["--linear-milestone", m.key];
   const { out, run } = s.decide(title, s.search(title, { extra }), extra);
   expect(out.outcome, run.stdout + run.stderr).toBe("create");
   return { s, tracker, input: createIssueInput(out.createPayload) };
@@ -118,10 +121,33 @@ describe("AC-STE-967.2 — a repository without a `repo_tag`", () => {
 
   test("the translator never throws on malformed input", () => {
     const known = new KnownLinearIds([{ name: 5, input: null, answer: [], isError: false }], "linear");
-    const junk = [null, 7, "x", [], [null], [[]], { id: 7 }, { id: null }, [{ type: "remove" }], [{ type: "remove", ids: 4, labels: [3] }], [{ isBlocking: {} }]];
+    const junk = [...UNREADABLE, ...UNREADABLE.map((v) => ({ id: v, type: v, key: v, name: v })), ...UNREADABLE.map((v) => [{ id: v, type: v, name: v, ids: [v], labels: [v], isBlocking: v }]), null, 7, "x", [], [null], [[]], { id: 7 }, { id: null }, [{ type: "remove" }], [{ type: "remove", ids: 4, labels: [3] }], [{ isBlocking: {} }]];
     for (const tool of NEW_WRITES) for (const v of junk) {
       const input = Object.fromEntries(["issue", "issues", "project", "team", "labels", "milestone", "relationships", "issueRelations", "target", "comment", "title", "name"].map((k) => [k, v]));
       expect(() => canonicalLinearCall(tool, input, known)).not.toThrow();
+    }
+  });
+
+  test("a comment whose target type is no text is graded as one of an unknown type", () => {
+    const known = new KnownLinearIds([], "linear");
+    for (const type of UNREADABLE) {
+      const target = { type, id: uuid("a0", 1) };
+      for (const [tool, input] of [["PostComment", { target, body: "x" }], ["ResolveComment", { comment: target }]] as const) {
+        expect(canonicalLinearCall(tool, input, known)?.problem?.why).toContain("is not readable");
+        const present = join(dir, "t.jsonl");
+        writeFileSync(present, "");
+        expect(run(tool, input, present)).toEqual({ code: 0, stdout: "", stderr: "" });
+        refused(session().write(tool, input), "names no ticket");
+      }
+      refused(session().write("PostComment", { target: { type: "Document", id: uuid("a0", 1) }, body: "x" }), "a Document, which names no ticket");
+    }
+  });
+
+  test("an answer with a type that is no text shows no entity, and hides none beside it", () => {
+    const id = uuid("a0", 1);
+    const row = { id, identifier: `${LINEAR_TEAM}-1`, title: "x" };
+    for (const type of [...UNREADABLE, "constructor", "__proto__"]) {
+      expect(linearEntityRows("RetrieveEntities", { entities: [{ ...row, type, entityName: type }, { ...row, type: "Issue", entityName: "Issue" }] })).toEqual([{ type: "issue", id, key: `${LINEAR_TEAM}-1` }]);
     }
   });
 
@@ -265,6 +291,25 @@ describe("AC-STE-967.5 — a create is graded as a create", () => {
     allowed(labelled(tracker.labelId(TAG_A)));
   });
 
+  test("into the project another candidate declares: refused, by its tag and by ours", () => {
+    const [root, tag] = [realpathSync(mkdtempSync(join(fx.scratch, "other-"))), "shr-app-other"];
+    const tracker = new RenamedLinear();
+    tracker.addLabel(tag);
+    tracker.addIssue("Already there", { projectId: OTHER_PROJECT_ID, labels: [tag] });
+    writeFileSync(join(root, "CLAUDE.md"), readFileSync(join(fx.b.root, "CLAUDE.md"), "utf-8").replaceAll(TAG_B, tag).replaceAll(LINEAR_PROJECT, OTHER_PROJECT));
+    Bun.spawnSync(["git", "init", "-q", root]);
+    const { s, input } = decided("Case", { tracker });
+    const elsewhere = { ...input, project: { id: OTHER_PROJECT_ID } };
+    s.milestones({ projectId: OTHER_PROJECT_ID });
+    // A decision of its own makes the other repository a candidate of this session.
+    const listing = s.file(tracker.answer("ListIssues", { view: { type: "Project", projectId: OTHER_PROJECT_ID }, filter: { labels: { $any: [tag] } } }));
+    const r = s.run("create_idempotency_probe.ts", ["decide", root, listing, "--title", "Unrelated", "--attempt", "fast"]);
+    expect(r.stdout, r.stderr).toContain('"outcome":"create"');
+    refused(s.write("CreateIssue", elsewhere), `project "${OTHER_PROJECT}" differs from the receipt`);
+    refused(s.write("CreateIssue", { ...elsewhere, labels: [{ name: tag }], milestone: undefined }), root, "Case");
+    allowed(s.write("CreateIssue", input));
+  });
+
   test("into a project no candidate declares: allowed only when project and team are known", () => {
     const s = session();
     const input = { title: "Elsewhere", project: { id: OTHER_PROJECT_ID }, team: { key: "OTH" } };
@@ -381,6 +426,13 @@ describe("AC-STE-967.9 — a milestone by position", () => {
     allowed(d.s.write("CreateIssue", d.input));
     allowed(update({ milestone: null }));
     allowed(update({ milestone: { id: uuid("e0", 5) } }));
+  });
+
+  test("a create whose receipt names no milestone is refused by position too", () => {
+    const { s, input } = decided("No milestone", { bare: true });
+    expect(input.milestone).toBeUndefined();
+    for (const type of ["active", "current", "next"]) refused(s.write("CreateIssue", { ...input, milestone: { type } }), `"${type}"`);
+    allowed(s.write("CreateIssue", input));
   });
 });
 

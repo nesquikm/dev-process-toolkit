@@ -2997,6 +2997,7 @@ function retrievedMilestones(input: unknown, known: KnownLinearIds): unknown {
   const select = (list as { select?: { name?: unknown } | null }).select;
   if (select !== undefined && select?.name !== true) return null;
   const offset = (list as { offset?: unknown }).offset;
+  if (offset && typeof offset !== "number" && typeof offset !== "string") return null;
   return { project: known.get("project", entity.id)?.name, ...(offset ? { cursor: String(offset) } : {}) };
 }
 

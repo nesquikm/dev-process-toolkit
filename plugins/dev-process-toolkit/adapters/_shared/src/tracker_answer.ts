@@ -74,6 +74,9 @@ export interface LinearProjectRef {
   name: string;
 }
 
+/** STE-968 — the answers a saved Linear file holds, in the order they were read: one raw answer, or a JSON array of raw answers. */
+export const savedAnswers = (parsed: unknown): unknown[] => (Array.isArray(parsed) ? parsed : [parsed]);
+
 /** `renamed`: the refused answer is one of the renamed Linear tools', so its reason may be shown to the session. */
 export type PageRead = { ok: true; page: TrackerPage } | { ok: false; reason: string; renamed?: true };
 export type ItemRead = { ok: true; item: Record<string, unknown> } | { ok: false; reason: string };
@@ -340,7 +343,8 @@ export function linearEntityRows(tool: string, answer: unknown): LinearEntityRow
     if (!isObj(value)) return;
     // A windowed list: `{ page, items }`.
     if (isObj(value.page) && Array.isArray(value.items)) return read(value.items, type);
-    const kind = type !== "typed" ? type : LINEAR_ENTITY_NAMES[String(value.entityName ?? value.type)];
+    const word = value.entityName ?? value.type;
+    const kind = type !== "typed" ? type : typeof word === "string" && Object.hasOwn(LINEAR_ENTITY_NAMES, word) ? LINEAR_ENTITY_NAMES[word] : undefined;
     if (kind === undefined || !isLinearUuid(value.id)) return;
     const key = kind === "issue" ? value.identifier : kind === "team" ? value.key : undefined;
     out.push({ type: kind, id: value.id, ...(nonEmpty(key) ? { key } : {}), ...(kind !== "issue" && nonEmpty(value.name) ? { name: value.name } : {}) });
@@ -440,7 +444,7 @@ export type ListingRead =
  *
  * STE-968 — a renamed Linear page carries its own offset, so the chain is read
  * from the answers: the first starts at 0, each next one where the one before
- * it ended, all give the same total and project, and no id appears twice — so
+ * it ended, all give the same total, project and filter, and no id appears twice — so
  * a chain that reaches its last page holds as many different ids as its total.
  */
 export function readTrackerListing(tracker: TrackerKind, pages: readonly unknown[], itemsKey = "issues"): ListingRead {
@@ -453,6 +457,8 @@ export function readTrackerListing(tracker: TrackerKind, pages: readonly unknown
   let previousNext: string | null = null;
   let last = false;
   let first: TrackerPage | undefined;
+  // The filter as the server read it, repeated on every page of one search and absent without one.
+  const filterOf = (answer: unknown): string | undefined => (isObj(answer) ? JSON.stringify(answer.generatedFilter) : undefined);
   const ids = new Set<string>();
   for (let i = 0; i < pages.length; i++) {
     const n = i + 1;
@@ -465,6 +471,7 @@ export function readTrackerListing(tracker: TrackerKind, pages: readonly unknown
       const due = previousNext ?? "0";
       if (String(at) !== due) return renamedNo(`page ${n}${of} starts at offset ${at}, not at ${due} — pages are read in order from offset 0, none skipped or repeated`);
       if (total !== first.total) return renamedNo(`page ${n} gives a total of ${total}, page 1 gave ${first.total} — the listing changed while it was read; read it again`);
+      if (filterOf(pages[i]) !== filterOf(pages[0])) return renamedNo(`page ${n} answers another search than page 1: its filter is not the same — read every page with one search`);
       if (project?.id !== first.project?.id) return renamedNo(`page ${n} belongs to another project than page 1`);
       for (const row of read.page.items) {
         const id = row.uuid ?? row.id;

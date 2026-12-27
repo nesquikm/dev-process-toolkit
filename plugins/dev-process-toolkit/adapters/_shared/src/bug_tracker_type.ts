@@ -16,7 +16,7 @@
  */
 
 import { join } from "node:path";
-import { readCompleteList, readTrackerListing } from "./tracker_answer";
+import { readCompleteList, readTrackerListing, savedAnswers } from "./tracker_answer";
 import { readWorkspaceBinding } from "./workspace_binding";
 
 export type BugTrackerTypeInput =
@@ -88,7 +88,7 @@ function checkJira(issueType: string, epicKey: string, listing: unknown, declare
 
 function checkLinear(label: string, listing: unknown): string {
   // One raw answer, or a JSON array of the raw answers in page order (STE-968).
-  const read = readTrackerListing("linear", Array.isArray(listing) ? listing : [listing], "labels");
+  const read = readTrackerListing("linear", savedAnswers(listing), "labels");
   if (!read.ok) unreadable("Linear", "linear_bug_label", label, read.reason);
   const hit = read.items.find((l) => eq(l.name, label));
   // A page that is not proven last says nothing about the labels after it.
