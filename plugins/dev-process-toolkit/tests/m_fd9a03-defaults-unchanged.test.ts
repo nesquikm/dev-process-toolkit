@@ -44,6 +44,16 @@
 //      false }` after `tool_calls`.
 
 import { afterAll, describe, expect, test } from "bun:test";
+
+// Amended by AC-STE-971.7 (decided by the release orchestrator, 2026-12-27): the door writes its stamp into every
+// receipt, on purpose. The pin keeps everything else: exactly one `door`, holding exactly {sha256, version}, and the
+// receipt with that `door` taken out equals the v3.0.0 literal byte for byte.
+const DOOR_STAMP = /,"door":\{"version":(?:null|"[^"\\]*"),"sha256":"[0-9a-f]{64}"\}/g;
+function withoutDoor(json: string): string {
+  expect(json.match(DOOR_STAMP)?.length ?? 0).toBe(1);
+  expect(Object.keys(JSON.parse(json).evidence.door).sort()).toEqual(["sha256", "version"]);
+  return json.replace(DOOR_STAMP, "");
+}
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"; // Amended by AC-STE-879.4 (M_43bc84)
 import { basename, join } from "node:path";
@@ -177,13 +187,14 @@ describe("AC-STE-725.11 the knob verb, probe #90, the verdict verb and the gate-
       expect({ code: a.code, out: a.out, err: a.err }).toEqual({ code: 0, out: RECEIPT_STDOUT_V300, err: "" });
       expect(a.out.split("\n").filter(Boolean).length).toBe(1);
       expect(Object.keys(a.files).sort()).toEqual(RECEIPT_FILES_V300);
-      expect(a.files[".dpt/ledger/receipts/<sid>/<receipt>"]).toBe(RECEIPT_JSON_V300);
+      expect(withoutDoor(a.files[".dpt/ledger/receipts/<sid>/<receipt>"] ?? "")).toBe(RECEIPT_JSON_V300);
       expect(a.kinds).toEqual(["gate"]);
       expect(a.kinds).not.toContain(GATE_STEP_KIND);
       // The v3.0.0 run on the twin.
       expect({ code: b.code, out: b.out, err: b.err }).toEqual({ code: 0, out: RECEIPT_STDOUT_V300, err: "" });
       expect(Object.keys(a.files).sort()).toEqual(Object.keys(b.files).sort());
-      expect(a).toEqual(b);
+      // Amended by AC-STE-971.7: the run equals the v3.0.0 run once its receipt's `door` is taken out.
+      expect({ ...a, files: { ...a.files, [".dpt/ledger/receipts/<sid>/<receipt>"]: withoutDoor(a.files[".dpt/ledger/receipts/<sid>/<receipt>"] ?? "") } }).toEqual(b);
     }, T);
   }
 
@@ -597,7 +608,7 @@ describe("AC-STE-725.11 every pinned literal is load-bearing", () => {
       ["run\n", spawnSrc(PLUGIN_ROOT, "optimizations_config.ts", ["knob", root, "gate_commands"], root).out],
       ["rerun\n", spawnSrc(PLUGIN_ROOT, "gate_reuse.ts", ["verdict", root], root).out],
       [RECEIPT_STDOUT_V300, receipt.out],
-      [RECEIPT_JSON_V300, receipt.files[".dpt/ledger/receipts/<sid>/<receipt>"] ?? ""],
+      [RECEIPT_JSON_V300, withoutDoor(receipt.files[".dpt/ledger/receipts/<sid>/<receipt>"] ?? "")],
       // Amended by AC-STE-786.2 (M_870603): today's list carries the one admitted listing-query call.
       [NOW_GATE_CHECK_CALLS.join("\n"), modelRun(skillText("gate-check"), receipt.out).map((c) => c.key).join("\n")],
       [SUMMARY_TEMPLATE_V300, summarySection(skillText("gate-check")).split("\n").find((l) => l.startsWith("conformance-probes pass:")) ?? ""],

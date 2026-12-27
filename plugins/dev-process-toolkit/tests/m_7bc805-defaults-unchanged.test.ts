@@ -31,6 +31,16 @@
 //      `token_stats` block (review 8, m8-4).
 
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+
+// Amended by AC-STE-971.7 (decided by the release orchestrator, 2026-12-27): the door writes its stamp into every
+// receipt, on purpose. The pin keeps everything else: exactly one `door`, holding exactly {sha256, version}, and the
+// receipt with that `door` taken out equals the v3.0.0 literal byte for byte.
+const DOOR_STAMP = /,"door":\{"version":(?:null|"[^"\\]*"),"sha256":"[0-9a-f]{64}"\}/g;
+function withoutDoor(json: string): string {
+  expect(json.match(DOOR_STAMP)?.length ?? 0).toBe(1);
+  expect(Object.keys(JSON.parse(json).evidence.door).sort()).toEqual(["sha256", "version"]);
+  return json.replace(DOOR_STAMP, "");
+}
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -164,9 +174,10 @@ describe("AC-STE-717.13 receipt calls equal v3.0.0 on every fixture", () => {
         // Pinned literal.
         expect({ code: a.exitCode, out: a.stdout, err: a.stderr }).toEqual({ code: 0, out: RECEIPT_STDOUT_V300, err: "" });
         expect(Object.keys(a.files).sort()).toEqual(RECEIPT_FILES_V300);
-        expect(a.files[".dpt/ledger/receipts/<sid>/<receipt>"]).toBe(RECEIPT_JSON_V300(skill));
+        expect(withoutDoor(a.files[".dpt/ledger/receipts/<sid>/<receipt>"] ?? "")).toBe(RECEIPT_JSON_V300(skill));
         // The v3.0.0 run on the twin.
-        expect(a).toEqual(b);
+        // Amended by AC-STE-971.7: the run equals the v3.0.0 run once its receipt's `door` is taken out.
+        expect({ ...a, files: { ...a.files, [".dpt/ledger/receipts/<sid>/<receipt>"]: withoutDoor(a.files[".dpt/ledger/receipts/<sid>/<receipt>"] ?? "") } }).toEqual(b);
         expect(existsSync(join(now, ".claude", "settings.local.json"))).toBe(false);
       }, T);
     }
@@ -426,7 +437,7 @@ describe("AC-STE-717.13 every pinned literal is load-bearing", () => {
     const getNow = getTracking(PLUGIN_ROOT, makeTree("byte-get", "none")).stdout;
     const pins: Array<[string, string]> = [
       [RECEIPT_STDOUT_V300, a.stdout],
-      [RECEIPT_JSON_V300("gate-check"), a.files[".dpt/ledger/receipts/<sid>/<receipt>"] ?? ""],
+      [RECEIPT_JSON_V300("gate-check"), withoutDoor(a.files[".dpt/ledger/receipts/<sid>/<receipt>"] ?? "")],
       [GET_TRACKING_NOW, getNow],
       [GET_TRACKING_V300, getTracking(v300Plugin(), makeTree("byte-get-v300", "none")).stdout],
     ];

@@ -664,7 +664,10 @@ describe("AC-STE-724.8 a run writes exactly one gate-step receipt", () => {
       subject: "dev-process-toolkit:gate-check",
       decision: "fail",
     });
-    expect(Object.keys(rec.evidence).sort()).toEqual(["duration_ms", "exit", "key", "label", "run", "summary"]);
+    // Amended by AC-STE-971.18 (decided by the release orchestrator, 2026-12-26): the step receipt also carries the
+    // door's stamp; the key list stays exact, and `door` itself holds exactly `version` and `sha256`.
+    expect(Object.keys(rec.evidence).sort()).toEqual(["door", "duration_ms", "exit", "key", "label", "run", "summary"]);
+    expect(Object.keys(rec.evidence.door as Record<string, unknown>).sort()).toEqual(["sha256", "version"]);
     expect(rec.evidence.exit).toBe(3);
     expect(rec.evidence.label).toBe(LABEL);
     expect(rec.evidence.run).toBe(receiptDigest(readFileSync(run.path)));
@@ -1062,11 +1065,18 @@ describe("AC-STE-724.18 mutation controls: each check reds a named test", () => 
 
   test("AC-STE-724.18 mutation: announcesGateStep provenance — removing it turns 'forgery: a step announcement printed by a same-named gate_reuse.ts outside the plugin' red", () => {
     const door = reuseDoor(
-      mutatedCopy("step-prov", [["gate_reuse.ts", /run\.module === OWN_FRONT_DOOR && run\.args\[0\] === "run"/, 'run.args[0] === "run"']]),
+      // Amended by AC-STE-971.3: the provenance check is now the trusted-door set, so the anchor names that line;
+      // the mutation is the same (drop the provenance), and mutatedCopy still throws when the anchor matches nothing.
+      mutatedCopy("step-prov", [["gate_reuse.ts", /TRUSTED_FRONT_DOORS\.has\(run\.module\) && run\.args\[0\] === "run"/, 'run.args[0] === "run"']]),
     );
+    // Amended by AC-STE-971.3/.18 (decided by the release orchestrator, 2026-12-26): a one-line stub no longer
+    // works here, because the step stamp check alone refuses it (no manifest, no gate_receipt.ts to compare). The
+    // forgery is now a complete copy of the plugin with the real bytes, outside every trusted root: the stamp agrees
+    // on both halves, so only the place, i.e. the provenance check, separates RAN from REUSED. Positive control:
+    // the same step named through the own door is reused by the unmutated grader.
     const b = buildSession("ac18-step-prov");
-    const outside = join(tempDir("ac18-outside"), "gate_reuse.ts");
-    writeFileSync(outside, "// not the front door\n");
+    expect(pick(graded(b, unmutated()))).toEqual(REUSED);
+    const outside = join(pluginCopy("ac18-outside"), "adapters", "_shared", "src", "gate_reuse.ts");
     const cmd = reuseCommand(b.root, LABEL, b.cmd, `"${outside}"`);
     retranscribe(b, [...b.records.skill, ...b.records.run, ...bashCall("b1", cmd, b.step.stdout), ...b.records.outcome]);
     expect(pick(graded(b, unmutated()))).toEqual(RAN);
@@ -1079,14 +1089,24 @@ describe("AC-STE-724.18 mutation controls: each check reds a named test", () => 
         ["gate_receipt.ts", /export function runsGateOutcome\(command: string\): boolean \{/, (m) => `${m}\n  if (command !== "") return true;`],
       ]),
     );
-    const b = buildSession("ac18-outcome-prov");
-    const forged = join(receiptDirOf(b.root), "9999-forged-outcome.json");
-    writeFileSync(forged, readFileSync(b.outcome.path));
-    rmSync(b.outcome.path);
-    const line = `${OUTCOME_PREFIX}${forged} sha256:${receiptDigest(readFileSync(forged))}`;
-    retranscribe(b, [...b.records.skill, ...b.records.run, ...b.records.step, ...bashCall("b2", `echo '${line}'`, `${line}\n`)]);
+    // Amended by AC-STE-971.18 (decided by the release orchestrator, 2026-12-26): a step receipt now carries its
+    // door's stamp, and the mutated copy's gate_receipt.ts has another digest. So each half grades its own session,
+    // minted by the door that grades it, with the same forged outcome; and the positive control shows the
+    // unmutated door reuses that session's genuine outcome. Only the outcome's provenance can then explain RAN.
+    const forge = (b: Built): void => {
+      const forged = join(receiptDirOf(b.root), "9999-forged-outcome.json");
+      writeFileSync(forged, readFileSync(b.outcome.path));
+      rmSync(b.outcome.path);
+      const line = `${OUTCOME_PREFIX}${forged} sha256:${receiptDigest(readFileSync(forged))}`;
+      retranscribe(b, [...b.records.skill, ...b.records.run, ...b.records.step, ...bashCall("b2", `echo '${line}'`, `${line}\n`)]);
+    };
+    const b = buildSession("ac18-outcome-prov", { frontDoor: unmutated() });
+    expect(pick(graded(b, unmutated()))).toEqual(REUSED);
+    forge(b);
     expect(pick(graded(b, unmutated()))).toEqual(RAN);
-    expect(pick(graded(b, door))).toEqual(REUSED);
+    const m = buildSession("ac18-outcome-prov-m", { frontDoor: door });
+    forge(m);
+    expect(pick(graded(m, door))).toEqual(REUSED);
   }, T);
 
   test("AC-STE-724.18 mutation: run outcome check (decision pass / key_stable) — removing it turns the outcome-fail and key_stable-false rows red", () => {

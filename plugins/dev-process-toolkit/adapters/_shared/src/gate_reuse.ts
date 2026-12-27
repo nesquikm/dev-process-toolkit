@@ -23,15 +23,18 @@ import {
   GATE_OUTCOME_KIND,
   GATE_RECEIPT_KIND,
   announcesGateReceipt,
+  doorStamp,
   gateSubject,
   runsGateOutcome,
   sessionReceiptFiles,
+  spelledBunInvocation,
   STEP_NAME,
   type StoredReceipt,
 } from "./gate_receipt";
 import { loadProjectSection, gateOutcomesSwitchOn } from "./project_settings";
 import { isNeverReusable, readOptimizations, validateOptimizations } from "./optimizations_config";
-import { bunInvocation, realpathOr } from "./shell_invocations";
+import { trustedRootSpellings } from "./front_door_identity";
+import { bunInvocation, OWN_PLUGIN_ROOT, realpathOr } from "./shell_invocations";
 import {
   announceReceipt,
   assertReceiptSession,
@@ -174,8 +177,10 @@ export const GATE_STEP_KIND = "gate-step";
 /** The subject every step receipt names. */
 const STEP_SUBJECT = gateSubject("gate-check");
 
-/** This module's own file, as the filesystem sees it. */
-const OWN_FRONT_DOOR = realpathOr(resolve(import.meta.dir, "gate_reuse.ts"));
+/** STE-971 — the front doors a reader trusts: its own and those of the registry's installs, by spelling. */
+const TRUSTED_FRONT_DOORS: ReadonlySet<string> = new Set(
+  [...trustedRootSpellings(OWN_PLUGIN_ROOT)].map((r) => resolve(r, "adapters", "_shared", "src", "gate_reuse.ts")),
+);
 
 /**
  * Whether a Bash command RAN this front door's `run` verb: one plain
@@ -183,8 +188,30 @@ const OWN_FRONT_DOOR = realpathOr(resolve(import.meta.dir, "gate_reuse.ts"));
  * the `bunInvocation` grammar `announcesGateReceipt` uses.
  */
 export function announcesGateStep(command: string): boolean {
-  const run = bunInvocation(command);
-  return run !== null && run.module === OWN_FRONT_DOOR && run.args[0] === "run";
+  const run = spelledBunInvocation(command);
+  return run !== null && TRUSTED_FRONT_DOORS.has(run.module) && run.args[0] === "run";
+}
+
+/**
+ * STE-971 — whether a step receipt's door stamp agrees with the installed door its call named: the stamp's
+ * version against that root's manifest version, its sha256 against that root's gate_receipt.ts digest.
+ * A step with no stamp, or whose call names no readable door, disagrees.
+ */
+function stepStampAgrees(bytes: Buffer, command: string): boolean {
+  const named = spelledBunInvocation(command);
+  const suffix = "/adapters/_shared/src/gate_reuse.ts";
+  if (named === null || !named.module.endsWith(suffix)) return false;
+  const root = named.module.slice(0, -suffix.length);
+  try {
+    const stamp = JSON.parse(bytes.toString("utf-8"))?.evidence?.door;
+    if (typeof stamp !== "object" || stamp === null) return false;
+    const v = JSON.parse(readFileSync(join(root, ".claude-plugin", "plugin.json"), "utf-8"))?.version;
+    const version = typeof v === "string" ? v : null;
+    const sha = receiptDigest(readFileSync(join(root, "adapters", "_shared", "src", "gate_receipt.ts")));
+    return (stamp.version ?? null) === version && stamp.sha256 === sha;
+  } catch {
+    return false;
+  }
 }
 
 /** The prefix of the ONE line the door prints after running a gated command. */
@@ -241,7 +268,7 @@ function storedFiles(root: string, sessionId: string): StoredFile[] {
 /** The transcript's announcements of each kind, each vouched by the call that printed it. */
 interface Announcements {
   /** Step receipt path → its vouched token and the transcript line of the call that printed it. */
-  steps: Map<string, { token: string; line: number }>;
+  steps: Map<string, { token: string; line: number; command: string }>;
   outcomes: Map<string, string>;
   runs: Map<string, string>;
   /** Run receipt path → the transcript line of the call that announced it. */
@@ -255,7 +282,7 @@ interface Announcements {
 }
 
 function vouchedAnnouncements(transcript: string): Announcements {
-  const steps = new Map<string, { token: string; line: number }>();
+  const steps = new Map<string, { token: string; line: number; command: string }>();
   const outcomes = new Map<string, string>();
   const runs = new Map<string, string>();
   const runLines = new Map<string, number>();
@@ -312,7 +339,7 @@ function vouchedAnnouncements(transcript: string): Announcements {
     if (isStep) {
       const lines = text.split("\n").filter((l) => l.trim() !== "");
       const a = lines.length === 1 ? parseStepAnnouncement(lines[0]!.trim()) : null;
-      if (a !== null) steps.set(resolve(a.path), { token: stepToken(a.digest, a.label, a.exit), line: at });
+      if (a !== null) steps.set(resolve(a.path), { token: stepToken(a.digest, a.label, a.exit), line: at, command });
       continue;
     }
     for (const raw of text.split("\n")) {
@@ -417,8 +444,13 @@ const vouched = (f: StoredFile, announced: Map<string, string>): boolean =>
   announced.get(resolve(f.path)) === receiptDigest(f.bytes);
 
 /** A step receipt is vouched by a step line naming its digest, its label and its exit. */
-const stepVouched = (s: VouchedSession, f: StoredFile): boolean =>
-  s.announced.steps.get(resolve(f.path))?.token === stepToken(receiptDigest(f.bytes), f.record.evidence?.label, f.record.evidence?.exit);
+const stepVouched = (s: VouchedSession, f: StoredFile): boolean => {
+  const a = s.announced.steps.get(resolve(f.path));
+  return (
+    a?.token === stepToken(receiptDigest(f.bytes), f.record.evidence?.label, f.record.evidence?.exit) &&
+    stepStampAgrees(f.bytes, a.command)
+  );
+};
 
 /**
  * Whether a FAIL for vouched step `f`'s label came after it, vouched or not:
@@ -737,6 +769,7 @@ async function frontDoor(argv: readonly string[]): Promise<number> {
       summary,
       duration_ms: run.ms,
       run: enclosingRun(root, sessionId),
+      ...doorStamp(),
     },
   });
   console.log(announceStep(label, run.exit, summary, log, path));

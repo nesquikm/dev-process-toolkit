@@ -23,6 +23,7 @@
 
 import { undoGateCheckM_d1e7b1 } from "./_m_d1e7b1_ste825_gate_check"; // Amended by AC-STE-825.3 (M_d1e7b1); Amended by AC-STE-756.6 (M_d1e7b1)
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { followPrinted, printedCommands } from "./_m_498ac7_ste971_fixture"; // Added by AC-STE-971.8
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -105,7 +106,9 @@ describe("AC-STE-715.3 the ran receipt carries the key with the switch on", () =
     expect(r.kind).toBe("gate");
     expect(r.decision).toBe("ran");
     const ev = r.evidence as Record<string, any>;
-    expect(Object.keys(ev).sort()).toEqual(["head", "key", "key_digest"]);
+    // Amended by AC-STE-971.7 (decided by the release orchestrator, 2026-12-27): every receipt also carries the door's stamp, exactly {version, sha256}.
+    expect(Object.keys(ev).sort()).toEqual(["door", "head", "key", "key_digest"]);
+    expect(Object.keys(ev.door).sort()).toEqual(["sha256", "version"]);
     expect(ev.head).toBe(git(root, "rev-parse", "HEAD").trim());
     expect(Object.keys(ev.key).sort()).toEqual(KEY_FIELDS);
     expect(ev.key.head).toBe(ev.head);
@@ -151,7 +154,9 @@ describe("AC-STE-715.4 the outcome CLI records one gate-outcome receipt", () => 
     expect(rec.decision).toBe("pass");
     expect(rec.sessionId).toBe(SID);
     const ev = rec.evidence as Record<string, any>;
-    expect(Object.keys(ev).sort()).toEqual(["key", "key_digest", "key_stable", "run", "steps"]);
+    // Amended by AC-STE-971.7 (decided by the release orchestrator, 2026-12-27): every receipt also carries the door's stamp, exactly {version, sha256}.
+    expect(Object.keys(ev).sort()).toEqual(["door", "key", "key_digest", "key_stable", "run", "steps"]);
+    expect(Object.keys(ev.door).sort()).toEqual(["sha256", "version"]);
     expect(ev.run).toBe(sha(readFileSync(run.path)));
     expect(Object.keys(ev.key).sort()).toEqual(KEY_FIELDS);
     const m = await reuseKeyModule();
@@ -308,7 +313,8 @@ describe("AC-STE-715.13 switch off", () => {
       try {
         const gr = await receiptModule();
         const path = await gr.recordGateRun("gate-check", root);
-        expect(readJson(path).evidence).toEqual({ head: git(root, "rev-parse", "HEAD").trim() });
+        // Amended by AC-STE-971.7 (decided by the release orchestrator, 2026-12-27): every receipt also carries the door's stamp, exactly {version, sha256}.
+        expect(readJson(path).evidence).toEqual({ head: git(root, "rev-parse", "HEAD").trim(), door: { version: expect.any(String), sha256: expect.stringMatching(/^[0-9a-f]{64}$/) } });
         expect(spy).toHaveBeenCalledTimes(0);
       } finally {
         spy.mockRestore();
@@ -323,7 +329,8 @@ describe("AC-STE-715.13 switch off", () => {
       const digest = sha(readFileSync(path));
       expect(run.stdout).toBe(`dpt-receipt: ${path} sha256:${digest}\n`);
       expect(run.stderr).toBe("");
-      expect(readJson(path).evidence).toEqual({ head: git(root, "rev-parse", "HEAD").trim() });
+      // Amended by AC-STE-971.7 (decided by the release orchestrator, 2026-12-27): every receipt also carries the door's stamp, exactly {version, sha256}.
+      expect(readJson(path).evidence).toEqual({ head: git(root, "rev-parse", "HEAD").trim(), door: { version: expect.any(String), sha256: expect.stringMatching(/^[0-9a-f]{64}$/) } });
     }, T);
 
     test(`switch off (${state}): the outcome CLI exits 0, prints only that outcomes are off, and writes nothing`, () => { // Amended by AC-STE-825.4 (M_d1e7b1), fix round 6: a path in no checkout now fails
@@ -360,7 +367,8 @@ describe("AC-STE-715.13 switch off", () => {
     try {
       const gr = await receiptModule();
       const path = await gr.recordGateRun("gate-check", root);
-      expect(Object.keys(readJson(path).evidence as object).sort()).toEqual(["head", "key", "key_digest"]);
+      // Amended by AC-STE-971.7 (decided by the release orchestrator, 2026-12-27): every receipt also carries the door's stamp, exactly {version, sha256}.
+      expect(Object.keys(readJson(path).evidence as object).sort()).toEqual(["door", "head", "key", "key_digest"]);
       expect(spy.mock.calls.length).toBeGreaterThanOrEqual(1);
     } finally {
       spy.mockRestore();
@@ -441,8 +449,11 @@ describe("AC-STE-715.17 a key error never blocks", () => {
     expect(ann).not.toBeNull();
     expect(readJson(ann!.path).evidence).toEqual({
       head: git(root, "rev-parse", "HEAD").trim(),
+      // Amended by AC-STE-971.7 (decided by the release orchestrator, 2026-12-27): every receipt also carries the door's stamp, exactly {version, sha256}.
       key: null,
       key_digest: null,
+      // The manifest is gone, so the stamp's version is null.
+      door: { version: null, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
     });
     const notes = r.stderr.split("\n").filter((l) => l.trim().length > 0);
     expect(notes.length).toBe(1);
@@ -450,23 +461,49 @@ describe("AC-STE-715.17 a key error never blocks", () => {
   }, T);
 
   for (const hook of HOOKS) {
+    // Amended by AC-STE-971.7/.8 (decided by the release orchestrator, 2026-12-27). Setup changed: the key-error run,
+    // the switch-off run it is compared with, the call each transcript names and the hook now all come from the ONE
+    // broken copy, as in a real broken install (its stamp reads version null, and so does its manifest). Before, the
+    // receipt was minted by the broken copy while the call named the real plugin's door: that case is kept below.
     test(`${hook} hook permits on the key-error output exactly as on a switch-off run`, async () => {
       const door = brokenManifestDoor();
+      const copyRoot = join(door, "..", "..", "..", "..");
+      const call = (s: string, root: string) => `bun run "${door}" ${s} "${root}"`;
       const skill = SHORT_OF[hook];
       const onRoot = makeTree(`key-error-${hook}`, "on");
       stageCodeAndTest(onRoot);
-      const bad = runCli([skill, onRoot], { frontDoor: door, env: { CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT } });
+      const bad = runCli([skill, onRoot], { frontDoor: door, env: { CLAUDE_PLUGIN_ROOT: copyRoot } });
       expect(bad.exitCode).toBe(0);
       const offRoot = makeTree(`key-error-off-${hook}`, "absent");
       stageCodeAndTest(offRoot);
-      const off = mintRun(offRoot, skill);
+      const off = mintRun(offRoot, skill, { frontDoor: door });
       const dir = tempDir("tr");
-      const trBad = writeTranscript(dir, [...skillCall(hook), ...bashCall("b1", receiptCommand(skill, onRoot), bad.stdout)]);
-      const trOff = writeTranscript(dir, [...skillCall(hook), ...bashCall("b1", receiptCommand(skill, offRoot), off.run.stdout)]);
-      const rBad = await runHook(hook, onRoot, trBad);
-      const rOff = await runHook(hook, offRoot, trOff);
+      const trBad = writeTranscript(dir, [...skillCall(hook), ...bashCall("b1", call(skill, onRoot), bad.stdout)]);
+      const trOff = writeTranscript(dir, [...skillCall(hook), ...bashCall("b1", call(skill, offRoot), off.run.stdout)]);
+      const rBad = await runHook(hook, onRoot, trBad, { pluginRoot: copyRoot });
+      const rOff = await runHook(hook, offRoot, trOff, { pluginRoot: copyRoot });
       expect({ code: rOff.exitCode, err: rOff.stderr }).toEqual({ code: 0, err: "" });
       expect({ code: rBad.exitCode, err: rBad.stderr }).toEqual({ code: 0, err: "" });
+    }, T);
+
+    // Added by AC-STE-971.8 (2026-12-27): the old constellation — minted by the broken copy, the REAL door named in
+    // the call, the real hook — is refused (the stamp does not match the named door), and its printed remedy commits.
+    test(`${hook} hook refuses a receipt minted by a broken copy under the real door's name, and its remedy commits`, async () => {
+      const door = brokenManifestDoor();
+      const skill = SHORT_OF[hook];
+      const onRoot = makeTree(`key-error-named-${hook}`, "on");
+      stageCodeAndTest(onRoot);
+      const bad = runCli([skill, onRoot], { frontDoor: door, env: { CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT } });
+      expect(bad.exitCode).toBe(0);
+      const dir = tempDir("tr");
+      const records = [...skillCall(hook), ...bashCall("b1", receiptCommand(skill, onRoot), bad.stdout)];
+      const first = await runHook(hook, onRoot, writeTranscript(dir, records));
+      expect(first.exitCode, first.stderr).toBe(2);
+      const printed = printedCommands(first.stderr, PLUGIN_ROOT);
+      expect(printed.length, first.stderr).toBeGreaterThanOrEqual(2);
+      const followed = followPrinted(printed, onRoot).flatMap((c, i) => bashCall(`f${i}`, c.command, c.stdout));
+      const second = await runHook(hook, onRoot, writeTranscript(dir, [...records, ...followed]));
+      expect({ code: second.exitCode, err: second.stderr }).toEqual({ code: 0, err: "" });
     }, T);
   }
 });

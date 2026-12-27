@@ -747,7 +747,11 @@ describe("AC-STE-934.8 — the gate receipt front door writes tree and index_mat
     expect(m.receipt.evidence.tree).toBeNull();
   }, T);
 
-  test("a receipt written before this change is still read by the session reader and counted by the gate-check hook", async () => {
+  // Amended by AC-STE-971.13 (decided by the release orchestrator, 2026-12-26): a receipt written before the door
+  // stamped its receipts is still READ by the session reader (first half unchanged), but the gate-check hook no
+  // longer counts it: an unstamped receipt through the hook's own door is refused with the full own-door remedy,
+  // and one new run through the installed door is the way out.
+  test("a receipt written before this change is still read by the session reader; the gate-check hook refuses it and one own-door run counts (AC-STE-971.13)", async () => {
     const dir = join(tmpRoot, "plain");
     mkdirSync(dir, { recursive: true });
     seedBase(dir, false);
@@ -787,7 +791,18 @@ describe("AC-STE-934.8 — the gate receipt front door writes tree and index_mat
       withLine,
       [...skillCall(), ...bashCall(`bun run "${FRONT_DOOR}" gate-check "${dir}"`, old.stdout)].join("\n") + "\n",
     );
-    const ok = await runWrapper(GATE_WRAPPER, dir, withLine, "git commit -m 'docs: readme'");
+    const refused = await runWrapper(GATE_WRAPPER, dir, withLine, "git commit -m 'docs: readme'");
+    expect(refused.exitCode, show(refused)).toBe(2);
+    expect(refused.stderr).toContain("Refusing:");
+    expect(refused.stderr, show(refused)).toContain(`bun run "${FRONT_DOOR}" gate-check "${dir}"`);
+    // The way out: one new run through the installed door, and the hook counts it.
+    const fresh = mint(dir);
+    const withFresh = join(tmpRoot, "fresh-receipt-transcript.jsonl");
+    writeFileSync(
+      withFresh,
+      [...skillCall(), ...bashCall(`bun run "${FRONT_DOOR}" gate-check "${dir}"`, fresh.stdout)].join("\n") + "\n",
+    );
+    const ok = await runWrapper(GATE_WRAPPER, dir, withFresh, "git commit -m 'docs: readme'");
     expect(ok.exitCode, show(ok)).toBe(0);
   }, T);
 });
@@ -919,22 +934,28 @@ describe("review — the merge door never shuts the doors that open today", () =
 });
 
 describe("AC-STE-934.8 — a receipt written with no merge in progress is byte-equal to today's", () => {
-  test("no MERGE_HEAD: the minted gate-check receipt's evidence is exactly { head }, no tree and no index_matches_worktree", () => {
+  // Amended by AC-STE-971.7 (decided by the release orchestrator, 2026-12-26): the receipt also carries the door's
+  // stamp; the keys stay exact, and `door` itself holds exactly `version` and `sha256`.
+  test("no MERGE_HEAD: the minted gate-check receipt's evidence is exactly { head, door }, no tree and no index_matches_worktree (AC-STE-971.7)", () => {
     const dir = join(tmpRoot, "nomerge");
     mkdirSync(dir, { recursive: true });
     seedBase(dir, false);
     put(dir, "tests/a.test.ts", "// staged, no merge\n");
     git(dir, "add", "--", "tests/a.test.ts");
     const m = mint(dir);
-    expect(Object.keys(m.receipt.evidence)).toEqual(["head"]);
+    expect(Object.keys(m.receipt.evidence).sort()).toEqual(["door", "head"]);
+    expect(Object.keys(m.receipt.evidence.door as Record<string, unknown>).sort()).toEqual(["sha256", "version"]);
     expect(m.receipt.evidence.head).toBe(git(dir, "rev-parse", "HEAD"));
     expect(m.stdout).toBe(`${m.line}\n`);
   }, T);
 
-  test("permit twin: the same repo mid-merge gets tree and index_matches_worktree", () => {
+  // Amended by AC-STE-971.7 (decided by the release orchestrator, 2026-12-26): mid-merge the keys are exactly
+  // head, tree, index_matches_worktree and the door's stamp.
+  test("permit twin: the same repo mid-merge gets tree and index_matches_worktree (and the door stamp, AC-STE-971.7)", () => {
     const { dir } = mergeScenario({ name: "midmerge" });
     const m = mint(dir);
-    expect(Object.keys(m.receipt.evidence).sort()).toEqual(["head", "index_matches_worktree", "tree"]);
+    expect(Object.keys(m.receipt.evidence).sort()).toEqual(["door", "head", "index_matches_worktree", "tree"]);
+    expect(Object.keys(m.receipt.evidence.door as Record<string, unknown>).sort()).toEqual(["sha256", "version"]);
   }, T);
 });
 
