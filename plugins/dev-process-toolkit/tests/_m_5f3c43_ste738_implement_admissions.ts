@@ -313,3 +313,39 @@ export function undoSte921(lines: readonly string[]): { lines: string[] } | { er
   out[STE_921_INDEX] = line.slice(0, -STE_921_APPEND.length);
   return { lines: out };
 }
+
+// Amended by AC-STE-969.11 (M_498ac7; decided by the release orchestrator, 2026-12-26, dpt#217): lines 51 and 345
+// (indexes 50 and 344), the claim check and the tracker-write rule, name the tools of Linear's renamed
+// server beside the older ones. Admitted only as these exact in-place insertions, each exactly once on
+// its line, adding zero lines; undoing them gives back the frozen bytes, so one changed byte, a second
+// copy or any other edit on the line fails. Undone before everything, on the current file.
+export const STE_969_IMPLEMENT_EDITS: readonly { index: number; before: string; after: string }[] = [
+  {
+    index: 50,
+    before: "re-fetch the ticket via `mcp__<tracker>__get_issue(<id>)` and assert",
+    after: "re-fetch the ticket via `mcp__<tracker>__get_issue(<id>)` (`RetrieveEntities` on Linear's renamed server) and assert",
+  },
+  {
+    index: 344,
+    before: "(raw `mcp__<tracker>__save_issue` / `mcp__<tracker>__transition_status` for",
+    after: "(raw `mcp__<tracker>__save_issue` / `UpdateIssue` / `mcp__<tracker>__transition_status` for",
+  },
+  {
+    index: 344,
+    before: "(`mcp__<tracker>__get_issue` for display,",
+    after: "(`mcp__<tracker>__get_issue` / `RetrieveEntities` for display,",
+  },
+];
+
+/** The lines with the AC-STE-969.11 insertions reversed, or the reason one is not carried exactly. */
+export function undoSte969(lines: readonly string[]): { lines: string[] } | { error: string } {
+  const out = [...lines];
+  for (const { index, before, after } of STE_969_IMPLEMENT_EDITS) {
+    const line = out[index] ?? "";
+    if (line.split(after).length !== 2 || line.includes(before)) {
+      return { error: `line ${index + 1} does not carry its AC-STE-969.11 tool names exactly once` };
+    }
+    out[index] = line.replace(after, () => before);
+  }
+  return { lines: out };
+}

@@ -14,6 +14,15 @@
 //   Linear pages   `{ <items>: [...], hasNextPage: boolean, cursor? }` —
 //                  top level, `cursor` present exactly when more follow;
 //                  there is no `pageInfo`.
+//   Linear, renamed tools (2026-12-26)  a listing says where it starts:
+//                  `{ page: { offset, count, hasMore }, issues }`, and
+//                  ListIssueLabels adds a top-level `totalCount`. A project's
+//                  milestones are a field of the entity: `{ entities: [{ …,
+//                  milestones: { page: { offset, count, totalCount, hasMore },
+//                  items } }] }` when read in a window, a bare array (which
+//                  proves nothing about its length) when not. A row's `id` is
+//                  a uuid and its key is `identifier`; `canonicalLinearRow`
+//                  gives it the older names, so no reader elsewhere sees two.
 //   Linear list_milestones  `{ milestones: [...] }` — no paging field at
 //                  all, and at most LINEAR_MILESTONE_WINDOW rows.
 //   Jira pages     TWO shapes, flipping on the same server within days
@@ -31,7 +40,9 @@
 //                  array), Jira getVisibleJiraProjects, Jira
 //                  getJiraProjectIssueTypesMetadata.
 //   Items          Linear: the object itself, keyed by top-level `id`
-//                  (`STE-618`; no `identifier`, no `key`). Jira: plain
+//                  (`STE-618`; no `identifier`, no `key`); renamed tools:
+//                  `{ entities: [...] }` for a fetch and `{ issue }` for a
+//                  create or an update. Jira: plain
 //                  `{ id, key, self, … }`, or wrapped with exactly one node.
 //
 // CLI: `bun tracker_answer.ts page <jira|linear> <answer.json> [itemsKey]`
@@ -48,9 +59,23 @@ export interface TrackerPage {
   last: boolean;
   /** The token that fetches the next page, or null (last, or a window that cannot be paged). */
   next: string | null;
+  /** STE-968 — the offset a renamed Linear answer says it starts at; absent on every other shape. */
+  at?: number;
+  /** STE-968 — the row count the answer gives for the whole listing, when its type gives one. */
+  total?: number;
+  /** STE-968 — the project a milestones answer belongs to. */
+  project?: LinearProjectRef;
+  /** STE-968 — a milestones list read without a window: nothing in it says whether it is whole. */
+  unwindowed?: true;
 }
 
-export type PageRead = { ok: true; page: TrackerPage } | { ok: false; reason: string };
+export interface LinearProjectRef {
+  id: string;
+  name: string;
+}
+
+/** `renamed`: the refused answer is one of the renamed Linear tools', so its reason may be shown to the session. */
+export type PageRead = { ok: true; page: TrackerPage } | { ok: false; reason: string; renamed?: true };
 export type ItemRead = { ok: true; item: Record<string, unknown> } | { ok: false; reason: string };
 
 /**
@@ -188,7 +213,168 @@ export function unkeyedJiraItem(answer: unknown): Record<string, unknown> | null
   return un.ok && isObj(un.answer.fields) && !nonEmpty(un.answer.key) ? un.answer : null;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A Linear uuid, the only id the renamed tools take. */
+export const isLinearUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+const isCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+const renamedNo = (reason: string): { ok: false; reason: string; renamed: true } => ({ ok: false, reason, renamed: true });
+
+/** STE-968 — the fields a ticket's ownership is read from, as a renamed fetch selects them. */
+export const OWNERSHIP_SELECT = ["identifier", "title", "labels", "description", "creator", "project", "team"] as const;
+
+/**
+ * STE-968 — an issue row of a renamed tool under the names the older tool used:
+ * its key as `id`, its creator as `createdBy`, and its own uuid as `uuid`, the
+ * mark of such a row. `labels` that are windowed, or that hold a label without
+ * a name, are dropped: read as a list they would show fewer labels than the
+ * ticket has. A row that already carries a key as its `id` is returned as it is.
+ */
+export function canonicalLinearRow(row: Record<string, unknown>): Record<string, unknown> {
+  if (!isLinearUuid(row.id)) return row;
+  const { id, identifier, creator, labels, ...rest } = row;
+  const named = Array.isArray(labels) && labels.every((l) => isObj(l) && nonEmpty(l.name));
+  return {
+    ...rest,
+    uuid: id,
+    ...(nonEmpty(identifier) ? { id: identifier } : {}),
+    ...(creator !== undefined ? { createdBy: creator } : {}),
+    ...(named ? { labels } : {}),
+  };
+}
+
+/** The name the server that sent `row` gives a field: a renamed tool's row says `identifier` and `creator`. */
+export function linearFieldName(row: Record<string, unknown>, field: string): string {
+  if (!("uuid" in row)) return field;
+  return field === "id" ? "identifier" : field === "createdBy" ? "creator" : field;
+}
+
+// STE-653 — the Linear closed vocabulary. Provenance: the `list_issues` answers in
+// the live bundles tests/fixtures/shared-tracker-live/linear-2026-09-25-shr15b24814,
+// linear-2026-09-25-shr8f740e57 and linear-2026-09-26-shrced1db1d carry top-level
+// `statusType` ("backlog" only), `completedAt: null` and `canceledAt: null`. The
+// closed values — statusType "completed" / "canceled" and a string completedAt /
+// canceledAt — are unmeasured live (not yet measured): no bundle read back a
+// completed or canceled issue. STE-968 — `duplicate` is a status type of its own
+// in the renamed tools' schemas; a trashed issue is deleted, whatever its status.
+const LINEAR_CLOSED_STATUS_TYPES: ReadonlySet<string> = new Set(["completed", "canceled", "duplicate"]);
+
+/** STE-653 — a Linear issue is closed by its statusType, by a completedAt / canceledAt timestamp, or by the trash; none of the fields is no signal. Shared with the create decision. */
+export function linearClosed(row: Record<string, unknown>): boolean | null {
+  if (row["trashed"] === true) return true;
+  const type = nonEmpty(row["statusType"]) ? row["statusType"] : undefined;
+  const stamped = typeof row["completedAt"] === "string" || typeof row["canceledAt"] === "string";
+  if (stamped || (type !== undefined && LINEAR_CLOSED_STATUS_TYPES.has(type))) return true;
+  if (type === undefined && row["completedAt"] === undefined && row["canceledAt"] === undefined) return null;
+  return false;
+}
+
+/** STE-968 — one page of a renamed tool: `page` says where it starts and whether more follow; the rows must match it. */
+function renamedPage(info: Record<string, unknown>, list: unknown, total: unknown, itemsKey: string): PageRead {
+  if (!Array.isArray(list)) return renamedNo(`not a Linear answer: no \`${itemsKey}\` array`);
+  const items = rows(list);
+  if (!items) return renamedNo(`a Linear \`${itemsKey}\` row is not an object`);
+  if (!isCount(info.offset) || !isCount(info.count)) return renamedNo("a Linear page with no whole-number `page.offset` and `page.count` does not say which rows it holds");
+  if (typeof info.hasMore !== "boolean") return renamedNo("a Linear page with no boolean `page.hasMore` does not say whether it is the last");
+  if (info.count !== items.length) return renamedNo(`a Linear page saying \`page.count: ${info.count}\` holds ${items.length} rows`);
+  if (info.hasMore && items.length === 0) return renamedNo("a Linear page with `page.hasMore: true` and no row cannot be followed");
+  // `issues` pages carry no total; labels and milestones always do, so there its absence is a missing proof.
+  if (total === undefined ? itemsKey !== "issues" : !isCount(total)) return renamedNo(`a Linear \`${itemsKey}\` page with no whole-number \`totalCount\` does not show how many there are`);
+  const end = info.offset + items.length;
+  if (isCount(total) && info.hasMore !== end < total) return renamedNo(`a Linear page ending at row ${end} of ${total} says \`page.hasMore: ${info.hasMore}\`, which contradicts its total`);
+  return {
+    ok: true,
+    page: {
+      items: itemsKey === "issues" ? items.map(canonicalLinearRow) : items,
+      last: !info.hasMore,
+      next: info.hasMore ? String(end) : null,
+      at: info.offset,
+      ...(total !== undefined ? { total: total as number } : {}),
+    },
+  };
+}
+
+/** The entities of a `RetrieveEntities` answer that are of one kind. */
+const entitiesOf = (list: unknown[], kind: string): Record<string, unknown>[] => list.filter((e): e is Record<string, unknown> => isObj(e) && (e.entityName ?? e.type) === kind);
+
+export type LinearEntityType = "issue" | "project" | "milestone" | "label" | "team";
+/** STE-967 — an entity a recorded answer shows at an entity position: its uuid, with its key or name when the row carries one. */
+export interface LinearEntityRow {
+  type: LinearEntityType;
+  id: string;
+  key?: string;
+  name?: string;
+}
+
+/** The renamed tools whose answers make an id known (AC-STE-967.4), each with the answer fields that hold entities. */
+const LINEAR_KNOWING_TOOLS: Readonly<Record<string, Readonly<Record<string, LinearEntityType | "typed">>>> = {
+  RetrieveEntities: { entities: "typed" },
+  SearchEntities: { results: "typed" },
+  ListIssues: { issues: "issue" },
+  ListIssueLabels: { labels: "label" },
+  CreateIssue: { issue: "issue" },
+  UpdateIssue: { issue: "issue" },
+  CreateProjectMilestone: { projectMilestone: "milestone" },
+  UpdateProjectMilestone: { projectMilestone: "milestone" },
+};
+/** Whether `tool` is one whose answers make an id known. */
+export const isLinearKnowingTool = (tool: string): boolean => Object.hasOwn(LINEAR_KNOWING_TOOLS, tool);
+const LINEAR_ENTITY_NAMES: Readonly<Record<string, LinearEntityType>> = { Issue: "issue", Project: "project", ProjectMilestone: "milestone", IssueLabel: "label", Team: "team" };
+/** The references a row of one type carries to other entities. */
+const LINEAR_REFERENCES: Readonly<Partial<Record<LinearEntityType, Readonly<Record<string, LinearEntityType>>>>> = {
+  issue: { team: "team", project: "project", projectMilestone: "milestone", labels: "label" },
+  project: { milestones: "milestone", leadTeam: "team" },
+  milestone: { project: "project" },
+};
+
+/**
+ * STE-967 — the entities `tool`'s answer shows, read from its entity positions
+ * only: never from a description or a comment, which hold whatever a person
+ * wrote. Any other tool, and any other shape, shows none.
+ */
+export function linearEntityRows(tool: string, answer: unknown): LinearEntityRow[] {
+  const fields = Object.hasOwn(LINEAR_KNOWING_TOOLS, tool) ? LINEAR_KNOWING_TOOLS[tool]! : null;
+  if (fields === null || !isObj(answer)) return [];
+  const out: LinearEntityRow[] = [];
+  const read = (value: unknown, type: LinearEntityType | "typed"): void => {
+    if (Array.isArray(value)) return value.forEach((v) => read(v, type));
+    if (!isObj(value)) return;
+    // A windowed list: `{ page, items }`.
+    if (isObj(value.page) && Array.isArray(value.items)) return read(value.items, type);
+    const kind = type !== "typed" ? type : LINEAR_ENTITY_NAMES[String(value.entityName ?? value.type)];
+    if (kind === undefined || !isLinearUuid(value.id)) return;
+    const key = kind === "issue" ? value.identifier : kind === "team" ? value.key : undefined;
+    out.push({ type: kind, id: value.id, ...(nonEmpty(key) ? { key } : {}), ...(kind !== "issue" && nonEmpty(value.name) ? { name: value.name } : {}) });
+    for (const [field, of] of Object.entries(LINEAR_REFERENCES[kind] ?? {})) read(value[field], of);
+  };
+  for (const [field, type] of Object.entries(fields)) read(answer[field], type);
+  return out;
+}
+
+const NAMELESS = "a Linear `milestones` row carries no `name`, or an empty one, so the listing does not show what it is called — select `name: true`";
+const named = (row: Record<string, unknown>): boolean => typeof row.name === "string" && row.name.trim() !== "";
+
+/** STE-968 — a project entity with its `milestones`, read in a window or whole. */
+function renamedMilestones(entities: unknown[]): PageRead {
+  const [entity, ...more] = entitiesOf(entities, "Project");
+  if (!entity || more.length > 0) return renamedNo(`a milestones answer must hold one Project entity; this one holds ${more.length + (entity ? 1 : 0)}`);
+  if (!isLinearUuid(entity.id) || !nonEmpty(entity.name)) return renamedNo("the Project entity carries no `id` and `name`, so nothing shows whose milestones these are — select `name` too");
+  const project = { id: entity.id, name: entity.name };
+  const list = entity.milestones;
+  if (Array.isArray(list)) {
+    const items = rows(list);
+    if (items && !items.every(named)) return renamedNo(NAMELESS);
+    return items ? { ok: true, page: { items, last: false, next: null, at: 0, project, unwindowed: true } } : renamedNo("a Linear `milestones` row is not an object");
+  }
+  if (!isObj(list) || !isObj(list.page)) return renamedNo("the Project entity carries no `milestones` — select them with an `offset` and a `limit`");
+  const read = renamedPage(list.page, list.items, list.page.totalCount, "milestones");
+  if (read.ok && !read.page.items.every(named)) return renamedNo(NAMELESS);
+  return read.ok ? { ok: true, page: { ...read.page, project } } : read;
+}
+
 function linearPage(a: Record<string, unknown>, itemsKey: string): PageRead {
+  if (itemsKey === "milestones" && Array.isArray(a.entities)) return renamedMilestones(a.entities);
+  if (isObj(a.page)) return renamedPage(a.page, a[itemsKey], a.totalCount, itemsKey);
+  if (Array.isArray(a.results)) return renamedNo("a `SearchEntities` answer never says whether it is complete — read the listing with `ListIssues`");
   const list = a[itemsKey];
   if (!Array.isArray(list)) return { ok: false, reason: `not a Linear answer: no \`${itemsKey}\` array` };
   const items = rows(list);
@@ -237,7 +423,9 @@ export function readTrackerPage(tracker: TrackerKind, answer: unknown, itemsKey 
   return un.ok ? jiraPage(un.answer) : un;
 }
 
-export type ListingRead = { ok: true; items: Record<string, unknown>[]; last: boolean } | { ok: false; reason: string };
+export type ListingRead =
+  | { ok: true; items: Record<string, unknown>[]; last: boolean; renamed?: true; project?: LinearProjectRef; unwindowed?: true }
+  | { ok: false; reason: string; renamed?: true };
 
 /**
  * Read a listing of one or more pages as ONE chain. Every page is read by
@@ -249,6 +437,11 @@ export type ListingRead = { ok: true; items: Record<string, unknown>[]; last: bo
  * result's `last` is whether the FINAL page proves nothing follows. One page
  * needs no `requestCursor`. (The chain rule is sibling_release's M_685ff6 r2
  * rule, given one home when the create decision turned out to lack it.)
+ *
+ * STE-968 — a renamed Linear page carries its own offset, so the chain is read
+ * from the answers: the first starts at 0, each next one where the one before
+ * it ended, all give the same total and project, and no id appears twice — so
+ * a chain that reaches its last page holds as many different ids as its total.
  */
 export function readTrackerListing(tracker: TrackerKind, pages: readonly unknown[], itemsKey = "issues"): ListingRead {
   if (pages.length === 0) return { ok: false, reason: "the listing holds no page" };
@@ -259,11 +452,27 @@ export function readTrackerListing(tracker: TrackerKind, pages: readonly unknown
   const keys = new Set<string>();
   let previousNext: string | null = null;
   let last = false;
+  let first: TrackerPage | undefined;
+  const ids = new Set<string>();
   for (let i = 0; i < pages.length; i++) {
     const n = i + 1;
     const read = readTrackerPage(tracker, pages[i], itemsKey);
-    if (!read.ok) return { ok: false, reason: `page ${n}${of} cannot be read: ${read.reason}` };
-    if (i > 0) {
+    if (!read.ok) return { ok: false, reason: `page ${n}${of} cannot be read: ${read.reason}`, ...(read.renamed ? { renamed: true } : {}) };
+    first ??= read.page;
+    if ((read.page.at === undefined) !== (first.at === undefined)) return renamedNo(`page ${n}${of} comes from another generation of the Linear tools than page 1 — read every page with one tool`);
+    if (read.page.at !== undefined) {
+      const { at, total, project } = read.page;
+      const due = previousNext ?? "0";
+      if (String(at) !== due) return renamedNo(`page ${n}${of} starts at offset ${at}, not at ${due} — pages are read in order from offset 0, none skipped or repeated`);
+      if (total !== first.total) return renamedNo(`page ${n} gives a total of ${total}, page 1 gave ${first.total} — the listing changed while it was read; read it again`);
+      if (project?.id !== first.project?.id) return renamedNo(`page ${n} belongs to another project than page 1`);
+      for (const row of read.page.items) {
+        const id = row.uuid ?? row.id;
+        if (!nonEmpty(id)) return renamedNo(`a row on page ${n} carries no \`id\``);
+        if (ids.has(id)) return renamedNo(`the id ${id} appears twice in the listing — it changed while it was read; read it again`);
+        ids.add(id);
+      }
+    } else if (i > 0) {
       const requested = isObj(pages[i]) ? (pages[i] as Record<string, unknown>).requestCursor : undefined;
       if (!nonEmpty(requested)) return { ok: false, reason: `page ${n}${of} records no requestCursor — the cursor it was requested with` };
       if (requested !== previousNext) {
@@ -280,12 +489,13 @@ export function readTrackerListing(tracker: TrackerKind, pages: readonly unknown
     last = read.page.last;
     if (i === pages.length - 1) break;
     const next = read.page.next;
-    if (next === null) return { ok: false, reason: `page ${n}${of} does not say more pages follow (it hands no cursor for the page after it)` };
+    if (next === null) return { ok: false, reason: `page ${n}${of} does not say more pages follow (it hands no cursor for the page after it)`, ...(first.at !== undefined ? { renamed: true } : {}) };
     if (cursors.has(next)) return { ok: false, reason: `page ${n} repeats the cursor ${oneLine(next)} of an earlier page` };
     cursors.add(next);
     previousNext = next;
   }
-  return { ok: true, items, last };
+  if (first?.at === undefined) return { ok: true, items, last };
+  return { ok: true, items, last, renamed: true, ...(first.project ? { project: first.project } : {}), ...(first.unwindowed ? { unwindowed: true } : {}) };
 }
 
 /**
@@ -314,10 +524,30 @@ export function withoutListingRequestPaging(tracker: TrackerKind, input: Record<
   return out;
 }
 
-/** Read one item answer (a create's, an update's, a fetch's) into the item itself. */
-export function readTrackerItem(tracker: TrackerKind, answer: unknown): ItemRead {
+/** STE-968 — one issue of a renamed tool, under the older names; without its `identifier` it names no ticket. */
+function renamedIssue(row: Record<string, unknown>): ItemRead {
+  if (!isLinearUuid(row.id) || !nonEmpty(row.identifier)) return { ok: false, reason: "a Linear issue without `id` and `identifier` names no ticket — select `identifier`" };
+  return { ok: true, item: canonicalLinearRow(row) };
+}
+
+/** STE-968 — the wanted issue of a `RetrieveEntities` answer, or its only one when no key was given. */
+function renamedEntity(entities: unknown[], wanted: string | undefined): ItemRead {
+  const issues = entitiesOf(entities, "Issue");
+  if (wanted === undefined) {
+    if (issues.length !== 1) return { ok: false, reason: `the answer holds ${issues.length} issues, not one — fetch one ticket per call` };
+    return renamedIssue(issues[0]!);
+  }
+  const want = wanted.toUpperCase();
+  const hit = issues.find((e) => [e.identifier, e.id].some((v) => typeof v === "string" && v.toUpperCase() === want));
+  return hit ? renamedIssue(hit) : { ok: false, reason: `the answer does not hold ${wanted}` };
+}
+
+/** Read one item answer (a create's, an update's, a fetch's) into the item itself. `wanted` picks one of several fetched entities. */
+export function readTrackerItem(tracker: TrackerKind, answer: unknown, wanted?: string): ItemRead {
   if (!isObj(answer)) return { ok: false, reason: "the answer is not a JSON object" };
   if (tracker === "linear") {
+    if (Array.isArray(answer.entities)) return renamedEntity(answer.entities, wanted);
+    if (isObj(answer.issue)) return renamedIssue(answer.issue);
     if (!nonEmpty(answer.id)) return { ok: false, reason: "a Linear item answer with no top-level `id`" };
     return { ok: true, item: answer };
   }

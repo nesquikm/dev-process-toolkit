@@ -380,7 +380,7 @@ export function gradeChildren(input: {
   const incomplete = (verdict: string, count: number | null): ChildrenGrade => ({
     refusal: shipRefusal(
       `${milestone}${CHILD_LISTING_REJECTED} ${verdict}`,
-      `save ${milestone}'s children as the tracker returns them — one page, or the JSON array of every page in order (Linear: page with \`cursor\` until \`hasNextPage\` is false, with \`includeArchived: true\`) — and pass it as --children <listingFile>`,
+      `save ${milestone}'s children as the tracker returns them — one page, or the JSON array of every page in order (Linear: page with \`cursor\` until \`hasNextPage\` is false, with \`includeArchived: true\`; on the renamed server page \`ListIssues\` with \`skip\` until \`page.hasMore\` is false, with \`archiveMode: "all"\`) — and pass it as --children <listingFile>`,
       context,
     ),
     count,
@@ -411,7 +411,7 @@ export function gradeChildren(input: {
   // pageIsLast also reads): a final page that does not prove it is the last
   // has not proved the child list complete.
   if (!joined.last) {
-    return incomplete("its final page does not prove it is the last page of the listing (Jira `isLast: true` or wrapped `hasNextPage: false`, Linear `hasNextPage: false`)", null);
+    return incomplete("its final page does not prove it is the last page of the listing (Jira `isLast: true` or wrapped `hasNextPage: false`, Linear `hasNextPage: false`, or `page.hasMore: false` on the renamed server)", null);
   }
   if (children.length === 0) {
     return incomplete("children=0 — a release needs at least one archived FR, whose ticket is a child", 0);

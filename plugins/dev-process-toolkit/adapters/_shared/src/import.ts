@@ -75,7 +75,7 @@ function ownershipLabels(trackerKey: string, trackerId: string, ctx: ImportOwner
   // no measured shape refuses before any write.
   const items: Record<string, unknown>[] = [];
   if (ctx.ticket !== undefined) {
-    const read = readTrackerItem(trackerKey, ctx.ticket);
+    const read = readTrackerItem(trackerKey, ctx.ticket, trackerId);
     if (!read.ok) throw new Error(`importFromTracker: the fetched ticket ${trackerId} cannot be read: ${read.reason} — refusing`);
     items.push(read.item);
   }
@@ -138,7 +138,7 @@ function bugVerdict(trackerKey: string, trackerId: string, ctx: ImportOwnershipC
   if (ctx === undefined || (trackerKey !== "jira" && trackerKey !== "linear")) return { kind: "not-bug" };
   let item: Record<string, unknown> | undefined;
   if (ctx.ticket !== undefined) {
-    const read = readTrackerItem(trackerKey, ctx.ticket);
+    const read = readTrackerItem(trackerKey, ctx.ticket, trackerId);
     if (!read.ok) return { kind: "unreadable", reason: `the fetched ticket cannot be read: ${read.reason}` };
     item = read.item;
   } else {
@@ -170,7 +170,7 @@ function refuseIfBugUnreadable(trackerKey: string, trackerId: string, verdict: B
   if (verdict.kind !== "unreadable") return;
   throw new Error(
     `importFromTracker: cannot tell whether ${trackerId} is a bug — ${verdict.reason}; refusing to import it\n` +
-      `Remedy: re-fetch ${trackerId} with the tracker's own read (Linear \`get_issue\`, Jira \`getJiraIssue\`) and pass its full answer, so bug detection can read ${trackerKey === "jira" ? "`fields.issuetype.name`" : "`labels`"}\n` +
+      `Remedy: re-fetch ${trackerId} with the tracker's own read (Linear \`get_issue\`, or \`RetrieveEntities\` on the renamed server, Jira \`getJiraIssue\`) and pass its full answer, so bug detection can read ${trackerKey === "jira" ? "`fields.issuetype.name`" : "`labels`"}\n` +
       `Context: mode=${trackerKey}, ticket=${trackerId}, skill=importFromTracker`,
   );
 }

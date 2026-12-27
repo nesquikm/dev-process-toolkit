@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { STE_756_BLOCK, STE_756_BLOCK_LINE, STE_825_EDITS, STE_825_ROW, STE_825_ROW_LINE, currentGateCheckLine, currentGateCheckLineM_d1e7b1, undoGateCheckM_d1e7b1, undoSte756, undoSte825, undoSte869, STE_869_AFTER, STE_869_BEFORE, STE_869_LINE, undoSte879, STE_879_ROW, STE_879_ROW_LINE, STE_879_JOIN_BEFORE, STE_879_JOIN_LINE, STE_879_NEXT_AFTER, STE_879_NEXT_BEFORE, STE_879_NEXT_LINE, undoSte894, STE_894_AFTER, STE_894_BEFORE, STE_894_LINE, undoSte898, STE_898_EDITS, undoSte923, STE_923_EDITS, undoSte924, STE_924_EDITS, undoSte925, STE_925_EDITS } from "./_m_d1e7b1_ste825_gate_check"; // Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35)
+import { STE_756_BLOCK, STE_756_BLOCK_LINE, STE_825_EDITS, STE_825_ROW, STE_825_ROW_LINE, currentGateCheckLine, currentGateCheckLineM_d1e7b1, undoGateCheckM_d1e7b1, undoSte756, undoSte825, undoSte869, STE_869_AFTER, STE_869_BEFORE, STE_869_LINE, undoSte879, STE_879_ROW, STE_879_ROW_LINE, STE_879_JOIN_BEFORE, STE_879_JOIN_LINE, STE_879_NEXT_AFTER, STE_879_NEXT_BEFORE, STE_879_NEXT_LINE, undoSte894, STE_894_AFTER, STE_894_BEFORE, STE_894_LINE, undoSte898, STE_898_EDITS, undoSte923, STE_923_EDITS, undoSte924, STE_924_EDITS, undoSte925, STE_925_EDITS, undoSte969, STE_969_EDITS } from "./_m_d1e7b1_ste825_gate_check"; // Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35)
 import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 const PLUGIN_ROOT = join(import.meta.dir, "..");
@@ -27,7 +27,10 @@ const PRE_EDIT = "8a5a273f";
 // Amended by AC-STE-924.4 (M_29ab3f): and with the later STE-924 insertion taken out before that.
 // Amended by AC-STE-925.6 (M_29ab3f): and with the later STE-925 insertion taken out first of all.
 // Amended by AC-STE-929.3 (M_29ab3f): every layer reads the file with the later STE-929 clause sentence taken out first of all.
-const diskWith925 = (): string => undoSte929(readFileSync(join(PLUGIN_ROOT, "skills", "gate-check", "SKILL.md"), "utf-8"));
+// Amended by AC-STE-969.11 (M_498ac7): and with the later STE-969 rewrites taken out before that.
+const diskWith969 = (): string => readFileSync(join(PLUGIN_ROOT, "skills", "gate-check", "SKILL.md"), "utf-8");
+const diskWith929 = (): string => undoSte969(diskWith969());
+const diskWith925 = (): string => undoSte929(diskWith929());
 const diskWith924 = (): string => undoSte925(diskWith925());
 const rawDiskBytes = (): string => undoSte924(diskWith924());
 const diskBytes = (): string => undoSte923(rawDiskBytes());
@@ -351,5 +354,42 @@ describe("AC-STE-925.6 — undoSte925 admits exactly probe #63's gate-entry name
     const undone = undoSte925(l.join("\n")).split("\n");
     const before = diskWith924().split("\n");
     expect(undone.map((u, i) => (u === before[i] ? -1 : i + 1)).filter((n) => n > 0)).toEqual([beside]);
+  });
+});
+
+// Amended by AC-STE-969.11 (M_498ac7; decided by the release orchestrator, 2026-12-26, dpt#217)
+describe("AC-STE-969.11 — undoSte969 admits exactly the renamed Linear names on lines 82, 129 and 160", () => {
+  const changed = (a: string, b: string): number[] => a.split("\n").map((u, i) => (u === b.split("\n")[i] ? -1 : i + 1)).filter((n) => n > 0);
+
+  test("the rewrites are in place on their entries' own lines, once each, and nothing else differs", () => {
+    const l = diskWith969().split("\n");
+    for (const e of STE_969_EDITS) {
+      expect(l[e.line - 1]!.startsWith(e.prefix)).toBe(true);
+      expect(l[e.line - 1]!.split(e.after).length).toBe(2);
+    }
+    expect(l.length).toBe(diskWith929().split("\n").length);
+    expect(changed(diskWith969(), diskWith929())).toEqual([82, 129, 160]);
+  });
+
+  test("the file without the rewrites is a fixed point (nothing to undo)", () => {
+    expect(undoSte969(diskWith929()) === diskWith929()).toBe(true);
+  });
+
+  test("CONTROL: one changed byte in any rewrite, or a second copy of it, leaves every rewrite in place", () => {
+    for (const e of STE_969_EDITS) {
+      const at = diskWith969().indexOf(e.after) + Math.floor(e.after.length / 2);
+      const drifted = `${diskWith969().slice(0, at)}\u0000${diskWith969().slice(at + 1)}`;
+      expect(undoSte969(drifted) === drifted).toBe(true);
+      const doubled = diskWith969().replace(e.after, () => `${e.after}${e.after}`);
+      expect(undoSte969(doubled) === doubled).toBe(true);
+    }
+  });
+
+  test("CONTROL: a change on a neighbouring line, or elsewhere on an admitted line, survives the undo", () => {
+    for (const n of [81, 82, 83, 128, 129, 130, 159, 160, 161]) {
+      const l = diskWith969().split("\n");
+      l[n - 1] = `${l[n - 1]}x`;
+      expect(changed(undoSte969(l.join("\n")), diskWith929())).toEqual([n]);
+    }
   });
 });

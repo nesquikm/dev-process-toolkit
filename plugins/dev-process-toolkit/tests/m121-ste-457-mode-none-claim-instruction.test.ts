@@ -211,8 +211,22 @@ describe("AC-STE-457.2 — § 0.d gains a tracker-less arm; the tracker arm is b
     "`status == status_mapping[in_progress]` AND (2) `assignee == currentUser`. Mismatch ⇒ NFR-10 canonical " +
     "refusal naming the ticket + observed status/assignee; hard-refuse to enter Phase 2.";
 
+  // Amended by AC-STE-969.11 (M_498ac7; decided by the release orchestrator, 2026-12-26, dpt#217): the arm
+  // also names the read of Linear's renamed server, admitted as this one exact insertion.
+  const GET_ISSUE = "`mcp__<tracker>__get_issue(<id>)`";
+  const ADMITTED_ARM = TRACKER_ARM.replace(GET_ISSUE, () => `${GET_ISSUE} (\`RetrieveEntities\` on Linear's renamed server)`);
+
   test("the tracker arm survives BYTE-UNCHANGED", () => {
-    expect(verifyBullet()).toContain(TRACKER_ARM);
+    expect(verifyBullet()).toContain(ADMITTED_ARM);
+  });
+
+  test("CONTROL (AC-STE-969.11): the arm with one byte changed is not the admitted arm", () => {
+    const bullet = verifyBullet();
+    const from = bullet.indexOf(ADMITTED_ARM);
+    for (const at of [0, ADMITTED_ARM.indexOf("RetrieveEntities"), ADMITTED_ARM.length - 1]) {
+      const edited = `${bullet.slice(0, from + at)}\u0000${bullet.slice(from + at + 1)}`;
+      expect(edited.includes(ADMITTED_ARM)).toBe(false);
+    }
   });
 
   test("the retired exemption is gone from the whole document, not just the bullet", () => {

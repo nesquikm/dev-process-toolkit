@@ -1571,6 +1571,681 @@
       }
     }
   },
+  "linear_renamed": {
+    "captured_at": "2026-12-26",
+    "source": "Deferred-tool registry of a live session, identical under both server spellings: mcp__linear__ and mcp__claude_ai_Linear__; `parameters` are the input keys of the live schemas.",
+    "prefix": "mcp__linear__",
+    "count": 135,
+    "tools": [
+      "AddTeamMember",
+      "AggregateProjects",
+      "BulkAddTeamMember",
+      "BulkUpdateIssue",
+      "CheckTriageResponsibility",
+      "CreateAttachmentFromUpload",
+      "CreateAutomation",
+      "CreateDocument",
+      "CreateDocumentTemplate",
+      "CreateFile",
+      "CreateInitiativeLabel",
+      "CreateIssue",
+      "CreateIssueLabel",
+      "CreateIssueTemplate",
+      "CreateIssueView",
+      "CreateProject",
+      "CreateProjectLabel",
+      "CreateProjectMilestone",
+      "CreateProjectSlackChannel",
+      "CreateProjectTemplate",
+      "CreateProjectUpdate",
+      "CreateProjectView",
+      "CreateTeam",
+      "CreateTeamResource",
+      "CreateUserSkill",
+      "CreateWorkspaceResource",
+      "DeleteAttachment",
+      "DeleteAutomation",
+      "DeleteComment",
+      "DeleteDocument",
+      "DeleteDocumentTemplate",
+      "DeleteInitiativeLabel",
+      "DeleteIssue",
+      "DeleteIssueLabel",
+      "DeleteIssueView",
+      "DeleteProject",
+      "DeleteProjectLabel",
+      "DeleteProjectMilestone",
+      "DeleteProjectUpdate",
+      "DeleteProjectUpdateDraft",
+      "DeleteProjectView",
+      "DeleteReviewCriterion",
+      "DeleteTeamResource",
+      "DeleteUserSkill",
+      "DeleteWorkspaceResource",
+      "DescribeEntityTypes",
+      "EditAutomation",
+      "EditComment",
+      "ExtractImages",
+      "GetCurrentUser",
+      "GetProjectUpdateDraft",
+      "GetRiskAssessment",
+      "ListAutomationRepositories",
+      "ListAutomations",
+      "ListCycles",
+      "ListDocumentTemplates",
+      "ListDocuments",
+      "ListEligibleTeamsForSkillSharing",
+      "ListInboxNotifications",
+      "ListInitiativeLabels",
+      "ListIssueLabels",
+      "ListIssueTemplates",
+      "ListIssueViews",
+      "ListIssues",
+      "ListProjectLabels",
+      "ListProjectTemplates",
+      "ListProjectUpdates",
+      "ListProjectViews",
+      "ListProjects",
+      "ListReviewCriteria",
+      "ListTeamMembers",
+      "ListTeamResources",
+      "ListTeams",
+      "ListUserSkills",
+      "ListUsers",
+      "ListWorkspaceResources",
+      "MergeInitiativeLabels",
+      "MergeIssueLabels",
+      "MergeProjectLabels",
+      "PinDocument",
+      "PostComment",
+      "PrepareFileUpload",
+      "QueryIssueActivity",
+      "QueryProjectActivity",
+      "ReadFile",
+      "ReadSkillGuide",
+      "RemoveTeamMember",
+      "RerunPullRequestReview",
+      "ResolveComment",
+      "RestoreDocument",
+      "RestoreInitiativeLabel",
+      "RestoreIssue",
+      "RestoreIssueLabel",
+      "RestoreProject",
+      "RestoreProjectLabel",
+      "RetireInitiativeLabel",
+      "RetireIssueLabel",
+      "RetireProjectLabel",
+      "RetrieveEntities",
+      "RunAutomation",
+      "SaveReviewCriterion",
+      "SearchDocumentation",
+      "SearchEntities",
+      "SetReminder",
+      "ShareDocument",
+      "SuggestDocumentProperties",
+      "SuggestIconProperties",
+      "SuggestIssueProperties",
+      "SuggestProjectProperties",
+      "UpdateAttachment",
+      "UpdateAutomation",
+      "UpdateCycle",
+      "UpdateDocument",
+      "UpdateDocumentTemplate",
+      "UpdateInboxNotification",
+      "UpdateInitiativeLabel",
+      "UpdateIssue",
+      "UpdateIssueLabel",
+      "UpdateIssueTemplate",
+      "UpdateIssueView",
+      "UpdateProject",
+      "UpdateProjectLabel",
+      "UpdateProjectMilestone",
+      "UpdateProjectTemplate",
+      "UpdateProjectUpdate",
+      "UpdateProjectView",
+      "UpdatePullRequestReviewFinding",
+      "UpdateRiskAssessment",
+      "UpdateTeam",
+      "UpdateTeamMemberRole",
+      "UpdateTeamResource",
+      "UpdateUserSkill",
+      "UpdateWorkspaceResource",
+      "UpsertProjectUpdateDraft",
+      "ViewImage"
+    ],
+    "classification": {
+      "AddTeamMember": {
+        "class": "out-of-scope",
+        "reason": "Linear team membership or team home; no ticket or container is touched."
+      },
+      "AggregateProjects": {
+        "class": "read"
+      },
+      "BulkAddTeamMember": {
+        "class": "out-of-scope",
+        "reason": "Linear team membership or team home; no ticket or container is touched."
+      },
+      "BulkUpdateIssue": {
+        "class": "gated-write"
+      },
+      "CheckTriageResponsibility": {
+        "class": "read"
+      },
+      "CreateAttachmentFromUpload": {
+        "class": "gated-write"
+      },
+      "CreateAutomation": {
+        "class": "gated-write"
+      },
+      "CreateDocument": {
+        "class": "gated-write"
+      },
+      "CreateDocumentTemplate": {
+        "class": "out-of-scope",
+        "reason": "Linear template definition; no existing ticket or container is touched."
+      },
+      "CreateFile": {
+        "class": "out-of-scope",
+        "reason": "Only stores a file or mints an upload URL; the attachment write itself (CreateAttachmentFromUpload) is gated."
+      },
+      "CreateInitiativeLabel": {
+        "class": "out-of-scope",
+        "reason": "Linear initiative label; initiatives are not a container the toolkit binds."
+      },
+      "CreateIssue": {
+        "class": "gated-write"
+      },
+      "CreateIssueLabel": {
+        "class": "gated-write"
+      },
+      "CreateIssueTemplate": {
+        "class": "out-of-scope",
+        "reason": "Linear template definition; no existing ticket or container is touched."
+      },
+      "CreateIssueView": {
+        "class": "out-of-scope",
+        "reason": "Linear saved view; views carry no ticket ownership tag."
+      },
+      "CreateProject": {
+        "class": "gated-write"
+      },
+      "CreateProjectLabel": {
+        "class": "gated-write"
+      },
+      "CreateProjectMilestone": {
+        "class": "gated-write"
+      },
+      "CreateProjectSlackChannel": {
+        "class": "gated-write"
+      },
+      "CreateProjectTemplate": {
+        "class": "out-of-scope",
+        "reason": "Linear template definition; no existing ticket or container is touched."
+      },
+      "CreateProjectUpdate": {
+        "class": "gated-write"
+      },
+      "CreateProjectView": {
+        "class": "out-of-scope",
+        "reason": "Linear saved view; views carry no ticket ownership tag."
+      },
+      "CreateTeam": {
+        "class": "out-of-scope",
+        "reason": "Linear team membership or team home; no ticket or container is touched."
+      },
+      "CreateTeamResource": {
+        "class": "out-of-scope",
+        "reason": "Linear team membership or team home; no ticket or container is touched."
+      },
+      "CreateUserSkill": {
+        "class": "out-of-scope",
+        "reason": "Linear user skill; no ticket or container is touched."
+      },
+      "CreateWorkspaceResource": {
+        "class": "out-of-scope",
+        "reason": "Linear workspace or team home; no ticket or container is touched."
+      },
+      "DeleteAttachment": {
+        "class": "gated-write"
+      },
+      "DeleteAutomation": {
+        "class": "out-of-scope",
+        "reason": "Linear automation removal; no ticket or container is touched."
+      },
+      "DeleteComment": {
+        "class": "gated-write"
+      },
+      "DeleteDocument": {
+        "class": "gated-write"
+      },
+      "DeleteDocumentTemplate": {
+        "class": "out-of-scope",
+        "reason": "Linear template definition; no existing ticket or container is touched."
+      },
+      "DeleteInitiativeLabel": {
+        "class": "out-of-scope",
+        "reason": "Linear initiative label; initiatives are not a container the toolkit binds."
+      },
+      "DeleteIssue": {
+        "class": "gated-write"
+      },
+      "DeleteIssueLabel": {
+        "class": "gated-write"
+      },
+      "DeleteIssueView": {
+        "class": "out-of-scope",
+        "reason": "Linear saved view; views carry no ticket ownership tag."
+      },
+      "DeleteProject": {
+        "class": "gated-write"
+      },
+      "DeleteProjectLabel": {
+        "class": "gated-write"
+      },
+      "DeleteProjectMilestone": {
+        "class": "gated-write"
+      },
+      "DeleteProjectUpdate": {
+        "class": "gated-write"
+      },
+      "DeleteProjectUpdateDraft": {
+        "class": "out-of-scope",
+        "reason": "A project update draft is per-user and unpublished."
+      },
+      "DeleteProjectView": {
+        "class": "out-of-scope",
+        "reason": "Linear saved view; views carry no ticket ownership tag."
+      },
+      "DeleteReviewCriterion": {
+        "class": "out-of-scope",
+        "reason": "Linear code-review write; acts on a pull request, not on a ticket or container."
+      },
+      "DeleteTeamResource": {
+        "class": "out-of-scope",
+        "reason": "Linear team membership or team home; no ticket or container is touched."
+      },
+      "DeleteUserSkill": {
+        "class": "out-of-scope",
+        "reason": "Linear user skill; no ticket or container is touched."
+      },
+      "DeleteWorkspaceResource": {
+        "class": "out-of-scope",
+        "reason": "Linear workspace or team home; no ticket or container is touched."
+      },
+      "DescribeEntityTypes": {
+        "class": "read"
+      },
+      "EditAutomation": {
+        "class": "gated-write"
+      },
+      "EditComment": {
+        "class": "gated-write"
+      },
+      "ExtractImages": {
+        "class": "read"
+      },
+      "GetCurrentUser": {
+        "class": "read"
+      },
+      "GetProjectUpdateDraft": {
+        "class": "read"
+      },
+      "GetRiskAssessment": {
+        "class": "read"
+      },
+      "ListAutomationRepositories": {
+        "class": "read"
+      },
+      "ListAutomations": {
+        "class": "read"
+      },
+      "ListCycles": {
+        "class": "read"
+      },
+      "ListDocumentTemplates": {
+        "class": "read"
+      },
+      "ListDocuments": {
+        "class": "read"
+      },
+      "ListEligibleTeamsForSkillSharing": {
+        "class": "read"
+      },
+      "ListInboxNotifications": {
+        "class": "read"
+      },
+      "ListInitiativeLabels": {
+        "class": "read"
+      },
+      "ListIssueLabels": {
+        "class": "read"
+      },
+      "ListIssueTemplates": {
+        "class": "read"
+      },
+      "ListIssueViews": {
+        "class": "read"
+      },
+      "ListIssues": {
+        "class": "read"
+      },
+      "ListProjectLabels": {
+        "class": "read"
+      },
+      "ListProjectTemplates": {
+        "class": "read"
+      },
+      "ListProjectUpdates": {
+        "class": "read"
+      },
+      "ListProjectViews": {
+        "class": "read"
+      },
+      "ListProjects": {
+        "class": "read"
+      },
+      "ListReviewCriteria": {
+        "class": "read"
+      },
+      "ListTeamMembers": {
+        "class": "read"
+      },
+      "ListTeamResources": {
+        "class": "read"
+      },
+      "ListTeams": {
+        "class": "read"
+      },
+      "ListUserSkills": {
+        "class": "read"
+      },
+      "ListUsers": {
+        "class": "read"
+      },
+      "ListWorkspaceResources": {
+        "class": "read"
+      },
+      "MergeInitiativeLabels": {
+        "class": "out-of-scope",
+        "reason": "Linear initiative label; initiatives are not a container the toolkit binds."
+      },
+      "MergeIssueLabels": {
+        "class": "gated-write"
+      },
+      "MergeProjectLabels": {
+        "class": "gated-write"
+      },
+      "PinDocument": {
+        "class": "out-of-scope",
+        "reason": "Linear workspace or team home; no ticket or container is touched."
+      },
+      "PostComment": {
+        "class": "gated-write"
+      },
+      "PrepareFileUpload": {
+        "class": "out-of-scope",
+        "reason": "Only stores a file or mints an upload URL; the attachment write itself (CreateAttachmentFromUpload) is gated."
+      },
+      "QueryIssueActivity": {
+        "class": "read"
+      },
+      "QueryProjectActivity": {
+        "class": "read"
+      },
+      "ReadFile": {
+        "class": "read"
+      },
+      "ReadSkillGuide": {
+        "class": "read"
+      },
+      "RemoveTeamMember": {
+        "class": "out-of-scope",
+        "reason": "Linear team membership or team home; no ticket or container is touched."
+      },
+      "RerunPullRequestReview": {
+        "class": "out-of-scope",
+        "reason": "Linear code-review write; acts on a pull request, not on a ticket or container."
+      },
+      "ResolveComment": {
+        "class": "gated-write"
+      },
+      "RestoreDocument": {
+        "class": "gated-write"
+      },
+      "RestoreInitiativeLabel": {
+        "class": "out-of-scope",
+        "reason": "Linear initiative label; initiatives are not a container the toolkit binds."
+      },
+      "RestoreIssue": {
+        "class": "gated-write"
+      },
+      "RestoreIssueLabel": {
+        "class": "gated-write"
+      },
+      "RestoreProject": {
+        "class": "gated-write"
+      },
+      "RestoreProjectLabel": {
+        "class": "gated-write"
+      },
+      "RetireInitiativeLabel": {
+        "class": "out-of-scope",
+        "reason": "Linear initiative label; initiatives are not a container the toolkit binds."
+      },
+      "RetireIssueLabel": {
+        "class": "gated-write"
+      },
+      "RetireProjectLabel": {
+        "class": "gated-write"
+      },
+      "RetrieveEntities": {
+        "class": "read"
+      },
+      "RunAutomation": {
+        "class": "gated-write"
+      },
+      "SaveReviewCriterion": {
+        "class": "out-of-scope",
+        "reason": "Linear code-review write; acts on a pull request, not on a ticket or container."
+      },
+      "SearchDocumentation": {
+        "class": "read"
+      },
+      "SearchEntities": {
+        "class": "read"
+      },
+      "SetReminder": {
+        "class": "out-of-scope",
+        "reason": "Linear reminders and notifications are per-user and touch no shared ticket."
+      },
+      "ShareDocument": {
+        "class": "gated-write"
+      },
+      "SuggestDocumentProperties": {
+        "class": "read"
+      },
+      "SuggestIconProperties": {
+        "class": "read"
+      },
+      "SuggestIssueProperties": {
+        "class": "read"
+      },
+      "SuggestProjectProperties": {
+        "class": "read"
+      },
+      "UpdateAttachment": {
+        "class": "gated-write"
+      },
+      "UpdateAutomation": {
+        "class": "gated-write"
+      },
+      "UpdateCycle": {
+        "class": "out-of-scope",
+        "reason": "Linear cycle write; cycles are not a container the toolkit mints or binds."
+      },
+      "UpdateDocument": {
+        "class": "gated-write"
+      },
+      "UpdateDocumentTemplate": {
+        "class": "out-of-scope",
+        "reason": "Linear template definition; no existing ticket or container is touched."
+      },
+      "UpdateInboxNotification": {
+        "class": "out-of-scope",
+        "reason": "Linear reminders and notifications are per-user and touch no shared ticket."
+      },
+      "UpdateInitiativeLabel": {
+        "class": "out-of-scope",
+        "reason": "Linear initiative label; initiatives are not a container the toolkit binds."
+      },
+      "UpdateIssue": {
+        "class": "gated-write"
+      },
+      "UpdateIssueLabel": {
+        "class": "gated-write"
+      },
+      "UpdateIssueTemplate": {
+        "class": "out-of-scope",
+        "reason": "Linear template definition; no existing ticket or container is touched."
+      },
+      "UpdateIssueView": {
+        "class": "out-of-scope",
+        "reason": "Linear saved view; views carry no ticket ownership tag."
+      },
+      "UpdateProject": {
+        "class": "gated-write"
+      },
+      "UpdateProjectLabel": {
+        "class": "gated-write"
+      },
+      "UpdateProjectMilestone": {
+        "class": "gated-write"
+      },
+      "UpdateProjectTemplate": {
+        "class": "out-of-scope",
+        "reason": "Linear template definition; no existing ticket or container is touched."
+      },
+      "UpdateProjectUpdate": {
+        "class": "gated-write"
+      },
+      "UpdateProjectView": {
+        "class": "out-of-scope",
+        "reason": "Linear saved view; views carry no ticket ownership tag."
+      },
+      "UpdatePullRequestReviewFinding": {
+        "class": "out-of-scope",
+        "reason": "Linear code-review write; acts on a pull request, not on a ticket or container."
+      },
+      "UpdateRiskAssessment": {
+        "class": "out-of-scope",
+        "reason": "Linear code-review write; acts on a pull request, not on a ticket or container."
+      },
+      "UpdateTeam": {
+        "class": "gated-write"
+      },
+      "UpdateTeamMemberRole": {
+        "class": "out-of-scope",
+        "reason": "Linear team membership or team home; no ticket or container is touched."
+      },
+      "UpdateTeamResource": {
+        "class": "out-of-scope",
+        "reason": "Linear team membership or team home; no ticket or container is touched."
+      },
+      "UpdateUserSkill": {
+        "class": "out-of-scope",
+        "reason": "Linear user skill; no ticket or container is touched."
+      },
+      "UpdateWorkspaceResource": {
+        "class": "out-of-scope",
+        "reason": "Linear workspace or team home; no ticket or container is touched."
+      },
+      "UpsertProjectUpdateDraft": {
+        "class": "out-of-scope",
+        "reason": "A project update draft is per-user and unpublished."
+      },
+      "ViewImage": {
+        "class": "read"
+      }
+    },
+    "parameters": {
+      "CreateIssue": [
+        "assignee",
+        "customerRequest",
+        "cycle",
+        "delegate",
+        "description",
+        "dueDate",
+        "estimate",
+        "formFieldValues",
+        "labels",
+        "links",
+        "milestone",
+        "parent",
+        "priority",
+        "project",
+        "relationships",
+        "releases",
+        "sharedWith",
+        "slaBreachDate",
+        "slaType",
+        "state",
+        "subscribers",
+        "synced",
+        "team",
+        "template",
+        "title"
+      ],
+      "UpdateIssue": [
+        "assignee",
+        "cycle",
+        "delegate",
+        "description",
+        "dueDate",
+        "estimate",
+        "issue",
+        "issueRelations",
+        "labels",
+        "links",
+        "milestone",
+        "parent",
+        "priority",
+        "project",
+        "releases",
+        "sharedWith",
+        "shouldSyncSlackThread",
+        "shouldUnsyncSlackThread",
+        "slaBreachDate",
+        "slaType",
+        "snoozedUntil",
+        "state",
+        "subscribers",
+        "team",
+        "template",
+        "title"
+      ],
+      "BulkUpdateIssue": [
+        "assignee",
+        "cycle",
+        "delegate",
+        "dueDate",
+        "estimate",
+        "issueRelations",
+        "issues",
+        "labels",
+        "milestone",
+        "parent",
+        "priority",
+        "project",
+        "releases",
+        "slaBreachDate",
+        "snoozedUntil",
+        "state",
+        "subscribers",
+        "team",
+        "title"
+      ]
+    }
+  },
   "parameters_captured_at": "2026-09-21",
   "parameters_source": "Live MCP input schemas (additionalProperties: false) of the tools the STE-616 tracker doubles implement, captured for AC-STE-616.2; classification per tool for AC-STE-616.11."
 }

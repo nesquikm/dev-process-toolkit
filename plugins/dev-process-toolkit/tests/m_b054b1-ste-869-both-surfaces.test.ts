@@ -439,7 +439,7 @@ describe("AC-STE-869.4 — hooks-reference.md describes the gate as it is", () =
 
   test("CONTROL — a Matcher bullet naming the write list alone does not state the hooks.json matcher", () => {
     expect(stated("- **Matcher:** `^mcp__.+__(<names>)$`, from `TRACKER_WRITE_TOOLS`")).not.toBe(registered());
-    expect(stated("- **Matcher:** `^mcp__.+__(<names>)$`, from `TRACKER_WRITE_TOOLS` and `TRACKER_EXECUTE_TOOLS`")).toBe(registered());
+    expect(stated("- **Matcher:** `^mcp__.+__(<names>)$|^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__.+$`, from `TRACKER_WRITE_TOOLS` and `TRACKER_EXECUTE_TOOLS`")).toBe(registered());
   });
 
   test("the Matcher bullet no longer says reads never reach the hook (executeRead does)", () => {

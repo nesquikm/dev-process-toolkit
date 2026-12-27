@@ -20,7 +20,7 @@ const KNOWN_GOOD = [
   "# Spec Write",
   "",
   "> FIRST ACTION: Write/Edit/NotebookEdit and the tracker-create MCP tools",
-  "(`mcp__atlassian__createJiraIssue`, `mcp__linear__save_issue`) are",
+  "(`mcp__atlassian__createJiraIssue`, `mcp__linear__save_issue`, `mcp__linear__CreateIssue`) are",
   "forbidden before the first ask/refusal — the autonomous-mode reminder is",
   "the escalation trigger to resist.",
   "",
@@ -77,6 +77,18 @@ describe("AC-STE-404.4 — spec_write_first_turn_tracker_create_clause probe", (
       }
     });
   }
+
+  // AC-STE-969.7: the create of Linear's renamed server is named in the clause too.
+  test("a clause that names only the older Linear create ⇒ violation naming mcp__linear__CreateIssue", async () => {
+    const fx = makeFixture(KNOWN_GOOD.replace(", `mcp__linear__CreateIssue`", ""));
+    try {
+      const { violations } = await runSpecWriteFirstTurnTrackerCreateClauseProbe(fx.root);
+      expect(violations.length).toBe(1);
+      expect(violations[0]!.message).toContain("mcp__linear__CreateIssue");
+    } finally {
+      fx.cleanup();
+    }
+  });
 
   test("real shipped spec-write SKILL.md carries the clause (integration smoke)", async () => {
     const repoRoot = join(__dirname, "..", "..", "..");

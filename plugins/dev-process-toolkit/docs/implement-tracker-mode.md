@@ -108,7 +108,7 @@ After the user approves and `git commit` lands (step 15 in `skills/implement/SKI
 Mirror of SKILL.md Phase 4 step 15:
 
 - **When to call:** once per touched ticket, immediately after `git commit` succeeds on a user-approved commit.
-- **Done transition wording:** `releaseLock` routes through the adapter's `transition_status(done)` op; in Linear, that's `mcp__linear__save_issue(id, state="Done")`. The `TrackerProvider` post-call `updatedAt` guard fires on a silent no-op.
+- **Done transition wording:** `releaseLock` routes through the adapter's `transition_status(done)` op; in Linear, that's `mcp__linear__save_issue(id, state="Done")`, or `UpdateIssue` with `state: {name: "Done"}` on the renamed server. The `TrackerProvider` post-call `updatedAt` guard fires on a silent no-op.
 - **Abort boundary:** skip `releaseLock` on gate failure, Spec Breakout, user rejection at step 15, or any Phase 1–3 early exit — the in-flight claim must survive for the `already-ours` resume path.
 - **Double-call avoidance:** on a full-milestone run where § Milestone Archival fires, the archival path's `releaseLock` call per archived FR consumes the responsibility — step 15 skips those FRs.
 
@@ -140,7 +140,8 @@ concrete pattern via the active adapter's `## Tool surface` table.
    tracker-write hook requires before the claim's transition. A ticket that
    is not ours never reaches the routing below. The tracker-write hook counts
    an Adopt answer only when the question's own text names the ticket key (options alone do not count), and the latest such answer before the write governs.
-1. **Read state + assignee.** Call `mcp__<tracker>__get_issue(<id>)`. Capture
+1. **Read state + assignee.** Call `mcp__<tracker>__get_issue(<id>)` (`RetrieveEntities` on
+   Linear's renamed server). Capture
    `status`, `assigneeId` / `assignee`, and `updatedAt`.
 2. **Decision routing (five-way)** — the table `claimRoute(status, assignee,
    currentUser)` in `adapters/_shared/src/tracker_provider.ts`, the same
@@ -168,7 +169,8 @@ concrete pattern via the active adapter's `## Tool surface` table.
    target plus the `assignee` field set to the current user. This is the
    through-In-Progress hop — never skip directly to Done.
 4. **Verify the write landed (silent no-op trap).** Re-fetch via
-   `mcp__<tracker>__get_issue(<id>)` and assert that `updatedAt` /
+   `mcp__<tracker>__get_issue(<id>)` (`RetrieveEntities` on
+   Linear's renamed server) and assert that `updatedAt` /
    `startedAt` advanced past the pre-call value, AND `status ==
    status_mapping[in_progress]`, AND `assignee == currentUser`. If any
    assertion fails, raise an NFR-10 canonical-shape refusal (the silent
@@ -189,7 +191,8 @@ post-release verification (Phase 4d steps b + c). Same shape as the Claim
 runbook above — operational mirror of the Provider TS interface.
 
 1. **Pre-release pre-state assertion.** Call
-   `mcp__<tracker>__get_issue(<id>)` and assert the current `status` is
+   `mcp__<tracker>__get_issue(<id>)` (`RetrieveEntities` on
+   Linear's renamed server) and assert the current `status` is
    `status_mapping[in_progress]` OR `status_mapping[done]`. Any other
    pre-state — `Backlog`, `Unstarted`, `Cancelled`, etc. — surfaces a
    `TrackerReleaseLockPreconditionError` (NFR-10 canonical refusal)
@@ -204,7 +207,8 @@ runbook above — operational mirror of the Provider TS interface.
    row in `adapters/<tracker>.md` § Tool surface and invoke that MCP call
    with the target `status_mapping[done]`. Returns `transitioned`.
 4. **Post-release verify (silent no-op trap).** Re-fetch via
-   `mcp__<tracker>__get_issue(<id>)` and assert `status ==
+   `mcp__<tracker>__get_issue(<id>)` (`RetrieveEntities` on
+   Linear's renamed server) and assert `status ==
    status_mapping[done]`. AND assert `updatedAt` / `completedAt` advanced
    past the pre-call value (skipped on the `already-released` branch — no
    write was performed). If either assertion fails, surface an NFR-10

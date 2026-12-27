@@ -279,7 +279,7 @@ function buildMessage(
       `failure on this arm, and renaming the milestone would NOT fix it. What is absent is a milestone whose ` +
       `identifier derives to \`${expectedToken}\` (the leading six hex of its uuid): confirm the milestone still ` +
       "exists in the project and that this issue points at it, then re-attach via " +
-      "mcp__linear__save_issue(id=<ticket>, milestone=<that milestone's identifier>) — the tool schema documents " +
+      "mcp__linear__save_issue(id=<ticket>, milestone=<that milestone's identifier>), or on the renamed server UpdateIssue with `milestone: {id}` — the older tool's schema documents " +
       "the parameter as \"Milestone name or ID\", and /implement Phase 1 calls attachProjectMilestone() " +
       "idempotently to do the same. If the milestone is gone for good, re-derive the milestone id from one that " +
       "exists: the plan FILE, its `## M_<key> — <Title>` heading and each bound FR's `milestone:` frontmatter all " +
@@ -295,7 +295,7 @@ function buildMessage(
       ? "Or attach manually via your tracker's edit-issue call (e.g. mcp__atlassian__editJiraIssue additional_fields.parent) setting the issue's `parent` to the milestone Epic's key."
       : binding === "label"
         ? "Or attach manually via your tracker's edit-issue call (e.g. mcp__atlassian__editJiraIssue) adding the `milestone-<M-token>` label to the issue's existing labels (read-merge-write — never clobber)."
-        : "Or attach manually via mcp__linear__save_issue(id=<ticket>, milestone=<canonical name from plan heading>).";
+        : "Or attach manually via mcp__linear__save_issue(id=<ticket>, milestone=<canonical name from plan heading>), or on the renamed server UpdateIssue with `milestone: {id}`.";
   // The mismatch half branches on binding exactly like the manual-attach half
   // above: each arm names a write call the bound adapter actually documents
   // (adapters/linear.md / adapters/jira.md), and every arm preserves the
@@ -305,7 +305,7 @@ function buildMessage(
       ? "If the local plan-file heading is correct, re-point the issue's `parent` at the milestone Epic for that heading via mcp__atlassian__editJiraIssue additional_fields.parent. If the tracker side is correct, edit specs/plan/M<N>.md heading to match."
       : binding === "label"
         ? "If the local plan-file heading is correct, update the issue's milestone label to the `milestone-<M-token>` derived from that heading via mcp__atlassian__editJiraIssue (read-merge-write the existing labels — never clobber). If the tracker side is correct, edit specs/plan/M<N>.md heading to match."
-        : "If the local plan-file heading is correct, rename the tracker milestone to that exact string via mcp__linear__save_issue(id=<ticket>, milestone=<canonical name from plan heading>) — /implement Phase 1 performs the same attach idempotently. If the tracker side is correct, edit specs/plan/M<N>.md heading to match.";
+        : "If the local plan-file heading is correct, rename the tracker milestone to that exact string via mcp__linear__save_issue(id=<ticket>, milestone=<canonical name from plan heading>), or on the renamed server attach the milestone of that name via UpdateIssue with `milestone: {id}` — /implement Phase 1 performs the same attach idempotently. If the tracker side is correct, edit specs/plan/M<N>.md heading to match.";
   const remedy =
     kind === "missing"
       ? `Run /implement Phase 1 against this FR — Phase 1 entry calls attachProjectMilestone() idempotently. ${manualAttach}`

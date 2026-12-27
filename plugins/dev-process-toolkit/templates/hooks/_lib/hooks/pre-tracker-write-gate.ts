@@ -40,6 +40,7 @@ import { milestoneLabel } from "../../../../adapters/_shared/src/attach_project_
 import { containerListingRowsComplete, governingDecision, isCanonicalContainerListing, normalizeMilestoneTitle } from "../../../../adapters/_shared/src/milestone_token.ts";
 import { resolveInterviewAnswer } from "../../../../adapters/_shared/src/auto_answers.ts";
 import { EPIC_EDIT_INPUT_KEYS, exemptsJoinConsent, isStatusOnlyTransition, labelsEnvelope, linkNeedsEverySide, perQuestionConsent, relationTargets } from "../../../../adapters/_shared/src/join_consent_ownership.ts";
+import { canonicalLinearCall, isLinearServer, KnownLinearIds, LINEAR_CORE_WRITES, LINEAR_SERVER_WRITES, type LinearProblem, mcpName, readsByName, type RecordedCall } from "../../../../adapters/_shared/src/linear_call.ts";
 import { ATLASSIAN_EXECUTE_TOOLS, canonicalAtlassianCall, GRAPH_ITEM_TARGET_TYPES, type CanonicalAtlassianCall } from "../../../../adapters/_shared/src/atlassian_call.ts";
 import { browseHostMatches, siteKeyFor, siteMatches } from "../../../../adapters/_shared/src/atlassian_site.ts";
 import { checkVersionFloor, runningDptVersion } from "../../../../adapters/_shared/src/dpt_version.ts";
@@ -49,7 +50,7 @@ import { checkVersionFloor, runningDptVersion } from "../../../../adapters/_shar
 import { forgedSettingsFiles, trackerWriteGateSetting } from "../../../../adapters/_shared/src/tracker_write_gate_setting.ts";
 import { detectSettingsSource, SETTINGS_FILE } from "../../../../adapters/_shared/src/project_settings.ts";
 import { bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, realpathOr } from "../../../../adapters/_shared/src/shell_invocations.ts";
-import { flaggedError, inBandError, listingRequestCursor, readTrackerItem, readTrackerListing, trackerItemKey, unkeyedJiraItem } from "../../../../adapters/_shared/src/tracker_answer.ts";
+import { flaggedError, inBandError, isLinearKnowingTool, isLinearUuid, linearEntityRows, listingRequestCursor, OWNERSHIP_SELECT, readTrackerItem, readTrackerListing, trackerItemKey, unkeyedJiraItem } from "../../../../adapters/_shared/src/tracker_answer.ts";
 
 /** Kept exported from here, where it was declared until the two gates started sharing it. */
 export { simpleCommandWords } from "../../../../adapters/_shared/src/shell_invocations.ts";
@@ -59,9 +60,9 @@ export { NON_PLAIN_CONSTRUCTS, nonPlainConstruct, type NonPlainConstruct } from 
 export const HOOK_NAME = "pre-tracker-write-gate";
 
 // ---------------------------------------------------------------------------
-// §1 — the ONE list the hooks.json matcher is generated from: 31 names, 11
+// §1 — the ONE list the hooks.json matcher is generated from: 76 names, 11
 // Atlassian + 20 Linear (STE-607's 26, plus STE-649's addTeamworkGraphContext and
-// the v2 names of STE-865 and STE-866)
+// the v2 names of STE-865 and STE-866) + 45 of Linear's renamed server (STE-967)
 // ---------------------------------------------------------------------------
 
 const ATLASSIAN_WRITE_TOOLS = [
@@ -101,13 +102,19 @@ const LINEAR_WRITE_TOOLS = [
   "save_document",
 ] as const;
 
-export const TRACKER_WRITE_TOOLS: readonly string[] = [...ATLASSIAN_WRITE_TOOLS, ...LINEAR_WRITE_TOOLS];
+/** STE-967 — the renamed Linear writes: the first group on any server, the second on a Linear server only. */
+const LINEAR_RENAMED_WRITE_TOOLS: readonly string[] = [...LINEAR_CORE_WRITES, ...LINEAR_SERVER_WRITES];
+
+export const TRACKER_WRITE_TOOLS: readonly string[] = [...ATLASSIAN_WRITE_TOOLS, ...LINEAR_WRITE_TOOLS, ...LINEAR_RENAMED_WRITE_TOOLS];
+
+/** STE-967 — any tool of a server whose name contains "linear": the hook sorts the reads out and refuses a write it does not know. */
+export const LINEAR_SERVER_MATCHER = "^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__.+$";
 
 /** STE-866 — the generic tools that run any operation by name: gated by that operation, so never in `TRACKER_WRITE_TOOLS`. */
 export const TRACKER_EXECUTE_TOOLS: readonly string[] = ATLASSIAN_EXECUTE_TOOLS;
 
-/** The hooks.json PreToolUse matcher, generated from `TRACKER_WRITE_TOOLS` and `TRACKER_EXECUTE_TOOLS`: any server spelling. */
-export const TRACKER_WRITE_MATCHER = `^mcp__.+__(${[...TRACKER_WRITE_TOOLS, ...TRACKER_EXECUTE_TOOLS].join("|")})$`;
+/** The hooks.json PreToolUse matcher, generated from `TRACKER_WRITE_TOOLS` and `TRACKER_EXECUTE_TOOLS`: any server spelling, and every tool of a Linear server. */
+export const TRACKER_WRITE_MATCHER = `^mcp__.+__(${[...TRACKER_WRITE_TOOLS, ...TRACKER_EXECUTE_TOOLS].join("|")})$|${LINEAR_SERVER_MATCHER}`;
 
 /** §1 — names that only read: the inventory's (adapters/_shared/data/tracker-tool-inventory.json, AC-STE-607.2) and the v2 Atlassian ones (STE-866). */
 export const TRACKER_READ_TOOLS: readonly string[] = [
@@ -221,6 +228,50 @@ export const TRACKER_READ_TOOLS: readonly string[] = [
   "list_templates",
   "list_users",
   "search_documentation",
+  // linear, renamed (2026-12-26); an unlisted name is read by `readsByName`
+  "AggregateProjects",
+  "CheckTriageResponsibility",
+  "DescribeEntityTypes",
+  "ExtractImages",
+  "GetCurrentUser",
+  "GetProjectUpdateDraft",
+  "GetRiskAssessment",
+  "ListAutomationRepositories",
+  "ListAutomations",
+  "ListCycles",
+  "ListDocumentTemplates",
+  "ListDocuments",
+  "ListEligibleTeamsForSkillSharing",
+  "ListInboxNotifications",
+  "ListInitiativeLabels",
+  "ListIssueLabels",
+  "ListIssueTemplates",
+  "ListIssueViews",
+  "ListIssues",
+  "ListProjectLabels",
+  "ListProjectTemplates",
+  "ListProjectUpdates",
+  "ListProjectViews",
+  "ListProjects",
+  "ListReviewCriteria",
+  "ListTeamMembers",
+  "ListTeamResources",
+  "ListTeams",
+  "ListUserSkills",
+  "ListUsers",
+  "ListWorkspaceResources",
+  "QueryIssueActivity",
+  "QueryProjectActivity",
+  "ReadFile",
+  "ReadSkillGuide",
+  "RetrieveEntities",
+  "SearchDocumentation",
+  "SearchEntities",
+  "SuggestDocumentProperties",
+  "SuggestIconProperties",
+  "SuggestIssueProperties",
+  "SuggestProjectProperties",
+  "ViewImage",
 ];
 
 /** §1 — inventory and v2 Atlassian write names deliberately not gated, each with a one-line reason (AC-STE-607.2). */
@@ -262,6 +313,55 @@ export const UNGATED_WRITE_TOOLS: Readonly<Record<string, string>> = {
   save_release: "Linear release write; releases are not a container the toolkit mints or binds.",
   save_release_note: "Linear release-note write; release notes are not a container the toolkit binds.",
   mark_notification: "Linear notification state is per-user and touches no shared ticket.",
+  // linear, renamed (2026-12-26)
+  AddTeamMember: "Linear team membership or team home; no ticket or container is touched.",
+  BulkAddTeamMember: "Linear team membership or team home; no ticket or container is touched.",
+  CreateDocumentTemplate: "Linear template definition; no existing ticket or container is touched.",
+  CreateFile: "Only stores a file or mints an upload URL; the attachment write itself (CreateAttachmentFromUpload) is gated.",
+  CreateInitiativeLabel: "Linear initiative label; initiatives are not a container the toolkit binds.",
+  CreateIssueTemplate: "Linear template definition; no existing ticket or container is touched.",
+  CreateIssueView: "Linear saved view; views carry no ticket ownership tag.",
+  CreateProjectTemplate: "Linear template definition; no existing ticket or container is touched.",
+  CreateProjectView: "Linear saved view; views carry no ticket ownership tag.",
+  CreateTeam: "Linear team membership or team home; no ticket or container is touched.",
+  CreateTeamResource: "Linear team membership or team home; no ticket or container is touched.",
+  CreateUserSkill: "Linear user skill; no ticket or container is touched.",
+  CreateWorkspaceResource: "Linear workspace or team home; no ticket or container is touched.",
+  DeleteAutomation: "Linear automation removal; no ticket or container is touched.",
+  DeleteDocumentTemplate: "Linear template definition; no existing ticket or container is touched.",
+  DeleteInitiativeLabel: "Linear initiative label; initiatives are not a container the toolkit binds.",
+  DeleteIssueView: "Linear saved view; views carry no ticket ownership tag.",
+  DeleteProjectUpdateDraft: "A project update draft is per-user and unpublished.",
+  DeleteProjectView: "Linear saved view; views carry no ticket ownership tag.",
+  DeleteReviewCriterion: "Linear code-review write; acts on a pull request, not on a ticket or container.",
+  DeleteTeamResource: "Linear team membership or team home; no ticket or container is touched.",
+  DeleteUserSkill: "Linear user skill; no ticket or container is touched.",
+  DeleteWorkspaceResource: "Linear workspace or team home; no ticket or container is touched.",
+  MergeInitiativeLabels: "Linear initiative label; initiatives are not a container the toolkit binds.",
+  PinDocument: "Linear workspace or team home; no ticket or container is touched.",
+  PrepareFileUpload: "Only stores a file or mints an upload URL; the attachment write itself (CreateAttachmentFromUpload) is gated.",
+  RemoveTeamMember: "Linear team membership or team home; no ticket or container is touched.",
+  RerunPullRequestReview: "Linear code-review write; acts on a pull request, not on a ticket or container.",
+  RestoreInitiativeLabel: "Linear initiative label; initiatives are not a container the toolkit binds.",
+  RetireInitiativeLabel: "Linear initiative label; initiatives are not a container the toolkit binds.",
+  SaveReviewCriterion: "Linear code-review write; acts on a pull request, not on a ticket or container.",
+  SetReminder: "Linear reminders and notifications are per-user and touch no shared ticket.",
+  SubmitPullRequestReview: "Linear code-review write; acts on a pull request, not on a ticket or container.",
+  UpdateCycle: "Linear cycle write; cycles are not a container the toolkit mints or binds.",
+  UpdateDocumentTemplate: "Linear template definition; no existing ticket or container is touched.",
+  UpdateInboxNotification: "Linear reminders and notifications are per-user and touch no shared ticket.",
+  UpdateInitiativeLabel: "Linear initiative label; initiatives are not a container the toolkit binds.",
+  UpdateIssueTemplate: "Linear template definition; no existing ticket or container is touched.",
+  UpdateIssueView: "Linear saved view; views carry no ticket ownership tag.",
+  UpdateProjectTemplate: "Linear template definition; no existing ticket or container is touched.",
+  UpdateProjectView: "Linear saved view; views carry no ticket ownership tag.",
+  UpdatePullRequestReviewFinding: "Linear code-review write; acts on a pull request, not on a ticket or container.",
+  UpdateRiskAssessment: "Linear code-review write; acts on a pull request, not on a ticket or container.",
+  UpdateTeamMemberRole: "Linear team membership or team home; no ticket or container is touched.",
+  UpdateTeamResource: "Linear team membership or team home; no ticket or container is touched.",
+  UpdateUserSkill: "Linear user skill; no ticket or container is touched.",
+  UpdateWorkspaceResource: "Linear workspace or team home; no ticket or container is touched.",
+  UpsertProjectUpdateDraft: "A project update draft is per-user and unpublished.",
   prepare_attachment_upload: "Only mints an upload URL; the attachment write itself (create_attachment_from_upload) is gated.",
 };
 
@@ -353,6 +453,48 @@ export interface TrackerCall {
   unlisted?: boolean;
   /** The gated call's own tool_use id (`payload.tool_use_id`), already in the transcript. */
   toolUseId?: string;
+  /** STE-967 — the renamed Linear tool the session called; `tool` is the older one whose rules grade it. */
+  sentAs?: string;
+  /** STE-967 — the tickets a renamed issue write changes, by key. */
+  subjects?: string[];
+  /** STE-967 — why a call to Linear is refused in every shared repository, whatever was decided for it. */
+  problem?: LinearProblem;
+  /** STE-967 — the server a Linear call went to. */
+  server?: string;
+  /** STE-967 — the server of a renamed call, when its name does not say it is Linear's. */
+  otherServer?: string;
+}
+
+/** The tool a refusal names: the one the session called. */
+const sentAs = (call: TrackerCall): string => call.sentAs ?? call.tool;
+
+/** STE-967 — the ids a server's recorded answers make known. */
+type LinearIds = (server: string) => KnownLinearIds;
+const NO_IDS: LinearIds = (server) => new KnownLinearIds([], server);
+
+/**
+ * STE-967 — a call of Linear's renamed server in the older vocabulary
+ * (`canonicalLinearCall`), or an unknown tool of a Linear server with its
+ * problem; null when the gate has nothing to check, undefined when the name is
+ * no such tool.
+ */
+function identifyRenamedLinear(full: string, input: Record<string, unknown>, ids: LinearIds): TrackerCall | null | undefined {
+  const at = mcpName(full);
+  if (at === null) return undefined;
+  const { server, tool } = at;
+  const linear = isLinearServer(server);
+  if (LINEAR_CORE_WRITES.includes(tool) || (linear && LINEAR_SERVER_WRITES.includes(tool))) {
+    const call = canonicalLinearCall(tool, input, ids(server));
+    return call === null ? null : { ...call, adapter: "linear", unplaced: [], sentAs: tool, server, ...(linear ? {} : { otherServer: server }) };
+  }
+  const listed = [...ATLASSIAN_WRITE_TOOLS, ...LINEAR_WRITE_TOOLS, ...TRACKER_EXECUTE_TOOLS].includes(tool);
+  if (!linear || listed) return undefined;
+  if (TRACKER_READ_TOOLS.includes(tool) || Object.hasOwn(UNGATED_WRITE_TOOLS, tool) || readsByName(tool)) return null;
+  const problem = {
+    why: "the toolkit does not know this tool of the Linear server, so what it writes cannot be checked",
+    remedy: "use a tool the toolkit knows (adapters/linear.md), or have a person make the change in Linear; the toolkit has to list the tool in a reviewed change before a session may call it.",
+  };
+  return { tool, adapter: "linear", input, unplaced: [], problem };
 }
 
 /**
@@ -363,7 +505,8 @@ export interface TrackerCall {
 function unplaceableOperation(wrapper: string, input: Record<string, unknown>): string | null {
   const { name, inputs } = input;
   if (typeof name !== "string" || name === "") return `the ${wrapper} call names no operation`;
-  const atlassian = !name.includes("_");
+  // The Atlassian names start in lower case; Linear's renamed ones do not (STE-967).
+  const atlassian = /^[a-z][^_]*$/.test(name);
   if (atlassian && TRACKER_READ_TOOLS.includes(name)) return null;
   const listed = atlassian && Object.hasOwn(UNGATED_WRITE_TOOLS, name);
   if (!listed && !(ATLASSIAN_WRITE_TOOLS as readonly string[]).includes(name)) {
@@ -378,12 +521,16 @@ function unplaceableOperation(wrapper: string, input: Record<string, unknown>): 
 /**
  * Recognise a tracker write under any server spelling: `mcp__<server>__<tool>`.
  * The one entry where an Atlassian call is translated (STE-865), so every rule
- * below reads the v1 vocabulary.
+ * below reads the v1 vocabulary; a renamed Linear call is translated here too
+ * (STE-967), its ids read through `ids`.
  */
-export function identifyTrackerCall(payload: HookPayload): TrackerCall | null {
+export function identifyTrackerCall(payload: HookPayload, ids: LinearIds = NO_IDS): TrackerCall | null {
   const full = payload.tool_name;
   if (typeof full !== "string" || !full.startsWith("mcp__")) return null;
-  const tool = [...TRACKER_WRITE_TOOLS, ...TRACKER_EXECUTE_TOOLS].find((t) => full.endsWith(`__${t}`) && full.length > `mcp____${t}`.length);
+  const given = payload.tool_input && typeof payload.tool_input === "object" && !Array.isArray(payload.tool_input) ? (payload.tool_input as Record<string, unknown>) : {};
+  const renamed = identifyRenamedLinear(full, given, ids);
+  if (renamed !== undefined) return renamed === null ? null : { ...renamed, ...(typeof payload.tool_use_id === "string" ? { toolUseId: payload.tool_use_id } : {}) };
+  const tool = [...ATLASSIAN_WRITE_TOOLS, ...LINEAR_WRITE_TOOLS, ...TRACKER_EXECUTE_TOOLS].find((t) => full.endsWith(`__${t}`) && full.length > `mcp____${t}`.length);
   if (tool === undefined) return null;
   const wrapped = TRACKER_EXECUTE_TOOLS.includes(tool);
   const adapter: WorkspaceAdapterKey = wrapped || (ATLASSIAN_WRITE_TOOLS as readonly string[]).includes(tool)
@@ -409,6 +556,7 @@ export function identifyTrackerCall(payload: HookPayload): TrackerCall | null {
     adapter,
     input: call.input,
     unplaced: call.unplaced,
+    ...(adapter === "linear" ? { server: mcpName(full)?.server } : {}),
     ...(call.wrapperKeys ? { wrapperKeys: call.wrapperKeys } : {}),
     ...(call.unknownGraphType ? { unknownGraphType: call.unknownGraphType } : {}),
     ...(call.subjectUrl !== undefined ? { subjectUrl: call.subjectUrl } : {}),
@@ -510,6 +658,41 @@ function parseLines(lines: string[]): Array<ParsedLine | null> {
       return null;
     }
   });
+}
+
+const LINEAR_IDS = new WeakMap<Array<ParsedLine | null>, LinearIds>();
+
+/** STE-967 — the ids this transcript's recorded Linear answers make known, per server; read once per parse. */
+function linearIds(parsed: Array<ParsedLine | null>): LinearIds {
+  const memo = LINEAR_IDS.get(parsed);
+  if (memo) return memo;
+  const requests = new Map<string, { name: unknown; input: unknown }>();
+  const calls: RecordedCall[] = [];
+  for (const p of parsed) {
+    for (const b of p?.blocks ?? []) {
+      if (b.type === "tool_use" && typeof b.id === "string" && isLinearKnowingTool(mcpName(b.name)?.tool ?? "")) requests.set(b.id, { name: b.name, input: b.input });
+      if (b.type !== "tool_result" || typeof b.tool_use_id !== "string") continue;
+      const request = requests.get(b.tool_use_id);
+      if (request) calls.push({ ...request, answer: jsonOf(resultText(b.content)), isError: b.is_error === true });
+    }
+  }
+  const servers = new Map<string, KnownLinearIds>();
+  const ids: LinearIds = (server) => {
+    let known = servers.get(server);
+    if (!known) servers.set(server, (known = new KnownLinearIds(calls, server)));
+    return known;
+  };
+  LINEAR_IDS.set(parsed, ids);
+  return ids;
+}
+
+/** A text parsed whole as JSON, or undefined. */
+function jsonOf(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
 
 function contentBlocks(line: string): ContentBlock[] {
@@ -940,16 +1123,17 @@ export function isCreate(tool: string, input: Record<string, unknown>): boolean 
 function trackerCallIn(
   b: ContentBlock,
   adapter: WorkspaceAdapterKey,
+  ids: LinearIds,
   accept: (tool: string, input: Record<string, unknown>) => boolean,
 ): TrackerCall | null {
   if (b.type !== "tool_use" || typeof b.name !== "string") return null;
-  const c = identifyTrackerCall({ tool_name: b.name, tool_input: b.input } as unknown as HookPayload);
+  const c = identifyTrackerCall({ tool_name: b.name, tool_input: b.input } as unknown as HookPayload, ids);
   return c && c.adapter === adapter && accept(c.tool, c.input) ? c : null;
 }
 
 /** The ticket create call a transcript tool_use block made for `adapter`, or null. */
-function createCallIn(b: ContentBlock, adapter: WorkspaceAdapterKey): TrackerCall | null {
-  return trackerCallIn(b, adapter, isCreate);
+function createCallIn(b: ContentBlock, adapter: WorkspaceAdapterKey, ids: LinearIds): TrackerCall | null {
+  return trackerCallIn(b, adapter, ids, isCreate);
 }
 
 /**
@@ -958,14 +1142,19 @@ function createCallIn(b: ContentBlock, adapter: WorkspaceAdapterKey): TrackerCal
  * ticket creates of §4, or the milestone-container creates of STE-608.
  */
 interface CreateKind {
-  pick: (b: ContentBlock, adapter: WorkspaceAdapterKey) => TrackerCall | null;
+  pick: (b: ContentBlock, adapter: WorkspaceAdapterKey, ids: LinearIds) => TrackerCall | null;
   shape: (c: TrackerCall) => CreateShape;
 }
 
 const TICKET_CREATES: CreateKind = {
   pick: createCallIn,
-  shape: (c) => callShape(c.adapter, c.input),
+  shape: ticketShape,
 };
+
+function ticketShape(c: TrackerCall): CreateShape {
+  const shape = callShape(c.adapter, c.input);
+  return c.sentAs !== undefined && shape.team === "" ? { ...shape, teamless: true } : shape;
+}
 
 function asKey(v: unknown): string {
   if (typeof v === "string") return v;
@@ -988,6 +1177,10 @@ interface CreateShape {
   title: string;
   labels: string[];
   container: string;
+  /** STE-967 — the milestone's name, when a recorded answer shows it. */
+  containerName?: string;
+  /** STE-967 — the renamed create names no team: Linear picks one, so a receipt's team is not met. */
+  teamless?: boolean;
 }
 
 function callShape(adapter: WorkspaceAdapterKey, input: Record<string, unknown>): CreateShape {
@@ -1010,6 +1203,7 @@ function callShape(adapter: WorkspaceAdapterKey, input: Record<string, unknown>)
     title: typeof input.title === "string" ? input.title : "",
     labels: stringList(input.labels),
     container: asKey(input.milestone),
+    ...(typeof input.milestoneName === "string" ? { containerName: input.milestoneName } : {}),
   };
 }
 
@@ -1056,6 +1250,7 @@ function createMismatch(
   if (projectDiffers || teamDiffers) {
     return `project "${call.project}" differs from the receipt's "${receipt.project}"`;
   }
+  if (call.teamless && receipt.team !== "") return `it names no team, and the receipt's is "${receipt.team}"`;
   if (normalizeTitleForCompare(call.title) !== normalizeTitleForCompare(receipt.title)) {
     return `title "${call.title}" differs from the receipt's "${receipt.title}"`;
   }
@@ -1149,7 +1344,7 @@ function createsBefore(
     if (b.type !== "tool_use") continue;
     if (gatedId !== undefined && b.id === gatedId) return out;
     if (typeof b.id === "string" && neverReached.has(b.id)) continue;
-    const c = kind.pick(b, adapter);
+    const c = kind.pick(b, adapter, linearIds(parsed));
     if (c) out.push({ line: idx, shape: kind.shape(c) });
   }
   return out;
@@ -1285,7 +1480,7 @@ function priorCreates(
       gatedMessage = messageIdOf(record);
     }
     if (b.type === "tool_use" && typeof b.id === "string" && b.id !== gatedId) {
-      const c = kind.pick(b, adapter);
+      const c = kind.pick(b, adapter, linearIds(parsed));
       if (c) creates.set(b.id, { ordinal, line: idx, message: messageIdOf(record), shape: kind.shape(c), call: c });
     } else if (b.type === "tool_result" && typeof b.tool_use_id === "string" && creates.has(b.tool_use_id)) {
       const failed = isErrorResult(adapter, b);
@@ -1324,16 +1519,28 @@ function priorCreates(
  * and the STE-644 re-list compare container titles; review R2-AC642.1).
  */
 function sameContainer(a: CreateShape, b: CreateShape): boolean {
-  return normalizeMilestoneTitle(a.title) === normalizeMilestoneTitle(b.title) && sameName(a.project, b.project);
+  return normalizeMilestoneTitle(a.title) === normalizeMilestoneTitle(b.title) && sameProject(a, b);
 }
 
 /** The same ticket: title (normalized), project and container — labels aside. */
 function sameTicket(a: CreateShape, b: CreateShape): boolean {
   return (
     normalizeTitleForCompare(a.title) === normalizeTitleForCompare(b.title) &&
-    sameName(a.project, b.project) &&
-    sameName(a.container, b.container)
+    sameProject(a, b) &&
+    (sameName(a.container, b.container) || sameMilestoneRef(a, b))
   );
+}
+
+/** STE-967 — one project, also when one create gives a uuid no recorded answer shows: it counts as possibly the same. */
+function sameProject(a: CreateShape, b: CreateShape): boolean {
+  return sameName(a.project, b.project) || isLinearUuid(a.project) !== isLinearUuid(b.project);
+}
+
+/** STE-967 — one milestone, given by id in one create and by name in the other; an id whose name is not known is possibly the same. */
+function sameMilestoneRef(a: CreateShape, b: CreateShape): boolean {
+  if (a.container === "" || b.container === "" || isLinearUuid(a.container) === isLinearUuid(b.container)) return false;
+  const [byId, byName] = isLinearUuid(a.container) ? [a, b] : [b, a];
+  return byId.containerName === undefined || sameName(byId.containerName, byName.container);
 }
 
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1361,10 +1568,10 @@ function gateCreate(
   note: string,
   cwdTop: string | null,
 ): ExitCode {
-  const shape = callShape(call.adapter, call.input);
+  const shape = ticketShape(call);
   if (shape.project === "" && shape.team === "") {
     return refuse(
-      `${call.tool} names no project, so its target among ${declared.map((d) => d.root).join(", ")} cannot be resolved.${note}`,
+      `${sentAs(call)} names no project, so its target among ${declared.map((d) => d.root).join(", ")} cannot be resolved.${note}`,
       `pass the project the ${DECIDE_CMD} receipt was written for, then retry.`,
     );
   }
@@ -1373,9 +1580,16 @@ function gateCreate(
     // §4 — an id or slug cannot be told apart from a declared container, so it
     // is refused as unresolvable; a plainly named other container is not ours.
     const opaque = opaqueContainer(call.adapter, shape);
+    // STE-967 — Linear picks what a renamed create leaves out, so only one that names both is known to go elsewhere.
+    if (call.sentAs !== undefined && (shape.project === "" || shape.team === "")) {
+      return refuse(
+        `${sentAs(call)} names no ${shape.project === "" ? "project" : "team"}, so where the ticket would be made is not known.${note}`,
+        `name both the team and the project, then retry.`,
+      );
+    }
     if (opaque === null) return 0; // §3 — no declared target binds this container
     return refuse(
-      `${call.tool} names its container by the id "${opaque}", which cannot be resolved against the declared targets ${declared.map((d) => `${d.root} (${d.binding.team ? `team ${d.binding.team}, ` : ""}project ${d.binding.project ?? "none"})`).join(", ")}.${note}`,
+      `${sentAs(call)} names its container by the id "${opaque}", which cannot be resolved against the declared targets ${declared.map((d) => `${d.root} (${d.binding.team ? `team ${d.binding.team}, ` : ""}project ${d.binding.project ?? "none"})`).join(", ")}.${note}`,
       `name the ${call.adapter === "jira" ? "project by its key" : "team and project by the names the declaration uses"}, as the createPayload ${DECIDE_CMD} printed does, then retry.`,
     );
   }
@@ -1387,15 +1601,18 @@ function gateCreate(
     }
     if (tagged.length !== 1) {
       return refuse(
-        `${call.tool} into ${shape.project || shape.team}: labels [${shape.labels.join(", ")}] carry ${tagged.length === 0 ? "no" : "more than one"} repo tag of the declared targets ${binding.map((d) => `${d.root} (${d.binding.repoTag})`).join(", ")}, so the target cannot be resolved.${note}`,
+        `${sentAs(call)} into ${shape.project || shape.team}: labels [${shape.labels.join(", ")}] carry ${tagged.length === 0 ? "no" : "more than one"} repo tag of the declared targets ${binding.map((d) => `${d.root} (${d.binding.repoTag})`).join(", ")}, so the target cannot be resolved.${note}`,
         `carry exactly one target's repo tag in the labels and run ${DECIDE_CMD} in that repository, then retry.`,
       );
     }
     target = tagged[0];
   }
   if (targetsAtSite(call, [target]).length === 0) return refuseOtherSite(call, [target], note);
+  // STE-967 AC.12 — the renamed create only: the older one keeps the result it has always given.
+  const related = call.sentAs === undefined ? null : refuseRelations(call, [target], note);
+  if (related !== null) return related;
   const tag = target.binding.repoTag ?? "";
-  const where = `${call.tool} in ${target.root}`;
+  const where = `${sentAs(call)} in ${target.root}`;
   // STE-642 — a create of this ticket that returned its key settled it: no
   // create receipt, fresh or not, authorises a second create of it.
   // One parse of the transcript serves every walk below.
@@ -1515,7 +1732,7 @@ function refuseSameTag(
   const where = announced.length > 0 ? `this session's receipts were announced in ${announced.join(", ")}` : "no receipt of this session was announced in any of them";
   const from = cwdTop !== null ? `, and the call runs from ${cwdTop}` : "";
   return refuse(
-    `${call.tool} into ${shape.project || shape.team}: the repo tag ${tagged[0].binding.repoTag} is declared by ${roots.length} ${kind} (${roots.join(", ")}); ${where}${from}, so the target cannot be resolved.${note}`,
+    `${sentAs(call)} into ${shape.project || shape.team}: the repo tag ${tagged[0].binding.repoTag} is declared by ${roots.length} ${kind} (${roots.join(", ")}); ${where}${from}, so the target cannot be resolved.${note}`,
     unreadable.length > 0
       ? `check that each of those roots is a git checkout, then run the deciding commands and this write from ONE of them and retry.`
       : oneRepo
@@ -1718,7 +1935,7 @@ function gateAttachTarget(
   note: string,
   parsed: Array<ParsedLine | null>,
 ): ExitCode {
-  const where = `${call.tool} in ${target.root}`;
+  const where = `${sentAs(call)} in ${target.root}`;
   const project = shape.project !== "" ? shape.project : shape.team;
   const all = attachTargets(announcements, created, target.root, sessionId, call.adapter, parsed).filter((t) =>
     sameName(t.project, project),
@@ -1830,7 +2047,7 @@ function refuseOtherSite(call: TrackerCall, targets: DeclaredTarget[], note: str
     return [` If ${raw} is the site ${root} declares, have the operator add \`${hint.key}: ${hint.value}\` to its task_tracking.jira settings.`];
   });
   return refuse(
-    `${call.tool} names ${shown}, which is not the Jira site declared by ${roots.join(", ")}.${note}`,
+    `${sentAs(call)} names ${shown}, which is not the Jira site declared by ${roots.join(", ")}.${note}`,
     `send the call with the declared site as its cloudId, then retry.${hints.join("")}`,
   );
 }
@@ -1842,6 +2059,7 @@ function isLinkTool(tool: string): boolean {
 
 /** The input fields a ticket call names its subject in: both sides of a link, else the issue fields. */
 function subjectValues(call: TrackerCall): unknown[] {
+  if (call.subjects !== undefined) return call.subjects;
   const i = call.input;
   if (call.tool === "createIssueLink") return [i.inwardIssue, i.outwardIssue];
   if (call.tool === "addTeamworkGraphContext") {
@@ -1920,7 +2138,7 @@ function gateBrowseHosts(call: TrackerCall, declared: DeclaredTarget[], note: st
   if (unresolved.length === 0) return 0;
   const sites = [...new Set(declared.flatMap((d) => (d.binding.site ? [`${d.binding.site} (${d.root})`] : [])))].join(", ");
   return refuse(
-    `${call.tool}: ${unresolved.map((u) => `"${u}"`).join(", ")} cannot be resolved to a ticket key — a /browse/<KEY> URL resolves only over https on the declared Jira site: ${sites}.${note}`,
+    `${sentAs(call)}: ${unresolved.map((u) => `"${u}"`).join(", ")} cannot be resolved to a ticket key — a /browse/<KEY> URL resolves only over https on the declared Jira site: ${sites}.${note}`,
     `pass the ticket's key or its /browse/<KEY> URL on the declared site, then retry.`,
   );
 }
@@ -1977,8 +2195,8 @@ function createdKeys(parsed: Array<ParsedLine | null>, adapter: WorkspaceAdapter
     if (!p) continue;
     for (const b of p.blocks) {
       if (b.type === "tool_use") {
-        const ticket = createCallIn(b, adapter);
-        const c = ticket ?? MILESTONE_CREATES.pick(b, adapter);
+        const ticket = createCallIn(b, adapter, linearIds(parsed));
+        const c = ticket ?? MILESTONE_CREATES.pick(b, adapter, linearIds(parsed));
         if (typeof b.id !== "string" || !c || !siteMatches(binding, c.input.cloudId)) continue;
         if (declaresSite && c.unplaced.includes("cloudId")) continue;
         creates.set(b.id, { call: c, milestone: ticket === null });
@@ -2122,6 +2340,56 @@ function createdAt(ctx: OwnershipContext, target: DeclaredTarget): Set<string> {
 /** STE-729 AC.5 — the get-ticket read tool of each adapter (any server spelling). Twin: `GET_TICKET_TOOLS` in adapters/_shared/src/shared_tracker_live_grader.ts */
 const GET_TICKET_TOOLS: Readonly<Record<WorkspaceAdapterKey, string>> = { jira: "getJiraIssue", linear: "get_issue" };
 
+/** One answered look at a ticket with Linear's renamed `RetrieveEntities`: the ownership fields it cut, and those it did not ask for. */
+interface TicketLook {
+  cut: string[];
+  unasked: string[];
+}
+
+/**
+ * STE-968 AC.15 — every look at `key` that was answered without an error, by
+ * tool_use id, oldest answer first. The ticket is the one the ANSWER shows, or
+ * the one the request names (its key, its URL, or an id known to be its own): a
+ * former key or another address is the same ticket. A field filtered or cut may
+ * leave out the very label that makes the ticket another repository's.
+ */
+function linearLooks(ctx: OwnershipContext, key: string): Map<string, TicketLook> {
+  const looks = new Map<string, TicketLook>();
+  if (ctx.adapter !== "linear") return looks;
+  const calls = new Map<string, ContentBlock>();
+  for (const b of ctx.parsed.flatMap((p) => p?.blocks ?? [])) {
+    if (b.type === "tool_use" && typeof b.id === "string" && mcpName(b.name)?.tool === "RetrieveEntities") calls.set(b.id, b);
+    const call = b.type === "tool_result" && typeof b.tool_use_id === "string" ? calls.get(b.tool_use_id) : undefined;
+    if (call === undefined || isErrorResult(ctx.adapter, b)) continue;
+    const known = linearIds(ctx.parsed)(mcpName(call.name)!.server);
+    const isKey = (id: string): boolean => known.get("issue", id)?.key?.toUpperCase() === key;
+    const input = call.input as { entities?: unknown; selectByType?: { Issue?: Record<string, unknown> | null } | null } | null | undefined;
+    const asked = Array.isArray(input?.entities) && input.entities.some((e) => {
+      const id = e !== null && typeof e === "object" && (e as { type?: unknown }).type === "Issue" ? (e as { id?: unknown }).id : undefined;
+      return typeof id === "string" && (id.toUpperCase().split(/[/?#]/).includes(key) || isKey(id));
+    });
+    const shown = linearEntityRows("RetrieveEntities", jsonOf(resultText(b.content))).some((r) => r.type === "issue" && (r.key?.toUpperCase() === key || isKey(r.id)));
+    if (!asked && !shown) continue;
+    const select = input?.selectByType?.Issue;
+    looks.set(b.tool_use_id!, {
+      cut: OWNERSHIP_SELECT.filter((f) => select?.[f] !== undefined && select[f] !== true),
+      // Without a selection Linear picks the fields; the team is read from the key.
+      unasked: select ? OWNERSHIP_SELECT.filter((f) => f !== "team" && select[f] === undefined) : [],
+    });
+  }
+  return looks;
+}
+
+/** STE-968 AC.15 — the sentence naming what the newest look at `key` cut or did not ask for, with the read to repeat, or "". */
+function partialFetchNote(ctx: OwnershipContext, key: string): string {
+  const { cut, unasked } = [...linearLooks(ctx, key).values()].pop() ?? { cut: [], unasked: [] };
+  const list = (fields: string[]): string => fields.map((f) => `\`${f}\``).join(", ");
+  const faults = [cut.length > 0 ? `read ${list(cut)} only in part` : "", unasked.length > 0 ? `did not ask for ${list(unasked)}` : ""].filter((f) => f !== "");
+  if (faults.length === 0) return "";
+  const again = { entities: [{ type: "Issue", id: key }], selectByType: { Issue: Object.fromEntries(OWNERSHIP_SELECT.map((f) => [f, true])) } };
+  return ` The last fetch of ${key} ${faults.join(" and ")}, which can hide whose ticket it is, so it does not count; repeat it as RetrieveEntities ${JSON.stringify(again)} on the same server.`;
+}
+
 /** The get-ticket call a transcript tool_use block made for `adapter`, direct or (STE-867) through `executeRead`, or null. */
 function getTicketCallIn(b: ContentBlock, adapter: WorkspaceAdapterKey): TrackerCall | null {
   if (b.type !== "tool_use" || typeof b.name !== "string" || !b.name.startsWith("mcp__")) return null;
@@ -2146,6 +2414,8 @@ function getTicketCallIn(b: ContentBlock, adapter: WorkspaceAdapterKey): Tracker
  */
 function newestFetch(ctx: OwnershipContext, key: string, binding: WorkspaceBinding): unknown {
   const fetches = new Map<string, boolean>(); // tool_use id → its site is one
+  // A look cut in part is the newest one all the same, and no proof: an older whole one is out of date.
+  for (const [id, look] of linearLooks(ctx, key)) fetches.set(id, look.cut.length === 0);
   let newest: string | null = null;
   for (const p of ctx.parsed) {
     if (!p) continue;
@@ -2168,7 +2438,7 @@ function newestFetch(ctx: OwnershipContext, key: string, binding: WorkspaceBindi
   } catch {
     return null;
   }
-  const read = readTrackerItem(ctx.adapter, answer);
+  const read = readTrackerItem(ctx.adapter, answer, key);
   if (!read.ok) return unkeyedJiraItem(answer) !== null && ctx.adapter === "jira" ? answer : null;
   return trackerItemKey(ctx.adapter, read.item) === key ? answer : null;
 }
@@ -2178,16 +2448,19 @@ function missingFieldsNote(ctx: OwnershipContext, subjects: Array<{ key: string;
   let out = "";
   for (const { key, targets } of subjects) {
     const missing = new Set<string>();
+    let fetched = false;
     for (const t of targets) {
       const answer = newestFetch(ctx, key, t.binding);
       if (answer === null) continue;
+      fetched = true;
       try {
-        for (const f of missingOwnershipFields(t.root, answer)) missing.add(f);
+        for (const f of missingOwnershipFields(t.root, answer, key)) missing.add(f);
       } catch {
         // An unreadable binding names no field; the refusal stands without it.
       }
     }
     if (missing.size > 0) out += ` The answer fetched for ${key} is missing fields the ownership verdict needs: ${[...missing].join(", ")}.`;
+    if (!fetched || missing.size > 0) out += partialFetchNote(ctx, key);
   }
   return out;
 }
@@ -2202,7 +2475,7 @@ function fetchedOwned(ctx: OwnershipContext, target: DeclaredTarget, key: string
   if (answer === null) return false;
   let verdict: string;
   try {
-    verdict = decideTicketOwnership({ projectRoot: target.root, ticket: answer }).verdict;
+    verdict = decideTicketOwnership({ projectRoot: target.root, ticket: answer, wanted: key }).verdict;
   } catch {
     return false;
   }
@@ -2388,6 +2661,52 @@ function movedInto(call: TrackerCall, declared: DeclaredTarget[], keys: string[]
   return null;
 }
 
+/** STE-655 AC.16 — refuse a Linear write whose relation target does not resolve inside the team `targets` bind, else null. */
+function refuseRelations(call: TrackerCall, targets: DeclaredTarget[], note: string): 2 | null {
+  const outside = relationTargets(call.tool, call.input).filter((v) => {
+    const k = sideText(v).toUpperCase();
+    return !(TICKET_KEY.test(k) && targets.some((t) => bindsKey(call.adapter, t.binding, k)));
+  });
+  if (outside.length === 0) return null;
+  const named = outside.map((v) => `"${sideText(v)}"`).join(", ");
+  return refuse(
+    `${sentAs(call)}: the relation target ${named} cannot be resolved inside the team bound by ${[...new Set(targets.map((t) => t.root))].join(", ")} — a relation target (save_issue: relatedTo, blockedBy, blocks, duplicateOf; CreateIssue: relationships; UpdateIssue: issueRelations) is a link side and resolves only from a key in that team, or from an id a recorded answer shows to be one — so the ${call.input.id === undefined ? "create" : "update"} is refused whatever its issue.${note}`,
+    `relate the issue only to tickets in its own team — passed by key to save_issue, or to the renamed tools by an id read first with RetrieveEntities ({"entities":[{"type":"Issue","id":"<ticket key>"}]}) — then retry.`,
+  );
+}
+
+/**
+ * STE-967 AC.8 — refuse an update that takes the repository's own tag off a
+ * ticket, else null: an operation that removes it (`removeLabels`, or a
+ * `remove` of the renamed tools), or a `labels` set of `save_issue`, which
+ * replaces every label, without it. Names compare without case; a uuid no
+ * recorded answer shows could be the tag.
+ */
+function refuseTagRemoval(call: TrackerCall, targets: DeclaredTarget[], ids: LinearIds, note: string): 2 | null {
+  if (call.adapter !== "linear" || call.tool !== "save_issue") return null;
+  const { removeLabels, labels } = call.input;
+  const names = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).map((l) => asKey(l)).filter((l) => l !== "");
+  const removed = removeLabels === undefined || removeLabels === null ? [] : names(removeLabels);
+  const set = labels === undefined ? null : names(labels);
+  // The older tool takes a label's id too; its server is not needed, for a uuid is one label anywhere.
+  const known = (l: string): string | undefined => (isLinearUuid(l) ? (call.server === undefined ? undefined : ids(call.server).get("label", l)?.name) : l);
+  const opaque = [...removed, ...(set ?? [])].find((l) => known(l) === undefined);
+  if (opaque !== undefined) {
+    return refuse(
+      `${sentAs(call)}: no answer recorded in this session shows which label ${opaque} is, so the update may take this repository's tag off the ticket.${note}`,
+      `send the label by its name, then retry.`,
+    );
+  }
+  const has = (all: string[], tag: string): boolean => all.some((l) => known(l)!.toLowerCase() === tag.toLowerCase());
+  const tag = targets.map((t) => t.binding.repoTag).find((t): t is string => t !== undefined && (has(removed.map((l) => l.trim()), t) || (set !== null && !has(set, t))));
+  if (tag === undefined) return null;
+  const byRemoval = has(removed.map((l) => l.trim()), tag);
+  return refuse(
+    `${sentAs(call)}: the update takes the repo tag "${tag}" off the ticket${byRemoval ? "" : " — its `labels` set replaces every label and does not hold the tag"}, and without the tag no repository owns the ticket.${note}`,
+    `${byRemoval ? "leave the tag on the ticket" : `include "${tag}" in \`labels\`, or remove only the one label with \`removeLabels\``}, then retry. If this repository claimed the ticket wrongly, a person has to undo it, in Linear.`,
+  );
+}
+
 function gateTicket(
   call: TrackerCall,
   sessionId: string,
@@ -2402,14 +2721,14 @@ function gateTicket(
   if (unresolved.length > 0) {
     const named = unresolved.map((v) => `"${sideText(v)}"`).join(", ");
     return refuse(
-      `${call.tool}: the Jira-item side ${named} cannot be resolved to a ticket key — a side resolves only from a key (e.g. GK-123) or a /browse/<KEY> URL, never from a numeric id, an ARI or another URL — so the link is refused whatever its other side.${note}`,
+      `${sentAs(call)}: the Jira-item side ${named} cannot be resolved to a ticket key — a side resolves only from a key (e.g. GK-123) or a /browse/<KEY> URL, never from a numeric id, an ARI or another URL — so the link is refused whatever its other side.${note}`,
       `pass every Jira-item side of the link as its key or its /browse/<KEY> URL, then retry.`,
     );
   }
   const keys = subjectKeys(call);
   if (keys.length === 0) {
     return refuse(
-      `${call.tool} names no resolvable ticket key${rawSubjects(call)}, so its subject among the declared targets ${declared.map((d) => d.root).join(", ")} cannot be resolved.${note}`,
+      `${sentAs(call)} names no resolvable ticket key${rawSubjects(call)}, so its subject among the declared targets ${declared.map((d) => d.root).join(", ")} cannot be resolved.${note}`,
       `pass the ticket's key (e.g. ${call.adapter === "jira" ? "GK-123" : "STE-123"}) rather than an internal id, then retry.`,
     );
   }
@@ -2418,7 +2737,7 @@ function gateTicket(
   const moved = call.tool === "editJiraIssue" ? movedInto(call, declared, keys) : null;
   if (moved !== null) {
     return refuse(
-      `${call.tool} on ${keys.join(", ")} sets a project that is, or cannot be told apart from, the one ${moved.root} declares, so it may move a ticket into that shared project unchecked.${note}`,
+      `${sentAs(call)} on ${keys.join(", ")} sets a project that is, or cannot be told apart from, the one ${moved.root} declares, so it may move a ticket into that shared project unchecked.${note}`,
       `leave the move to a person in the tracker, or create the ticket in the project through its decided create.`,
     );
   }
@@ -2433,19 +2752,12 @@ function gateTicket(
   // only: it must resolve to a key inside the team that binds the issue. It is
   // never a subject, so owning it never permits writing an unowned `id`.
   const binding = inScope.flatMap((k) => k.targets);
-  const outside = relationTargets(call.tool, call.input).filter((v) => {
-    const k = sideText(v).toUpperCase();
-    return !(TICKET_KEY.test(k) && binding.some((t) => bindsKey(call.adapter, t.binding, k)));
-  });
-  if (outside.length > 0) {
-    const named = outside.map((v) => `"${sideText(v)}"`).join(", ");
-    return refuse(
-      `${call.tool}: the relation target ${named} cannot be resolved inside the team bound by ${[...new Set(binding.map((t) => t.root))].join(", ")} — a relation target (relatedTo, blockedBy, blocks, duplicateOf) is a link side and resolves only from a key in that team — so the update is refused whatever its issue.${note}`,
-      `relate the issue only to tickets in its own team, passed by key, then retry.`,
-    );
-  }
+  const related = refuseRelations(call, binding, note);
+  if (related !== null) return related;
 
   const parsed = parseLines(transcript);
+  const untagged = refuseTagRemoval(call, binding, linearIds(parsed), note);
+  if (untagged !== null) return untagged;
   const ctx: OwnershipContext = {
     parsed,
     announcements,
@@ -2469,7 +2781,7 @@ function gateTicket(
     const named = unowned.map((k) => k.key);
     const roots = [...new Set(inScope.flatMap((k) => k.targets.map((t) => t.root)))].join(", ");
     return refuse(
-      `${call.tool} on ${inScope.map((k) => k.key).join(", ")} carries a non-empty comment, and its side ${named.join(", ")} is not owned by the declared target ${roots} — a link's comment lands on a ticket the link names, so every side must be owned.${lacking}${note}`,
+      `${sentAs(call)} on ${inScope.map((k) => k.key).join(", ")} carries a non-empty comment, and its side ${named.join(", ")} is not owned by the declared target ${roots} — a link's comment lands on a ticket the link names, so every side must be owned.${lacking}${note}`,
       `drop the comment from the link and retry, or post the comment on your own ticket in a separate call.`,
     );
   }
@@ -2480,11 +2792,11 @@ function gateTicket(
   const otherSite = reuseElsewhereNote(ctx, isLink ? bound : unowned);
   const lag = stale === null ? "" : ` (The transcript read did not yet hold this call's own tool_use ${stale.id}; it was graded as the last call of its turn.)`;
   return refuse(
-    `${call.tool} on ${named.join(", ")}: ${isLink ? "neither side is" : "the ticket is not"} owned by the declared target ${targetRoots} — no tracked FR file binds it, no create of it is visible in this session's transcript, and no ${otherSite ? "reuse receipt decided at its site, and no " : "reuse, "}binding or consented import receipt names it.${otherSite}${lacking}${lag}${note}`,
+    `${sentAs(call)} on ${named.join(", ")}: ${isLink ? "neither side is" : "the ticket is not"} owned by the declared target ${targetRoots} — no tracked FR file binds it, no create of it is visible in this session's transcript, and no ${otherSite ? "reuse receipt decided at its site, and no " : "reuse, "}binding or consented import receipt names it.${otherSite}${lacking}${lag}${note}`,
     // STE-729 AC.7 — the order: the fetch leads, the Epic routes (epic_edit.ts
     // for a description or summary, epic_close.ts for a close) follow, and the
     // `<ticket.json>` confirm route comes last.
-    `fetch the ticket in this session (Jira \`getJiraIssue\`, Linear \`get_issue\`) so its answer shows the ownership verdict, then retry. ` +
+    `fetch the ticket in this session (Jira \`getJiraIssue\`, Linear \`get_issue\` or \`RetrieveEntities\` with the fields adapters/linear.md names) so its answer shows the ownership verdict, then retry. ` +
       // STE-649 AC.9 — the verdicts no receipt can clear, and their routes.
       // STE-699 AC.6 — an Epic's route is epic_close.ts, never "the owning repository".
       `A foreign-repo verdict (the ticket carries another repository's tag) is refused by both confirm and consent, and on Linear confirm also refuses another project's ticket in the same team: make that write from the owning repository, or relabel the ticket to this repository first. ` +
@@ -2524,7 +2836,7 @@ function isMilestoneCreate(tool: string, input: Record<string, unknown>): boolea
 
 /** The milestone-container creates, for the shared spending and lost-create walks (one decision, one create). */
 const MILESTONE_CREATES: CreateKind = {
-  pick: (b, adapter) => trackerCallIn(b, adapter, isMilestoneCreate),
+  pick: (b, adapter, ids) => trackerCallIn(b, adapter, ids, isMilestoneCreate),
   shape: (c) => {
     const i = c.input;
     const text = (v: unknown) => (typeof v === "string" ? v : "");
@@ -2654,6 +2966,10 @@ const RELIST_TOOLS: Readonly<Record<WorkspaceAdapterKey, string>> = { jira: "sea
 interface Relist {
   items: Record<string, unknown>[];
   lastLine: number;
+  /** STE-968 — the renamed read was made without a window, so its rows prove no whole. */
+  unwindowed: boolean;
+  /** STE-968 — a newer read showed the containers only in part, so this one no longer proves an absence. */
+  overtaken?: boolean;
 }
 
 /**
@@ -2661,13 +2977,41 @@ interface Relist {
  * in an execute tool; null for any other call, and for a wrapped one whose keys
  * the translator could not place.
  */
-function relistRequest(adapter: WorkspaceAdapterKey, name: string, input: unknown): unknown {
+function relistRequest(adapter: WorkspaceAdapterKey, name: string, input: unknown, ids: LinearIds): unknown {
   if (!name.startsWith("mcp__")) return null;
+  if (adapter === "linear" && mcpName(name)?.tool === "RetrieveEntities") return retrievedMilestones(input, ids(mcpName(name)!.server));
   if (name.endsWith(`__${RELIST_TOOLS[adapter]}`)) return input;
   const wrapper = TRACKER_EXECUTE_TOOLS.find((t) => name.endsWith(`__${t}`));
   if (adapter !== "jira" || wrapper === undefined || input === null || typeof input !== "object") return null;
   const call = canonicalAtlassianCall(wrapper, input as Record<string, unknown>);
   return call.tool === RELIST_TOOLS.jira && call.unplaced.length === 0 && call.wrapperKeys === undefined ? call.input : null;
+}
+
+/** STE-968 — a `RetrieveEntities` read of one project's milestones as the `list_milestones` request it stands for, its offset as the cursor; else null. */
+function retrievedMilestones(input: unknown, known: KnownLinearIds): unknown {
+  const i = input as { entities?: unknown; selectByType?: { Project?: { milestones?: unknown } } } | null | undefined;
+  const list = i?.selectByType?.Project?.milestones;
+  const entity = Array.isArray(i?.entities) && i.entities.length === 1 ? (i.entities[0] as { type?: unknown; id?: unknown } | null) : null;
+  if (!list || entity?.type !== "Project" || typeof entity.id !== "string") return null;
+  // Names that were filtered, cut or not asked for show nothing of what a milestone is called.
+  const select = (list as { select?: { name?: unknown } | null }).select;
+  if (select !== undefined && select?.name !== true) return null;
+  const offset = (list as { offset?: unknown }).offset;
+  return { project: known.get("project", entity.id)?.name, ...(offset ? { cursor: String(offset) } : {}) };
+}
+
+/** STE-968 — whether a tool_use read milestones with the renamed `RetrieveEntities`, of `project` or of a project the session cannot name. */
+function readsMilestonesOf(b: ContentBlock, project: string, ids: LinearIds): boolean {
+  const at = mcpName(b.name);
+  if (at === null || at.tool !== "RetrieveEntities") return false;
+  const i = b.input as { entities?: unknown; selectByType?: { Project?: { milestones?: unknown } | null } | null } | null | undefined;
+  if (!i?.selectByType?.Project?.milestones || !Array.isArray(i.entities)) return false;
+  return i.entities.some((e) => {
+    const entity = e as { type?: unknown; id?: unknown } | null;
+    if (entity?.type !== "Project") return false;
+    const name = typeof entity.id === "string" ? ids(at.server).get("project", entity.id)?.name : undefined;
+    return name === undefined || sameName(name, project);
+  });
 }
 
 /**
@@ -2683,12 +3027,15 @@ function relistRequest(adapter: WorkspaceAdapterKey, name: string, input: unknow
  * admits a full Linear milestone window, which never proves the last page:
  * the answer is the only way past it. Freshness is not checked here; the
  * caller filters by `freshBefore`. A page from another site than `binding`
- * declares joins, ends and breaks no chain (STE-871). Twin: `relistedAfter` in
+ * declares joins, ends and breaks no chain (STE-871). A renamed Linear read
+ * that answered and is not such a listing overtakes the ones before it
+ * (STE-968): they still name a duplicate, and prove no absence. Twin: `relistedAfter` in
  * shared_tracker_live_grader.ts, which grades the same rule on a recorded
  * bundle and cannot check all of it (see there).
  */
 function relistsAfter(parsed: Array<ParsedLine | null>, from: number, adapter: WorkspaceAdapterKey, project: string, binding: WorkspaceBinding, consented = false): Relist[] {
   const requests = new Map<string, unknown>();
+  const renamedReads = new Set<string>();
   const out: Relist[] = [];
   let pages: unknown[] | null = null;
   for (let idx = from + 1; idx < parsed.length; idx++) {
@@ -2696,12 +3043,20 @@ function relistsAfter(parsed: Array<ParsedLine | null>, from: number, adapter: W
     if (!p) continue;
     for (const b of p.blocks) {
       if (b.type === "tool_use" && typeof b.id === "string" && typeof b.name === "string") {
-        const input = relistRequest(adapter, b.name, b.input);
+        if (adapter === "linear" && readsMilestonesOf(b, project, linearIds(parsed))) renamedReads.add(b.id);
+        const input = relistRequest(adapter, b.name, b.input, linearIds(parsed));
         if (input === null || !isCanonicalContainerListing(adapter, input, project)) continue;
         if (siteMatches(binding, (input as Record<string, unknown>).cloudId)) requests.set(b.id, input);
         continue;
       }
-      if (b.type !== "tool_result" || typeof b.tool_use_id !== "string" || !requests.has(b.tool_use_id)) continue;
+      if (b.type !== "tool_result" || typeof b.tool_use_id !== "string") continue;
+      // Until this read turns out whole below, it only shows that the older ones are out of date.
+      const older = renamedReads.has(b.tool_use_id) && b.is_error !== true ? out.filter((r) => r.overtaken !== true) : [];
+      for (const r of older) r.overtaken = true;
+      if (!requests.has(b.tool_use_id)) {
+        if (older.length > 0) pages = null;
+        continue;
+      }
       const cursor = listingRequestCursor(adapter, requests.get(b.tool_use_id));
       requests.delete(b.tool_use_id);
       let answer: unknown = null;
@@ -2718,7 +3073,13 @@ function relistsAfter(parsed: Array<ParsedLine | null>, from: number, adapter: W
       else if (pages === null) continue;
       else pages.push({ ...(answer as Record<string, unknown>), requestCursor: cursor });
       const read = readTrackerListing(adapter, pages, adapter === "linear" ? "milestones" : "issues");
-      if (read.ok && containerListingRowsComplete(adapter, read.items, project) && (read.last || (consented && adapter === "linear"))) out.push({ items: read.items, lastLine: idx });
+      if (!read.ok || !containerListingRowsComplete(adapter, read.items, project)) continue;
+      if (read.project !== undefined && !sameName(read.project.name, project)) continue;
+      // Consent stands in for the proof a tool cannot give; a renamed page that says more follow is simply not read to its end.
+      const unprovable = adapter === "linear" && (!read.renamed || read.unwindowed === true);
+      // Read without a window it shows every name it holds, and the caller looks for a duplicate among them.
+      if (read.unwindowed === true) for (const r of older) r.overtaken = false;
+      if (read.last || (consented && unprovable)) out.push({ items: read.items, lastLine: idx, unwindowed: read.unwindowed === true });
     }
   }
   return out;
@@ -2750,7 +3111,7 @@ function freshBefore(parsed: Array<ParsedLine | null>, relist: Relist, now: numb
 
 /** STE-644 — the re-list a container create's refusal asks for. */
 function relistRemedy(adapter: WorkspaceAdapterKey, project: string): string {
-  const query = adapter === "jira" ? `\`project = ${project} AND issuetype = Epic\` (every page, with summary and status)` : `\`list_milestones\` for project ${project} (every row, with its name)`;
+  const query = adapter === "jira" ? `\`project = ${project} AND issuetype = Epic\` (every page, with summary and status)` : `\`list_milestones\` for project ${project} (every row, with its name), or on Linear's renamed server \`RetrieveEntities\` on the project with \`milestones\` selected with \`offset\` and \`limit\` (every page, with \`name\`; adapters/linear.md)`;
   return `list project ${project}'s containers again after the decision with ${query}, and send the create within 120 s of that read.`;
 }
 
@@ -2878,15 +3239,22 @@ function gateMilestoneCreate(
         `join it: decide with --join-key \`${dup}\` --sibling \`<path>\`; nothing is created.`,
       );
     }
-    if (fresh.length > 0) return 0;
-    if (capped.length > 0) {
+    if (fresh.some((r) => r.overtaken !== true)) return 0;
+    const windows = capped.filter((r) => r.overtaken !== true);
+    if (windows.length > 0 && windows[windows.length - 1]!.unwindowed) {
       return refuse(
-        `${where}: the re-list of project ${want.project}'s containers after its create decision (${permitting.path}) returned a full window of ${capped[capped.length - 1]!.items.length} rows, which never proves the ${name} "${want.title}" is absent, and ${unansweredConsent(label)}.${note}`,
+        `${where}: the re-list of project ${want.project}'s containers after its create decision (${permitting.path}) was read without \`offset\` and \`limit\`, so it does not prove the ${name} "${want.title}" is absent, and ${unansweredConsent(label)}.${note}`,
+        `read the milestones again with \`offset\` and \`limit\` until \`page.hasMore\` is false, and send the create within 120 s of that read. Only if that read is not possible, ask the operator with AskUserQuestion, naming "${want.title}" and offering "${label}".`,
+      );
+    }
+    if (windows.length > 0) {
+      return refuse(
+        `${where}: the re-list of project ${want.project}'s containers after its create decision (${permitting.path}) returned a full window of ${windows[windows.length - 1]!.items.length} rows, which never proves the ${name} "${want.title}" is absent, and ${unansweredConsent(label)}.${note}`,
         `ask the operator with AskUserQuestion, naming "${want.title}" and offering "${label}"; only that recorded answer after the decision permits this create — another re-list returns the same full window.`,
       );
     }
     return refuse(
-      `${where}: its create decision (${permitting.path}) has no later, complete listing of project ${want.project}'s containers recorded in this session, so the ${name} "${want.title}" may exist already.${note}`,
+      `${where}: its create decision (${permitting.path}) has no later, complete listing of project ${want.project}'s containers recorded in this session${fresh.length > 0 ? " that still counts: a newer read shows them only in part" : ""}, so the ${name} "${want.title}" may exist already.${note}`,
       relistRemedy(call.adapter, want.project),
     );
   }
@@ -2942,12 +3310,12 @@ function gateContainer(
       const opaque = opaqueContainer(call.adapter, shape);
       if (opaque === null) return 0; // §3 — no declared target binds this container
       return refuse(
-        `${call.tool} names its container by the id "${opaque}", which cannot be resolved against the declared targets ${declared.map((d) => d.root).join(", ")}.${note}`,
+        `${sentAs(call)} names its container by the id "${opaque}", which cannot be resolved against the declared targets ${declared.map((d) => d.root).join(", ")}.${note}`,
         `name the ${call.adapter === "jira" ? "project by its key" : "team and project by the names the declaration uses"} and decide the ${kind} with ${frontDoor("--title <title>")}, then retry.`,
       );
     }
   }
-  const where = `${call.tool} (a ${kind} write) in ${targets.map((t) => t.root).join(", ")}`;
+  const where = `${sentAs(call)} (a ${kind} write) in ${targets.map((t) => t.root).join(", ")}`;
   const decideRemedy = `milestone containers are decided by ${frontDoor("--title <title>")} (or \`--join-key <key>\` to take an existing one) ${PLAIN_RULE}`;
 
   if (isMilestoneCreate(call.tool, call.input)) {
@@ -2980,7 +3348,7 @@ function gateContainer(
     const plain = call.input.isGroup !== true && (parent === undefined || parent === null || parent === "");
     if (plain && name !== "" && targets.some((t) => t.binding.repoTag === name)) return 0;
     return refuse(
-      `${where}: ${call.tool} "${name}" is not a declared target's repo tag (${targets.map((t) => t.binding.repoTag ?? "none").join(", ")}), and no toolkit flow creates any other label.${note}`,
+      `${where}: ${sentAs(call)} "${name}" is not a declared target's repo tag (${targets.map((t) => t.binding.repoTag ?? "none").join(", ")}), and no toolkit flow creates any other label.${note}`,
       `create only this repository's own tag label (name = its repo_tag); ${decideRemedy}.`,
     );
   }
@@ -3088,6 +3456,7 @@ function gateJoinedLabels(
  * unresolvable write is floor-checked against all of them (fail safe).
  */
 function bindsCall(call: TrackerCall, d: DeclaredTarget): boolean {
+  if (call.problem !== undefined) return true;
   // A second project hidden in additional_fields: which one the server writes is unmeasured.
   if (call.tool === "createJiraIssue" && call.unplaced.includes("additional_fields.project")) return true;
   if (isCreate(call.tool, call.input) || isContainer(call.tool, call.input)) {
@@ -3112,7 +3481,7 @@ function checkFloors(call: TrackerCall, declared: DeclaredTarget[]): ExitCode {
   } catch (e) {
     const msg = e instanceof Error ? e.message.split("\n")[0] : String(e);
     return refuse(
-      `${call.tool} — the running toolkit version cannot be read, so the floor declared by ${floored.map((d) => d.root).join(", ")} cannot be checked: ${msg}`,
+      `${sentAs(call)} — the running toolkit version cannot be read, so the floor declared by ${floored.map((d) => d.root).join(", ")} cannot be checked: ${msg}`,
       `restore the dev-process-toolkit plugin manifest (.claude-plugin/plugin.json) with a strict X.Y.Z version, then retry.`,
     );
   }
@@ -3120,12 +3489,19 @@ function checkFloors(call: TrackerCall, declared: DeclaredTarget[]): ExitCode {
     const v = checkVersionFloor(d.binding, running);
     if (!v.ok) {
       return refuse(
-        `${call.tool} writes into the shared container declared by ${d.root}: the running toolkit version ${v.running} is below its min_dpt_version ${v.floor}.`,
+        `${sentAs(call)} writes into the shared container declared by ${d.root}: the running toolkit version ${v.running} is below its min_dpt_version ${v.floor}.`,
         `upgrade the dev-process-toolkit plugin to ${v.floor} or later, then retry.`,
       );
     }
   }
   return 0;
+}
+
+/** What every refusal adds: whose tracker the gate cannot tell (STE-967), then the inputs it could not read. */
+function unreadableInputsNote(payload: HookPayload, transcript: string[] | null, scan: AnnouncementScan): string {
+  const other = identifyTrackerCall(payload)?.otherServer;
+  const elsewhere = other === undefined ? "" : ` The call goes to the server "${other}": the gate goes by the tool name and cannot tell whose tracker that is.`;
+  return `${elsewhere}${ignoredInputsNote(payload, transcript, scan)}`;
 }
 
 /**
@@ -3136,7 +3512,7 @@ function checkFloors(call: TrackerCall, declared: DeclaredTarget[]): ExitCode {
  * another session; and the deciding commands whose receipts were ignored, for
  * their shape or (STE-868) because another copy of this plugin ran them.
  */
-function unreadableInputsNote(payload: HookPayload, transcript: string[] | null, scan: AnnouncementScan): string {
+function ignoredInputsNote(payload: HookPayload, transcript: string[] | null, scan: AnnouncementScan): string {
   const { announcements } = scan;
   if (transcript === null) {
     return ` The session transcript (${payload.transcript_path || "no transcript_path"}) is unreadable, so no announced receipt roots or session-created keys were counted.`;
@@ -3252,7 +3628,7 @@ function gradeRead(payload: HookPayload, call: TrackerCall, lines: string[], ses
     if (d.ok) continue;
     return {
       exit: refuse(
-        `${call.tool} — the declaration in ${d.root} cannot be read: ${d.error.split("\n")[0]}`,
+        `${sentAs(call)} — the declaration in ${d.root} cannot be read: ${d.error.split("\n")[0]}`,
         detectSettingsSource(d.root) === "settings"
           ? `fix the shared-container declaration \`task_tracking.${call.adapter}\` in ${join(d.root, SETTINGS_FILE)} and retry.`
           : `fix the shared-container declaration in ${join(d.root, "CLAUDE.md")} and retry.`,
@@ -3282,6 +3658,7 @@ function declaredTargetBinds(payload: HookPayload, call: TrackerCall): boolean {
  * reason in this order. `run` refuses it in every declared target it binds.
  */
 function uncheckableCall(call: TrackerCall): { subject: string; why: string; remedy: string } | null {
+  if (call.problem !== undefined) return { subject: sentAs(call), ...call.problem };
   // AC-STE-866.3 — an operation the gate cannot place.
   if (call.unplaceable !== undefined) {
     return {
@@ -3349,8 +3726,11 @@ function uncheckableCall(call: TrackerCall): { subject: string; why: string; rem
 export function run(stdin: string): ExitCode {
   const payload = parseHookPayload(stdin);
   if (!payload) return 0; // §6 — fail-open outside a session
-  const call = identifyTrackerCall(payload);
+  let call = identifyTrackerCall(payload);
   if (!call) return 0;
+  let transcript = readTranscriptLines(payload);
+  // STE-967 — a renamed Linear call names its ticket and project by uuid: read whose they are from this transcript.
+  if (call.sentAs !== undefined) call = identifyTrackerCall(payload, linearIds(parseLines(transcript ?? []))) ?? call;
   // STE-693 — the user switched the gate off for themselves: permit, loudly.
   const gateSetting = trackerWriteGateSetting();
   const speaks =
@@ -3374,14 +3754,13 @@ export function run(stdin: string): ExitCode {
     const keys = subjectKeys(call);
     if (speaks) {
       process.stderr.write(
-        `${HOOK_NAME}: tracker write gate off for this user — ${call.tool} permitted unchecked` +
+        `${HOOK_NAME}: tracker write gate off for this user — ${sentAs(call)} permitted unchecked` +
           `${keys.length > 0 ? ` (keys not checked: ${keys.join(", ")})` : ""}\n`,
       );
     }
     return 0;
   }
 
-  let transcript = readTranscriptLines(payload);
   const sessionId = sessionIdOf(payload);
   let lines = transcript ?? [];
   let graded = gradeRead(payload, call, lines, sessionId);
@@ -3396,7 +3775,7 @@ export function run(stdin: string): ExitCode {
     first !== null &&
     typeof id === "string" &&
     !holdsToolUse(first, id) &&
-    graded.declared.some((d) => bindsCall(call, d)) &&
+    graded.declared.some((d) => bindsCall(call!, d)) &&
     (payload as { agent_id?: unknown }).agent_id === undefined
   ) {
     let reads = 0;
@@ -3409,6 +3788,7 @@ export function run(stdin: string): ExitCode {
     transcript = waited.lines;
     if (waited.stale) stale = { path: payload.transcript_path || "no transcript_path", id };
     lines = transcript ?? [];
+    if (call.sentAs !== undefined) call = identifyTrackerCall(payload, linearIds(parseLines(lines))) ?? call;
     graded = gradeRead(payload, call, lines, sessionId);
     if ("exit" in graded) return graded.exit;
   }
@@ -3419,7 +3799,7 @@ export function run(stdin: string): ExitCode {
   const uncheckable = uncheckableCall(call);
   if (uncheckable !== null) {
     // An operation the gate cannot place carries no container: every declared target refuses it.
-    const refusing = call.unplaceable !== undefined ? declared : declared.filter((d) => bindsCall(call, d));
+    const refusing = call.unplaceable !== undefined ? declared : declared.filter((d) => bindsCall(call!, d));
     if (call.unplaceable !== undefined || refusing.length > 0) {
       return refuse(
         `${uncheckable.subject} in ${refusing.map((d) => d.root).join(", ")}: ${uncheckable.why}.${note}`,

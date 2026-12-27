@@ -94,6 +94,55 @@ const DECIDE = "create_idempotency_probe.ts";
 const CONSENT = "container_ownership.ts";
 const CONFIRM = "ticket_ownership.ts";
 
+/** AC-STE-967.1 — the gated writes of the renamed Linear server; they share one sample input. */
+const RENAMED_WRITES: readonly string[] = [
+  "BulkUpdateIssue",
+  "CreateAttachmentFromUpload",
+  "CreateAutomation",
+  "CreateDocument",
+  "CreateIssue",
+  "CreateIssueLabel",
+  "CreateProject",
+  "CreateProjectLabel",
+  "CreateProjectMilestone",
+  "CreateProjectSlackChannel",
+  "CreateProjectUpdate",
+  "DeleteAttachment",
+  "DeleteComment",
+  "DeleteDocument",
+  "DeleteIssue",
+  "DeleteIssueLabel",
+  "DeleteProject",
+  "DeleteProjectLabel",
+  "DeleteProjectMilestone",
+  "DeleteProjectUpdate",
+  "EditAutomation",
+  "EditComment",
+  "MergeIssueLabels",
+  "MergeProjectLabels",
+  "PostComment",
+  "ResolveComment",
+  "RestoreDocument",
+  "RestoreIssue",
+  "RestoreIssueLabel",
+  "RestoreProject",
+  "RestoreProjectLabel",
+  "RetireIssueLabel",
+  "RetireProjectLabel",
+  "RunAutomation",
+  "ShareDocument",
+  "UpdateAttachment",
+  "UpdateAutomation",
+  "UpdateDocument",
+  "UpdateIssue",
+  "UpdateIssueLabel",
+  "UpdateProject",
+  "UpdateProjectLabel",
+  "UpdateProjectMilestone",
+  "UpdateProjectUpdate",
+  "UpdateTeam",
+];
+
 /**
  * §1 — the list, verbatim from the FR. AC-STE-649.1 amends STE-607 §1: the
  * archived list of 26 names is history; `addTeamworkGraphContext` (a Jira
@@ -133,6 +182,7 @@ const FR_WRITE_LIST = [
   "save_status_update",
   "delete_status_update",
   "save_document",
+  ...RENAMED_WRITES,
 ] as const;
 const ATLASSIAN_WRITES = new Set(FR_WRITE_LIST.slice(0, 11));
 
@@ -808,6 +858,7 @@ function sampleInput(tool: string): Record<string, unknown> {
     case "save_document":
       return { project: "DPT", title: "Notes", content: "Body." };
     default:
+      if (RENAMED_WRITES.includes(tool)) return { title: "A new ticket", name: "M_x", issue: { id: "5d3f0f5e-0000-4000-8000-000000000005" } }; // AC-STE-967.2
       throw new Error(`no sample input for ${tool}`);
   }
 }
@@ -949,7 +1000,7 @@ describe("AC-STE-607.2 — hooks.json matcher, derived from TRACKER_WRITE_TOOLS"
     // Amended by AC-STE-866.1: the three execute tools are matched beside the write list.
     const { TRACKER_WRITE_TOOLS, TRACKER_EXECUTE_TOOLS } = await hookModule();
     expect([...TRACKER_EXECUTE_TOOLS]).toEqual(["executeRead", "executeWrite", "executeDestructive"]);
-    const derived = `^mcp__.+__(${[...TRACKER_WRITE_TOOLS, ...TRACKER_EXECUTE_TOOLS].join("|")})$`;
+    const derived = `^mcp__.+__(${[...TRACKER_WRITE_TOOLS, ...TRACKER_EXECUTE_TOOLS].join("|")})$|^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__.+$`; // AC-STE-967.1: and every tool of a Linear server
     expect(gateGroup()?.matcher).toBe(derived);
   });
 
@@ -965,17 +1016,29 @@ describe("AC-STE-607.2 — hooks.json matcher, derived from TRACKER_WRITE_TOOLS"
     expect(misses).toEqual([]);
   });
 
-  test("the compiled matcher matches none of the read-only controls, under any spelling, nor Bash", () => {
+  // Amended by AC-STE-967.16: on a Linear server the hook starts on every tool and lets a read through in silence.
+  test("the compiled matcher matches none of the read-only controls, under any spelling that is not Linear's, nor Bash", () => {
     const re = new RegExp(gateGroup()!.matcher!);
     const hits: string[] = [];
     for (const tool of READ_CONTROLS) {
-      for (const server of SPELLINGS) {
+      for (const server of SPELLINGS.filter((s) => !/linear/i.test(s))) {
         const name = `mcp__${server}__${tool}`;
         if (re.test(name)) hits.push(name);
       }
     }
     if (re.test("Bash")) hits.push("Bash");
     expect(hits).toEqual([]);
+  });
+
+  test("AC-STE-967.16 — a read of a Linear server is let through in silence, in a repository that shares its project", async () => {
+    const cwd = linearRepo(BE_TAG);
+    const transcript = new Session().save(tempDir("linear-reads"));
+    const linear = SPELLINGS.filter((s) => /linear/i.test(s));
+    expect(linear.length).toBe(2);
+    for (const server of linear) {
+      for (const tool of ["list_issues", "get_issue", "list_milestones", "RetrieveEntities", "ListIssues"]) expectSilent(await runHook(`mcp__${server}__${tool}`, {}, { cwd, transcript }));
+      expect((await runHook(`mcp__${server}__CreateIssue`, {}, { cwd, transcript })).exitCode).toBe(2);
+    }
   });
 });
 
@@ -1031,7 +1094,7 @@ describe("AC-STE-607.2 — the tool inventory partitions into the three sets", (
     const m = await hookModule();
     // Amended by AC-STE-869.5: the inventory records the v2 surface beside the v1 servers.
     const inv = readInventory();
-    const names = new Set([...[...Object.values(inv.servers), inv.atlassian_v2].flatMap((s) => s.tools), ...Object.keys(inv.atlassian_v2.operations.classification)]);
+    const names = new Set([...[...Object.values(inv.servers), inv.atlassian_v2, inv.linear_renamed].flatMap((s) => s.tools), ...Object.keys(inv.atlassian_v2.operations.classification)]);
     expect(m.TRACKER_WRITE_TOOLS.filter((t) => !names.has(t))).toEqual([]);
     const entries = Object.entries(m.UNGATED_WRITE_TOOLS);
     expect(entries.length).toBeGreaterThan(0);
