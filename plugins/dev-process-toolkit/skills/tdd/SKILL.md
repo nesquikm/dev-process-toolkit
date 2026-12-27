@@ -134,13 +134,13 @@ notes: optional one-liner
 
 The orchestrator distinguishes:
 
-- **(A) false-RED** — test-writer's `tdd-result` says `status: ok`, but re-running its `command` does not produce a failure (the tests don't actually fail).
+- **(A) false-RED** — test-writer's `tdd-result` says `status: ok`, but re-running its `command` does not produce a failure (the tests don't actually fail). If the code already does what the FR asks, a re-run halts again, since /tdd has no path for that.
 - **(B) implementer can't reach GREEN** — implementer's `tdd-result` says `status: failed` (other than a failed defect check), or `status: ok` but re-running the command shows RED.
 - **(C) refactorer breaks GREEN** — refactorer's `tdd-result` says `status: failed`, or `status: ok` but re-running the command shows RED.
 - **(D) format violation** — `extractTddResultBlock` or `parseTddResultBlock` rejects the child's output (no fenced block, multiple fences, missing role, missing required field, wrong role for the invocation, invalid status).
 - **(E) maxTurns exhaustion** — child stopped after its `maxTurns` (12 for the test-writer and implementer, 8 for the refactorer and spec-reviewer) without producing a parseable block. Counts as a failed attempt under whichever of (A) / (B) / (C) applies to the calling role.
 - **not-load-bearing** — implementer's `status: failed` with `defect check: <plant 1>; <plant 2> → still GREEN`: the AC's test stayed GREEN under two different plants with the behavior broken. Not retried — see Stage GREEN.
-- **provided-tests-pass** — on a `--tests-provided` run, every named test passed at Stage RED. Not retried: `recordTddFailure` halts on the first occurrence and spends no budget.
+- **provided-tests-pass** — on a `--tests-provided` run, every named test passed at Stage RED. Not retried: `recordTddFailure` halts on the first occurrence and spends no budget. A re-run halts again, since /tdd has no path for an FR the code already satisfies.
 
 ## Retry budget — bounded
 

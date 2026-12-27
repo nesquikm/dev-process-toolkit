@@ -155,7 +155,7 @@ Optional key, not written by `/setup`: `docs.changelog_unversioned` (default `fa
 
 ### `branching`
 
-The key set is closed: exactly the one key `trunk_ok_types`. Any other key under `branching` is a config error. `/setup` writes no `branching` section.
+The key set is closed: exactly the one key `trunk_ok_types`. Any other key under `branching` is a config error. `/setup` offers `trunk_ok_types` (default `[ci]`, which writes nothing); only another answer writes a `branching` section.
 
 | Key | Type | Default | Replaces |
 | --- | --- | --- | --- |

@@ -576,7 +576,12 @@ describe("AC-STE-900.8 — every gate sentence passes the effective list", () =>
     expect(count(join(PLUGIN_ROOT, "skills"))).toBeLessThanOrEqual(245);
   });
 
-  test("AC-STE-900.8: /setup's files name neither trunk_ok_types nor trunk_ok.ts", () => {
+  // Amended by AC-STE-964.4/.5 (M_498ac7): /setup now OFFERS `branching.trunk_ok_types`, so its
+  // files name the setting. What this row protected stays pinned: /setup's own bootstrap commit
+  // keeps the `[ci]` default, so its files never read the effective list (`trunk_ok.ts`, the
+  // `readTrunkOkTypes` reader) and never pass it to the branch gate (`trunkOkTypes`).
+  // v3.21.0 form: /trunk_ok_types|trunk_ok\.ts/ — any mention of the setting was refused.
+  test("AC-STE-900.8 (amended by AC-STE-964.5): /setup's files never read or pass the effective trunk-OK list", () => {
     const files = [
       skillPath("setup"),
       skillPath("setup-template"),
@@ -585,8 +590,23 @@ describe("AC-STE-900.8 — every gate sentence passes the effective list", () =>
         .filter((f) => f.endsWith(".ts"))
         .map((f) => join(SRC, "setup", f)),
     ];
-    const hits = files.filter((f) => existsSync(f) && /trunk_ok_types|trunk_ok\.ts/.test(read(f)));
+    const hits = files.filter((f) => existsSync(f) && /trunk_ok\.ts|readTrunkOkTypes|\btrunkOkTypes\b/.test(read(f)));
     expect(hits).toEqual([]);
+  });
+
+  // AC-STE-964.5 review, round 2: a word filter cannot catch free prose ("step 8b commits straight to
+  // main" passed one). The three paragraphs that state the bootstrap commit's gate are pinned EXACTLY,
+  // so any change to them needs a deliberate edit here: the gate paragraph and §8c's offers in
+  // skills/setup/SKILL.md, and the Trunk-OK offer in docs/setup-reference.md.
+  const BOOTSTRAP_GATE_PARAGRAPH = "If you skipped the bootstrap commit (`n` at step 8b), commit the staged files manually before running `/spec-write` so the first feature PR's diff is FR-scoped. **Universal pre-commit branch gate (STE-228):** before step 8b stages the bootstrap commit, call `requireCommittableBranch({...})` from `adapters/_shared/src/require_committable_branch.ts` with the name from `branchNameFor()` at `skills/setup/branch_name_for.ts` (literal `chore/setup-bootstrap`); gate is git-only \u2014 runs before CLAUDE.md exists; auto-mode default-apply via `<dpt:auto-approve>v1</dpt:auto-approve>` (STE-226).";
+  const SETUP_OFFERS_PARAGRAPH = "Both offers below are asked whether or not the scaffold is accepted; skip an offer whose key is already recorded and say so in one line (the helpers refuse to replace it). Test-command offer (pytest only): ask only when `detectionCannotBeRight` (`adapters/_shared/src/setup/test_command_offer.ts`) says so, decline is the default, auto mode writes nothing, and an accept goes through `recordTestCommands`. Trunk-OK offer: ask for `branching.trunk_ok_types`, default `[ci]` (writes nothing); other answers go through `recordTrunkOkTypes`. Either write raises `min_dpt_version`, so the prompt says in one line: the settings then need DPT 3.4.0 (test command) or 3.15.0 (trunk list) or newer for everybody who works in the repository. The bootstrap commit's gate is unchanged: it keeps its branch gate (`chore/setup-bootstrap`, no list passed). Full procedure: `docs/setup-reference.md` \u00a7 Step 8c.";
+  const TRUNK_OK_OFFER_PARAGRAPH = "**Trunk-OK offer.** Step 8c also offers, whether or not the check skill is accepted, `branching.trunk_ok_types`, the commit types allowed on the trunk branch. The default is `[ci]`. The 11 accepted types are feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert, and the list must keep `ci`. `recordTrunkOkTypes(projectRoot, types)` from `adapters/_shared/src/setup/test_command_offer.ts` validates the list and writes it through `writeProjectSettings`. An invalid answer is asked again and nothing is written. The default `[ci]` writes no `branching` section.";
+  test("AC-STE-900.8 (amended by AC-STE-964.5): the three bootstrap-gate paragraphs read exactly as pinned", () => {
+    const skillLines = read(skillPath("setup")).split("\n");
+    expect(skillLines.filter((l) => l.includes("Universal pre-commit branch gate (STE-228)"))).toEqual([BOOTSTRAP_GATE_PARAGRAPH]);
+    expect(skillLines.filter((l) => l.includes("Trunk-OK offer:"))).toEqual([SETUP_OFFERS_PARAGRAPH]);
+    const refLines = read(join(PLUGIN_ROOT, "docs", "setup-reference.md")).split("\n");
+    expect(refLines.filter((l) => l.startsWith("**Trunk-OK offer.**"))).toEqual([TRUNK_OK_OFFER_PARAGRAPH]);
   });
 
 });

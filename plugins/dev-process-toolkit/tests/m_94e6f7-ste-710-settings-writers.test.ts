@@ -1172,27 +1172,69 @@ describe("AC-STE-710.16 a fresh /setup writes only the keys its v2.101.4 steps w
     expect(unknown).toEqual([]);
   });
 
-  test("AC-.16 no /setup surface (prose or setup code) names a NEW_KEYS key", () => {
-    const setupCode = readdirSync(join(PLUGIN, "adapters", "_shared", "src", "setup"))
-      .filter((n) => n.endsWith(".ts"))
-      .map((n) => `adapters/_shared/src/setup/${n}`);
+  // Amended by AC-STE-964.8 (M_498ac7), release orchestrator ruling 2026-12-26: /setup's two offers
+  // write `verification.test_commands` and `branching.trunk_ok_types`, each through its own helper,
+  // which raises `min_dpt_version` to the key's first version in the same write. Exactly those two
+  // keys are exempt, and only where their own writer names them:
+  //   - prose: a line naming the key also names its helper (`recordTestCommands` / `recordTrunkOkTypes`);
+  //   - setup code: inside that helper's own function (and its doc comment) in test_command_offer.ts.
+  // Any other NEW_KEYS key, or either key named anywhere else, still turns this red.
+  const OFFER_FILE = "adapters/_shared/src/setup/test_command_offer.ts";
+  const OFFER_KEYS: Record<string, string> = {
+    "verification.test_commands": "recordTestCommands",
+    "branching.trunk_ok_types": "recordTrunkOkTypes",
+  };
+  /** `body` with `fn`'s doc comment and function removed (from its JSDoc to the next column-0 `}`). */
+  const withoutFunction = (body: string, fn: string): string =>
+    body.replace(new RegExp(`(/\\*\\*(?:(?!\\*/)[\\s\\S])*\\*/\\n)?export function ${fn}\\b[\\s\\S]*?\\n\\}\\n`), "");
+  const newKeyHits = (rel: string, raw: string): string[] => {
     // Amended by AC-STE-775.4 (M_4daa6e), operator ruling 2026-11-13: /setup's
     // create call seeds exactly the default retro order, so a fresh tree is
     // current. That one literal is exempt; any other mention of retro, or of
     // any other NEW_KEYS key, still turns this red.
     const RETRO_PRIORITY_SEED = 'retro: { priority: ["waste", "tokens", "time"] }';
+    const stripped = raw.split(RETRO_PRIORITY_SEED).join("");
     const hits: string[] = [];
-    for (const rel of [...SETUP_PROSE, ...setupCode]) {
-      const body = read(PLUGIN, rel).split(RETRO_PRIORITY_SEED).join("");
-      for (const k of PS.NEW_KEYS) {
-        const leaf = k.split(".").pop()!;
-        // Amended by AC-STE-883.1 (M_6802bc): `release.mode`'s leaf is the word every tracker-mode sentence
-        // uses, so that one key is matched by its dotted path alone; every other key keeps the leaf match.
-        const byLeaf = k !== "release.mode" && new RegExp(`\\b${leaf}\\b`).test(body);
-        if (body.includes(k) || byLeaf) hits.push(`${rel}: ${k}`);
+    for (const k of PS.NEW_KEYS) {
+      const leaf = k.split(".").pop()!;
+      const helper = OFFER_KEYS[k];
+      let body = stripped;
+      if (helper !== undefined) {
+        body = rel.endsWith(".md")
+          ? body.split("\n").filter((line) => !line.includes(helper)).join("\n")
+          : rel === OFFER_FILE ? withoutFunction(body, helper) : body;
       }
+      // Amended by AC-STE-883.1 (M_6802bc): `release.mode`'s leaf is the word every tracker-mode sentence
+      // uses, so that one key is matched by its dotted path alone; every other key keeps the leaf match.
+      const byLeaf = k !== "release.mode" && new RegExp(`\\b${leaf}\\b`).test(body);
+      if (body.includes(k) || byLeaf) hits.push(`${rel}: ${k}`);
     }
+    return hits;
+  };
+
+  test("AC-.16 no /setup surface (prose or setup code) names a NEW_KEYS key", () => {
+    const setupCode = readdirSync(join(PLUGIN, "adapters", "_shared", "src", "setup"))
+      .filter((n) => n.endsWith(".ts"))
+      .map((n) => `adapters/_shared/src/setup/${n}`);
+    const hits: string[] = [];
+    for (const rel of [...SETUP_PROSE, ...setupCode]) hits.push(...newKeyHits(rel, read(PLUGIN, rel)));
     expect(hits).toEqual([]);
+  });
+
+  test("AC-.16 (AC-STE-964.8) negative controls: the exemption covers only the two keys, each in its own writer", () => {
+    const offer = read(PLUGIN, OFFER_FILE);
+    const intoFn = (fn: string, line: string): string => offer.replace(new RegExp(`(export function ${fn}\\b[^\\n]*\\n)`), `$1${line}\n`);
+    expect(newKeyHits(OFFER_FILE, offer)).toEqual([]);
+    // a third new key inside an exempt writer
+    expect(newKeyHits(OFFER_FILE, intoFn("recordTestCommands", "  // tracking.tool_calls"))).toEqual([`${OFFER_FILE}: tracking.tool_calls`]);
+    // one of the two keys through another writer, in the same file and in another setup file
+    expect(newKeyHits(OFFER_FILE, `${offer}\nexport function other(r: string): void {\n  writeProjectSettings(r, { verification: { test_commands: [] } });\n}\n`)).toEqual([`${OFFER_FILE}: verification.test_commands`]);
+    expect(newKeyHits("adapters/_shared/src/setup/other.ts", "writeProjectSettings(r, { branching: { trunk_ok_types: [\"ci\"] } });\n")).toEqual(["adapters/_shared/src/setup/other.ts: branching.trunk_ok_types"]);
+    // a key inside the OTHER key's writer
+    expect(newKeyHits(OFFER_FILE, intoFn("recordTestCommands", "  // branching.trunk_ok_types"))).toEqual([`${OFFER_FILE}: branching.trunk_ok_types`]);
+    // prose: a line naming the key without its helper
+    expect(newKeyHits("docs/setup-reference.md", "Step 8c writes `verification.test_commands` for you.\n")).toEqual(["docs/setup-reference.md: verification.test_commands"]);
+    expect(newKeyHits("docs/setup-reference.md", "Accept goes through `recordTestCommands` and writes `verification.test_commands`.\n")).toEqual([]);
   });
 });
 

@@ -118,13 +118,21 @@ const TDD_REBASE = {
   // Amended by AC-STE-953.12 (M_60f2d9): re-based to the digest after AC-STE-953.10's one sentence (decided by the
   // release orchestrator, 2026-12-26).
   // Prior pin (AC-STE-939.9, M_09d60c): 4f4704672929e7b2d92b04d852164c25d8bc31b11576ebeb4bbbe14180435b86.
-  sha256: "549611cddecf5d2eea749d0441685f6ad3979ddbfc1151070266e47643d91114",
+  // Amended by AC-STE-972.5 (M_498ac7): re-based to the digest after one sentence appended to each of the
+  // (A) false-RED and provided-tests-pass bullets of § Failure modes.
+  // Prior pin (AC-STE-953.12): 549611cddecf5d2eea749d0441685f6ad3979ddbfc1151070266e47643d91114.
+  sha256: "3a408107b3eac9b72f7c06fe0729a88829497d7b94fefbcebe23c84647dadc1d",
 } as const;
 
 /** AC-STE-953.10's one sentence, appended to the paragraph that ends "that check is unverified too.". */
 const TDD_STE953_SENTENCE =
   " A report that names a backup or plant path that does not exist is recorded the same way, since a plant with no file to compare has no proof of its restore.";
 const TDD_PRIOR_PIN_STE953 = "4f4704672929e7b2d92b04d852164c25d8bc31b11576ebeb4bbbe14180435b86";
+
+/** AC-STE-972.5's two sentences: one appended to the provided-tests-pass bullet, one to the (A) false-RED bullet. */
+const TDD_STE972_SENTENCE = " A re-run halts again, since /tdd has no path for an FR the code already satisfies.";
+const TDD_STE972_SENTENCE_A = " If the code already does what the FR asks, a re-run halts again, since /tdd has no path for that.";
+const TDD_PRIOR_PIN_STE972 = "549611cddecf5d2eea749d0441685f6ad3979ddbfc1151070266e47643d91114";
 
 /** The guard after the re-base: drift is any byte that moves the digest. */
 function driftFromRebase(text: string): string[] {
@@ -300,7 +308,9 @@ describe("AC-STE-738.3 amends AC-STE-715.18 — skills/tdd/SKILL.md is re-based 
 
   // Amended by AC-STE-953.12 (M_60f2d9). Kills: a re-base that changes more than AC-STE-953.10's one sentence.
   test("skills/tdd/SKILL.md with the AC-STE-953.10 sentence taken out has the prior digest (AC-STE-953.12)", () => {
-    const base = now("tdd").split(TDD_STE774_SENTENCE).join("");
+    // Amended by AC-STE-972.5 (M_498ac7): AC-STE-972.5's two sentences are taken out first, so this
+    // control still measures AC-STE-953.10's sentence alone.
+    const base = now("tdd").split(TDD_STE774_SENTENCE).join("").split(TDD_STE972_SENTENCE).join("").split(TDD_STE972_SENTENCE_A).join("");
     expect(base.split(TDD_STE953_SENTENCE).length - 1).toBe(1);
     expect(sha(base.split(TDD_STE953_SENTENCE).join(""))).toBe(TDD_PRIOR_PIN_STE953);
   });
@@ -309,6 +319,20 @@ describe("AC-STE-738.3 amends AC-STE-715.18 — skills/tdd/SKILL.md is re-based 
   test("the prior pin of AC-STE-953.12 no longer matches", () => {
     expect(TDD_REBASE.sha256).not.toBe(TDD_PRIOR_PIN_STE953);
     expect(sha(now("tdd").split(TDD_STE774_SENTENCE).join(""))).not.toBe(TDD_PRIOR_PIN_STE953);
+  });
+
+  // Amended by AC-STE-972.5 (M_498ac7). Kills: a re-base that changes more than AC-STE-972.5's two sentences.
+  test("skills/tdd/SKILL.md with the AC-STE-972.5 sentences taken out has the prior digest (AC-STE-972.5)", () => {
+    const base = now("tdd").split(TDD_STE774_SENTENCE).join("");
+    expect(base.split(TDD_STE972_SENTENCE).length - 1).toBe(1);
+    expect(base.split(TDD_STE972_SENTENCE_A).length - 1).toBe(1);
+    expect(sha(base.split(TDD_STE972_SENTENCE).join("").split(TDD_STE972_SENTENCE_A).join(""))).toBe(TDD_PRIOR_PIN_STE972);
+  });
+
+  // Amended by AC-STE-972.5 (M_498ac7). Kills: a re-base that leaves the prior pin in place.
+  test("the prior pin of AC-STE-972.5 no longer matches", () => {
+    expect(TDD_REBASE.sha256).not.toBe(TDD_PRIOR_PIN_STE972);
+    expect(sha(now("tdd").split(TDD_STE774_SENTENCE).join(""))).not.toBe(TDD_PRIOR_PIN_STE972);
   });
 
   // Amended by AC-STE-774.4 (M_4daa6e). Kills: the STE-774 sentence admitted loosely, or more than once.
