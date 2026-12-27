@@ -27,6 +27,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { receiptsDir } from "./dpt_paths";
 import { nfr10Message } from "./dpt_version";
+import { trustedRootSpellings } from "./front_door_identity";
 import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, OWN_PLUGIN_ROOT /* the plugin this front door ships in — the reuse key's `plugin` names its version, not CLAUDE_PLUGIN_ROOT's */, pluginRootVarAt, readInvocations, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
 import { isToolkitManaged } from "./toolkit_managed";
 import { dptGitignorePath, writeDptGitignore } from "./setup/dpt_gitignore";
@@ -63,6 +64,59 @@ export function gateSubject(name: GateSkillName): string {
 
 /** This module's own file, as the filesystem sees it: the front door itself. */
 const OWN_FRONT_DOOR = realpathOr(resolve(import.meta.dir, "gate_receipt.ts"));
+
+/** STE-971 — the front doors a reader trusts: its own and those of the registry's installs of this plugin. */
+const TRUSTED_FRONT_DOORS: ReadonlySet<string> = new Set(
+  [...trustedRootSpellings(OWN_PLUGIN_ROOT)].map((r) => resolve(r, "adapters", "_shared", "src", "gate_receipt.ts")),
+);
+/**
+ * STE-971 — the stamp every receipt carries: this door's manifest version (null when it has none) and the
+ * sha256 of its own file's bytes. A consistency check for an edited or reinstalled door, not protection against forgery.
+ */
+export function doorStamp(): { door: { version: string | null; sha256: string } } {
+  let version: string | null = null;
+  try {
+    const v = JSON.parse(readFileSync(join(OWN_PLUGIN_ROOT, ".claude-plugin", "plugin.json"), "utf-8"))?.version;
+    if (typeof v === "string") version = v;
+  } catch {
+    version = null;
+  }
+  return { door: { version, sha256: receiptDigest(readFileSync(resolve(import.meta.dir, "gate_receipt.ts"))) } };
+}
+/** The path as written with `./` and doubled `/` dropped; `..` kept for the lexical check. */
+function joinLexical(base: string | null, target: string): string {
+  const full = target.startsWith("/") || base === null ? target : `${base}/${target}`;
+  return `/${full.split("/").filter((seg) => seg !== "" && seg !== ".").join("/")}`;
+}
+const TRUSTED_ROOT_SPELLINGS: readonly string[] = [...trustedRootSpellings(OWN_PLUGIN_ROOT)];
+const insideTrustedRoot = (p: string): boolean => TRUSTED_ROOT_SPELLINGS.some((r) => p === r || p.startsWith(`${r}/`));
+/**
+ * A door is trusted by its spelling, read as text: a symlink outside the named spellings is not followed,
+ * and a `..` counts only where the path it leaves stays inside a trusted root.
+ */
+const isFrontDoor = (module: string): boolean => {
+  const stack: string[] = [];
+  for (const seg of module.split("/")) {
+    if (seg === "") continue;
+    if (seg === "..") {
+      if (stack.length === 0) return false;
+      stack.pop();
+      if (!insideTrustedRoot(`/${stack.join("/")}`)) return false;
+    } else stack.push(seg);
+  }
+  return TRUSTED_FRONT_DOORS.has(`/${stack.join("/")}`);
+};
+
+/** `bunInvocation` without the realpath: the module as the command spells it. */
+export function spelledBunInvocation(command: string): { module: string; args: string[] } | null {
+  const run = bunInvocation(command);
+  if (run === null) return null;
+  const trimmed = trimShellBlanks(command.replace(/(?:\r\n|\r|\n)$/, ""));
+  const words = trimmed === null ? null : simpleCommandWords(trimmed);
+  if (words === null) return null;
+  const target = words[words[1] === "run" ? 2 : 1];
+  return target === undefined ? null : { module: joinLexical(null, target), args: run.args };
+}
 
 /**
  * Whether a Bash command RAN this front door — the question every `dpt-receipt:`
@@ -143,12 +197,18 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
     const cdDir = cd !== null ? cd.dir : rootCd;
     if (!module.startsWith("/") && cdDir !== null) {
       const physical = existingDirRealpath(cdDir);
-      if (physical !== null) module = resolve(physical, module);
+      if (physical !== null) module = joinLexical(cdDir, module);
     }
     // STE-937: a relative door behind a `cd` into some other variable cannot be resolved, but it is named for the variable.
     if (!module.startsWith("/") && cdDir === null && /^\s*cd\s+(?!')\S*\$/.test(tail.slice(0, Math.max(0, tail.indexOf("&&"))))
       && module.split("/").pop() === "gate_receipt.ts") return "variable";
-    if (!module.startsWith("/") || realpathOr(module) !== OWN_FRONT_DOOR) continue;
+    if (!module.startsWith("/")) continue;
+    if (!isFrontDoor(module)) {
+      // STE-971: a path that is no trusted spelling but resolves to a trusted door, when the hook reads it, is named for its link.
+      const spelling = untrustedSpelling(module);
+      if (spelling === null) continue;
+      return SYMLINK_REASONS[spelling.kind]; // the reason text itself, named as it is
+    }
     // STE-951 review: the first construct BY POSITION is named. A segment before the last `cd` that keeps a
     // plain door call behind it from counting (a substitution, `|`, `;`, `||`, `&`, a subshell) comes before
     // anything about that `cd`; a harmless segment (`true`, `git fetch`) is read past. Two things are named
@@ -276,6 +336,40 @@ function pluginRootCdPrefix(command: string): string | null {
   return own[1] !== probe[1] ? own[1]! : null;
 }
 
+/** STE-971 — the near-miss reason of a front-door path that is refused for its symlink. */
+export const SYMLINK_REASONS = Object.freeze({
+  symlinkDoor: "a front-door path that reaches the door through a symlink outside the plugin install",
+  climbDoor: "a front-door path with a `..` that leaves a trusted plugin root before it reaches the door",
+  caseDoor: "a front-door path that differs from the trusted spelling only in letter case",
+} as const);
+
+/** The same texts as a set that takes any string, for asking whether a construct name is one of them. */
+const SYMLINK_REASON_TEXTS: ReadonlySet<string> = new Set(Object.values(SYMLINK_REASONS));
+
+/**
+ * STE-971 — a door named in a spelling that is not trusted though it is the installed door: the kind of spelling
+ * and the real door path, or null when the module is a trusted spelling or reaches no trusted door.
+ */
+function untrustedSpelling(module: string): { kind: "symlinkDoor" | "climbDoor" | "caseDoor"; real: string } | null {
+  if (isFrontDoor(module)) return null;
+  const native = (p: string): string | null => {
+    try {
+      return realpathSync.native(p);
+    } catch {
+      return null;
+    }
+  };
+  const mine = native(module);
+  if (mine === null) return null;
+  const trusted = [...TRUSTED_FRONT_DOORS].find((d) => native(d) === mine);
+  if (trusted === undefined) return null;
+  const real = native(trusted) ?? trusted;
+  if (module.split("/").includes("..")) return { kind: "climbDoor", real };
+  const lower = module.toLowerCase();
+  if ([...TRUSTED_FRONT_DOORS].some((d) => d.toLowerCase() === lower)) return { kind: "caseDoor", real };
+  return { kind: "symlinkDoor", real };
+}
+
 /** STE-903 — the reasons a `cd` prefix is refused, beside `NON_PLAIN_CONSTRUCTS` and kept apart from it. */
 export const CD_PREFIX_REASONS = Object.freeze({
   cdDirNotNormal: "a `cd` directory that is not an absolute path in normal form",
@@ -336,6 +430,7 @@ function nonPlainNote(subject: string, constructs: readonly string[] | undefined
     (c) =>
       (NON_PLAIN_CONSTRUCTS as Record<string, string>)[c] ??
       (CD_PREFIX_REASONS as Record<string, string>)[c] ??
+      (SYMLINK_REASON_TEXTS.has(c) ? c : undefined) ??
       NON_PLAIN_CONSTRUCTS.other,
   );
   return (
@@ -345,10 +440,19 @@ function nonPlainNote(subject: string, constructs: readonly string[] | undefined
   );
 }
 
+/** STE-971 — whether a plain call names an untrusted install's door with a gate word (read only to refuse its stamp). */
+function announcesUntrustedDoor(command: string): boolean {
+  const run = spelledBunInvocation(command) ?? cdBunInvocation(command);
+  if (run === null) return frontDoorCalls(command, UNKNOWN_SESSION_CWD, true).some((c) => untrustedDoorRoot(c.module) !== null);
+  if (untrustedDoorRoot(run.module) === null) return false;
+  const sub = run.args[0];
+  return sub !== undefined && isGateSkillName(sub);
+}
+
 /** The gate skill a receipt-announcing command names, or null when it announces nothing. */
 function gateReceiptSubcommand(command: string): GateSkillName | null {
-  const run = bunInvocation(command) ?? cdBunInvocation(command);
-  if (run !== null && run.module === OWN_FRONT_DOOR) {
+  const run = spelledBunInvocation(command) ?? cdBunInvocation(command);
+  if (run !== null && isFrontDoor(run.module)) {
     const subcommand = run.args[0];
     return subcommand !== undefined && isGateSkillName(subcommand) ? subcommand : null;
   }
@@ -381,6 +485,10 @@ interface FrontDoorCall {
   skill: GateSkillName;
   target: string | undefined;
   dir: string | null;
+  /** The door module as the call spells it (the plugin-root variable expanded to the hooks' own root). */
+  module: string;
+  /** Whether the call's module word spells the plugin-root variable. */
+  viaVar: boolean;
 }
 
 /**
@@ -392,8 +500,8 @@ interface FrontDoorCall {
  * Any other expansion targets nothing that can be named, so it binds nothing.
  */
 export function receiptTargetRoots(command: string, cwd?: string): Set<string> | null {
-  const plain = bunInvocation(command) ?? cdBunInvocation(command);
-  if (plain !== null && plain.module === OWN_FRONT_DOOR) return null;
+  const plain = spelledBunInvocation(command) ?? cdBunInvocation(command);
+  if (plain !== null && isFrontDoor(plain.module)) return null;
   const roots = new Set<string>();
   for (const call of frontDoorCalls(command, cwd)) {
     const word = call.target;
@@ -628,7 +736,7 @@ function receiptShapeDoorIndex(command: string): { door: number; count: number }
   return { door, count: segments.length };
 }
 
-function frontDoorCalls(command: string, sessionCwd: string = UNKNOWN_SESSION_CWD): FrontDoorCall[] {
+function frontDoorCalls(command: string, sessionCwd: string = UNKNOWN_SESSION_CWD, withUntrusted = false): FrontDoorCall[] {
   // STE-791's rule, newline aside: a character the shell does not split on but the reader may
   // (U+00A0, `\v`, `\r`, a format character) lets the shell run a word the reader never graded.
   if (/(?![ \t\n])[\p{White_Space}\p{Cc}\p{Cf}]/u.test(command)) return [];
@@ -659,15 +767,15 @@ function frontDoorCalls(command: string, sessionCwd: string = UNKNOWN_SESSION_CW
     if (/[$`]/.test(module)) continue;
     if (!module.startsWith("/")) {
       if (inv.dir === null) continue;
-      module = resolve(realOrSelf(inv.dir), module);
+      module = joinLexical(inv.dir, module);
     }
-    if (realpathOr(module) !== OWN_FRONT_DOOR) continue;
+    if (!isFrontDoor(module) && !(withUntrusted && untrustedDoorRoot(module) !== null)) continue;
     // A command that also runs the outcome verb stays the outcome reader's: read as a receipt run,
     // its outcome segment would go unread, and a recorded fail with it (STE-825).
     if (sub === "outcome") return [];
     if (!isGateSkillName(sub)) continue;
     if (index !== shape.door) return []; // a door call anywhere but last: its output is not known to reach the result
-    calls.push({ skill: sub, target: argv[at + 2], dir: inv.dir });
+    calls.push({ skill: sub, target: argv[at + 2], dir: inv.dir, module, viaVar: expandPluginRoot(word) !== word });
   }
   return calls;
 }
@@ -699,7 +807,7 @@ function cdBunInvocation(command: string): { module: string; args: string[] } | 
   const at = bun[1] === "run" ? 2 : 1;
   const target = bun[at];
   if (target === undefined || target.startsWith("-")) return null;
-  return { module: realpathOr(resolve(physical, target)), args: bun.slice(at + 1) };
+  return { module: joinLexical(cd.dir, target), args: bun.slice(at + 1) };
 }
 
 /**
@@ -742,8 +850,8 @@ function joinContinuations(command: string): string {
  * counts it.
  */
 export function runsGateOutcome(command: string): boolean {
-  const run = bunInvocation(joinContinuations(command));
-  return run !== null && run.module === OWN_FRONT_DOOR && run.args[0] === "outcome";
+  const run = spelledBunInvocation(joinContinuations(command));
+  return run !== null && isFrontDoor(run.module) && run.args[0] === "outcome";
 }
 
 /**
@@ -988,7 +1096,7 @@ export async function recordGateRun(skill: string, target: string): Promise<stri
       container: null,
       subject: gateSubject(skill),
       decision: GATE_RECEIPT_DECISION,
-      evidence: { ...evidence, ...stagedTreeEvidence(root) },
+      evidence: { ...evidence, ...stagedTreeEvidence(root), ...doorStamp() },
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -1213,6 +1321,7 @@ export async function recordGateOutcome(
     key_digest: keyDigest,
     key_stable: keyDigest !== null && keyDigest === pairedDigest,
     steps,
+    ...doorStamp(),
   };
 
   try {
@@ -1357,6 +1466,7 @@ export type GateEvidenceReason =
   | "run-errored"
   | "run-unresolved"
   | "announcement-tampered"
+  | "announcement-door-stamp"
   | "announcement-unreadable"
   | "announcement-foreign-store"
   | "announcement-unbound"
@@ -1423,6 +1533,8 @@ export interface GateEvidence {
    * without measuring. 0 for every reason that is not a drop.
    */
   droppedCount: number;
+  /** On `announcement-door-stamp`: the words naming the stamped and the installed door, one per dropped receipt. */
+  stampDetail?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -1572,6 +1684,185 @@ function announcedRoot(path: string, sessionId: string): string | null {
   return receiptsDir(root, sessionId) === dir ? realOrSelf(root) : null;
 }
 
+/** Whether the command spells the plugin-root variable anywhere. */
+function usesPluginRootVar(command: string): boolean {
+  for (let j = command.indexOf("$"); j >= 0; j = command.indexOf("$", j + 1)) if (pluginRootVarAt(command, j) !== null) return true;
+  return false;
+}
+
+/** The manifest version of the plugin install at `root`, or null. */
+function manifestVersion(root: string): string | null {
+  try {
+    const v = JSON.parse(readFileSync(join(root, ".claude-plugin", "plugin.json"), "utf-8"))?.version;
+    return typeof v === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * STE-971 — the root of a door named for an untrusted `dev-process-toolkit` install, read from the path text
+ * alone (the folder or its manifest may be gone), or null when the module is trusted or names no such door.
+ */
+function untrustedDoorRoot(module: string): string | null {
+  const suffix = "/adapters/_shared/src/gate_receipt.ts";
+  if (!module.startsWith("/") || !module.endsWith(suffix) || isFrontDoor(module)) return null;
+  const root = module.slice(0, -suffix.length);
+  return root.split("/").includes("dev-process-toolkit") || untrustedSpelling(module) !== null ? root : null;
+}
+
+/** STE-971 — the words for a door named in a spelling that is not trusted, with the real door path; null for any other door. */
+function spellingWords(module: string): string | null {
+  const sp = untrustedSpelling(module);
+  if (sp === null) return null;
+  const what = sp.kind === "climbDoor" ? "a `..` that leaves a trusted root" : sp.kind === "caseDoor" ? "a spelling that differs from the trusted one only in letter case" : "a link to the door";
+  return `the door was named as ${module}, ${what}: this path is not a trusted spelling, though it reaches the installed door; the real door path is ${sp.real}`;
+}
+
+/** The manifest version at `root` when it is a strict `X.Y.Z`, else "unknown". */
+function strictManifestVersion(root: string): string {
+  const v = manifestVersion(root);
+  return v !== null && /^\d+\.\d+\.\d+$/.test(v) ? v : "unknown";
+}
+
+/** Marks a stamp detail that names an untrusted door, so the remedy can say to restart the session. */
+const UNTRUSTED_DOOR_MARK = "which no trusted install matches";
+
+/** Marks a stamp detail for an unstamped receipt written by a trusted door of another version, so the remedy can say to start a new session. */
+const OLDER_DOOR_MARK = "which writes no stamp";
+
+/**
+ * STE-971 — a call written with the plugin-root variable is expanded to the hook's root by the reader, though the
+ * shell may have run another root: the stamp counts when it matches ANY trusted root.
+ */
+function variableFormDisagrees(stamp: { version?: unknown; sha256?: unknown } | undefined, stampedWords: string): string | null {
+  const roots = [...new Set(TRUSTED_ROOT_SPELLINGS.map((r) => realpathOr(r)))];
+  const doorOf = (r: string) => join(r, "adapters", "_shared", "src", "gate_receipt.ts");
+  const own = `the hooks' version ${manifestVersion(OWN_PLUGIN_ROOT) ?? "unknown"} at ${OWN_PLUGIN_ROOT}`;
+  if (typeof stamp !== "object" || stamp === null) {
+    const older = roots.filter((r) => {
+      try {
+        return !readFileSync(doorOf(r), "utf-8").includes("doorStamp()");
+      } catch {
+        return false;
+      }
+    });
+    const names = older.map((r) => `version ${manifestVersion(r) ?? "unknown"} at ${r}`).join(", ");
+    return `the receipt carries no stamp, the plugin-root variable named the door of an older install than ${own}${names === "" ? "" : ` (older installs: ${names})`}, and an older door cannot stamp`;
+  }
+  for (const r of roots) {
+    try {
+      if ((stamp.version ?? null) === manifestVersion(r) && stamp.sha256 === receiptDigest(readFileSync(doorOf(r)))) return null;
+    } catch {
+      continue;
+    }
+  }
+  return `the receipt carries ${stampedWords}, ${UNTRUSTED_DOOR_MARK} (${own}), so the door that wrote it is untrusted`;
+}
+
+/**
+ * STE-971 — an outcome call that was not counted, read for the door it named: the words naming an untrusted
+ * door (its version and root) or an older trusted one, or null when it names neither (or no door at all).
+ */
+function outcomeDoorDetail(command: string): string | null {
+  // No join here: shellInvocations already reads a backslash-newline as bash does.
+  let invocations: ReturnType<typeof shellInvocations>;
+  try {
+    invocations = shellInvocations(command, process.cwd());
+  } catch {
+    return null;
+  }
+  const suffix = "/adapters/_shared/src/gate_receipt.ts";
+  for (const { argv } of invocations) {
+    if (!argv0Is(argv[0], "bun")) continue;
+    let at = 1;
+    while (argv[at]?.startsWith("-")) at++;
+    if (argv[at] === "run") {
+      at++;
+      while (argv[at]?.startsWith("-")) at++;
+    }
+    const module = argv[at];
+    if (module === undefined || !module.startsWith("/") || !module.endsWith(suffix) || argv[at + 1] !== "outcome") continue;
+    const spelled = spellingWords(module);
+    if (spelled !== null) return `the outcome call named a door in a spelling that is not trusted (${spelled}), so the door that ran it is untrusted`;
+    const untrusted = untrustedDoorRoot(module);
+    if (untrusted !== null) {
+      return `the outcome call named a door ${UNTRUSTED_DOOR_MARK} (the hooks' version ${strictManifestVersion(OWN_PLUGIN_ROOT)} at ${OWN_PLUGIN_ROOT}; the door's version ${strictManifestVersion(untrusted)} at ${untrusted}), so the door that ran it is untrusted`;
+    }
+    const root = module.slice(0, -suffix.length);
+    if (realpathOr(root) !== realpathOr(OWN_PLUGIN_ROOT)) {
+      let cannotStamp = false;
+      try {
+        cannotStamp = !readFileSync(module, "utf-8").includes("doorStamp()");
+      } catch {
+        cannotStamp = false;
+      }
+      if (!cannotStamp) continue;
+      return `the outcome call named the door of version ${strictManifestVersion(root)} at ${root}, ${OLDER_DOOR_MARK} (the hooks are version ${manifestVersion(OWN_PLUGIN_ROOT) ?? "unknown"} at ${OWN_PLUGIN_ROOT})`;
+    }
+  }
+  return null;
+}
+
+/**
+ * STE-971 — whether a receipt's stamp disagrees with the installed door its call named, read now:
+ * `door.version` against that root's manifest version, `door.sha256` against that door file's digest
+ * (`gate_receipt.ts` only, not the modules it imports). A receipt with no stamp disagrees; a call that names
+ * no readable door is not judged here. Returns the words naming both stamps, or null when they agree.
+ */
+function doorStampDisagrees(bytes: Buffer, rawCommand: string | undefined, cwd?: string): string | null {
+  if (rawCommand === undefined) return null;
+  const command = joinContinuations(rawCommand);
+  let named: { module: string; args: string[] } | null = spelledBunInvocation(command) ?? cdBunInvocation(command);
+  let viaVar = usesPluginRootVar(command);
+  if (named === null) {
+    // A compound call: the door is the one the counted call segment names. No nameable door never agrees.
+    const call = frontDoorCalls(command, cwd, true)[0];
+    if (call === undefined) return "the receipt's call names no door that can be read, so its stamp cannot be compared with an installed door";
+    named = { module: call.module, args: [] };
+    viaVar = call.viaVar;
+  }
+  const suffix = "/adapters/_shared/src/gate_receipt.ts";
+  if (!named.module.endsWith(suffix)) return null;
+  let stamp: { version?: unknown; sha256?: unknown } | undefined;
+  try {
+    stamp = JSON.parse(bytes.toString("utf-8"))?.evidence?.door;
+  } catch {
+    return null;
+  }
+  const stampedWords = typeof stamp === "object" && stamp !== null
+    ? `version ${String(stamp.version ?? "unknown")}, sha256 ${String(stamp.sha256)}`
+    : "no stamp";
+  if (viaVar) return variableFormDisagrees(stamp, stampedWords);
+  const spelled = spellingWords(named.module);
+  if (spelled !== null) return `the receipt carries ${stampedWords}, and ${spelled}, so the door that wrote it is untrusted`;
+  const untrusted = untrustedDoorRoot(named.module);
+  if (untrusted !== null) {
+    return `the receipt carries ${stampedWords}, ${UNTRUSTED_DOOR_MARK} (the hooks' version ${strictManifestVersion(OWN_PLUGIN_ROOT)} at ${OWN_PLUGIN_ROOT}; the door's version ${strictManifestVersion(untrusted)} at ${untrusted}), so the door that wrote it is untrusted`;
+  }
+  const root = named.module.slice(0, -suffix.length);
+  let version: string | null = null;
+  try {
+    const v = JSON.parse(readFileSync(join(root, ".claude-plugin", "plugin.json"), "utf-8"))?.version;
+    if (typeof v === "string") version = v;
+  } catch {
+    version = null;
+  }
+  let sha: string;
+  try {
+    sha = receiptDigest(readFileSync(named.module));
+  } catch {
+    return `the receipt carries ${stampedWords}, and the door ${named.module} could not be read`;
+  }
+  const agrees = typeof stamp === "object" && stamp !== null && (stamp.version ?? null) === version && stamp.sha256 === sha;
+  if (!agrees && !(typeof stamp === "object" && stamp !== null) && realpathOr(root) !== realpathOr(OWN_PLUGIN_ROOT)) {
+    return `the receipt carries no stamp: the hooks are version ${manifestVersion(OWN_PLUGIN_ROOT) ?? "unknown"} at ${OWN_PLUGIN_ROOT}, but the door that ran was version ${version ?? "unknown"} at ${root}, ${OLDER_DOOR_MARK} (installed door sha256 ${sha})`;
+  }
+  return agrees
+    ? null
+    : `the receipt carries ${stampedWords}, but the installed door ${named.module} is version ${version ?? "unknown"}, sha256 ${sha}`;
+}
+
 /**
  * Why one announcement did not survive the filter — a VALUE, recorded where the
  * drop happens.
@@ -1580,7 +1871,7 @@ function announcedRoot(path: string, sessionId: string): string | null {
  * bare `continue`s, so the only trace a drop left was the output being shorter
  * than the input, and the caller had nothing to read but `announced.length`.
  */
-type AnnouncementDrop = "tampered" | "unreadable" | "foreign-store" | "unbound" | "unbound-variable";
+type AnnouncementDrop = "tampered" | "door-stamp" | "unreadable" | "foreign-store" | "unbound" | "unbound-variable";
 
 /** What `announcedRoots` measured: what survived, and why the rest did not. */
 interface AnnouncedReading {
@@ -1592,7 +1883,7 @@ interface AnnouncedReading {
    * was rewritten and does not say WHICH sends the operator to a directory of
    * receipts with no way to tell them apart.
    */
-  dropped: Array<{ drop: AnnouncementDrop; line: number; path: string }>;
+  dropped: Array<{ drop: AnnouncementDrop; line: number; path: string; detail?: string }>;
 }
 
 /**
@@ -1607,7 +1898,7 @@ function announcedRoots(
   sessionId: string,
 ): AnnouncedReading {
   const kept: Array<{ root: string; line: number; digest: string; path: string }> = [];
-  const dropped: Array<{ drop: AnnouncementDrop; line: number; path: string }> = [];
+  const dropped: Array<{ drop: AnnouncementDrop; line: number; path: string; detail?: string }> = [];
   for (const a of announcements) {
     const root = announcedRoot(a.path, sessionId);
     if (root === null) {
@@ -1623,6 +1914,11 @@ function announcedRoots(
     }
     if (receiptDigest(bytes) !== a.digest) {
       dropped.push({ drop: "tampered", line: a.line, path: a.path });
+      continue;
+    }
+    const stampDetail = doorStampDisagrees(bytes, a.command, a.cwd);
+    if (stampDetail !== null) {
+      dropped.push({ drop: "door-stamp", line: a.line, path: a.path, detail: stampDetail });
       continue;
     }
     // STE-926: a line in the result of a non-plain command may have been printed beside the call.
@@ -1935,7 +2231,7 @@ export function gateReceiptEvidence(
     // no result yet, or one that was not counted.
     if (verdict !== null && (verdict.decision === "pending" || verdict.decision === "unreadable")) {
       const reason = verdict.decision === "pending" ? "outcome-pending" : "outcome-unreadable";
-      return { ok: false, reason, claimant: null, named: null, ...here, tampered };
+      return { ok: false, reason, claimant: null, named: null, ...here, tampered, ...(verdict.detail === undefined ? {} : { stampDetail: verdict.detail }) };
     }
     // PERMITTED — and the tamper goes with it rather than being discarded
     // here, which is the whole of HIGH-3. Refusing would be a false positive:
@@ -1989,6 +2285,12 @@ export function gateReceiptEvidence(
   // than to the file that changed underneath them.
   const drops = new Set(reading.dropped.map((d) => d.drop));
   if (drops.has("tampered")) return miss("announcement-tampered", countOf("tampered"));
+  if (drops.has("door-stamp")) {
+    return {
+      ...miss("announcement-door-stamp", countOf("door-stamp")),
+      stampDetail: reading.dropped.filter((d) => d.drop === "door-stamp").map((d) => d.detail ?? "").join("; "),
+    };
+  }
   if (drops.has("unreadable")) return miss("announcement-unreadable", countOf("unreadable"));
   if (drops.has("foreign-store")) return miss("announcement-foreign-store", countOf("foreign-store"));
   if (drops.has("unbound")) return miss("announcement-unbound", countOf("unbound"));
@@ -2029,13 +2331,14 @@ function announcedVerdict(
   subject: string,
   real: string,
   runs: ReadonlyArray<{ line: number; digest: string; path: string }>,
-): { decision: string; run: string } | null {
-  type Counted = { decision: string; run: string; line: number };
+): { decision: string; run: string; detail?: string } | null {
+  type Counted = { decision: string; run: string; line: number; detail?: string };
   let newest: Counted | null = null;
   const newer = (at: Counted | null, next: Counted): Counted => (at === null || next.line > at.line ? next : at);
   for (const o of outcomes) {
     if (o.unread !== undefined) {
-      newest = newer(newest, { decision: o.unread, run: "", line: o.line });
+      const named = o.unread === "unreadable" && o.command !== undefined ? outcomeDoorDetail(o.command) : null;
+      newest = newer(newest, { decision: o.unread, run: "", line: o.line, ...(named === null ? {} : { detail: named }) });
       continue;
     }
     try {
@@ -2047,6 +2350,12 @@ function announcedVerdict(
         const bytes = readFileSync(resolve(o.path));
         if (receiptDigest(bytes) !== o.digest) throw new Error("rewritten");
         rec = JSON.parse(bytes.toString("utf-8"));
+        // STE-971 — an outcome call through an older or untrusted door is not counted, and says which door.
+        const detail = doorStampDisagrees(bytes, o.command, o.cwd);
+        if (detail !== null) {
+          newest = newer(newest, { decision: "unreadable", run: "", line: o.line, detail });
+          continue;
+        }
       } catch {
         newest = newer(newest, { decision: "unreadable", run: "", line: o.line });
         continue;
@@ -2061,7 +2370,7 @@ function announcedVerdict(
       continue;
     }
   }
-  return newest === null ? null : { decision: newest.decision, run: newest.run };
+  return newest === null ? null : { decision: newest.decision, run: newest.run, ...(newest.detail === undefined ? {} : { detail: newest.detail }) };
 }
 
 /** The two sentences a failed repository-scoped leg refuses with, and where. */
@@ -2103,6 +2412,8 @@ interface MissWords {
   namedAll?: readonly string[];
   namedCount?: number;
   dropCount?: number;
+  /** `announcement-door-stamp`: the stamped and installed versions and digests. */
+  stampDetail?: string;
 }
 
 /** `a`, `a and b`, `a, b and c` — a list a person reads, not an array dump. */
@@ -2246,6 +2557,12 @@ const MISS_PROSE: Readonly<
     `after it was announced, so the announcement no longer stands for the ` +
     `bytes on disk, ${NOTHING_SHOWS}`,
 
+  // STE-971: the stamp on the receipt disagrees with the installed door its call named.
+  "announcement-door-stamp": (w) =>
+    UNVOUCHED(w) +
+    `a run in this session DID announce a receipt, and its door stamp disagrees with the installed door: ` +
+    `${w.stampDetail ?? ""}, so that receipt was dropped, ${NOTHING_SHOWS}`,
+
   // The announced file is gone or unreadable, so there are no bytes to check
   // the announcement against. Not "nothing was announced": something was.
   "announcement-unreadable": (w) =>
@@ -2360,7 +2677,8 @@ const MISS_PROSE: Readonly<
   "outcome-unreadable": (w) =>
     `a call in this session that runs the ${w.subject} front door's outcome verb ` +
     `was not counted (a compound command, an error result, or a result without ` +
-    `exactly one announcement line), so it is an unreadable outcome, and no older verdict decides past it.`,
+    `exactly one announcement line), so it is an unreadable outcome, and no older verdict decides past it.` +
+    (w.stampDetail === undefined ? "" : ` The outcome call was not counted either: ${w.stampDetail}.`),
 };
 
 /**
@@ -2380,6 +2698,18 @@ function remedyCommand(subject: string, root: string): string {
   if (subject.endsWith(":tdd")) return `run /${subject} on the FR in ${root}`;
   if (subject.endsWith(":spec-review")) return `run /${subject} in ${root}`;
   return `run /${subject} ${root}`;
+}
+
+/** STE-971 — the remedy of a dropped stamp: the run, the gate's own work, and the outcome, through this door, in full. */
+function ownDoorSequence(subject: string, root: string): string {
+  const door = resolve(import.meta.dir, "gate_receipt.ts");
+  const word = subject.slice(subject.indexOf(":") + 1);
+  const work = word === "tdd" ? "run the TDD cycle and its audit" : word === "spec-review" ? "run the review" : "run the gate's checks";
+  const steps = word === "gate-check" ? " --step <name>=<pass|fail>" : "";
+  return (
+    `run the gate again through the own door: \`bun run "${door}" ${word} "${root}"\`; then ${work}; ` +
+    `then, with gate outcomes on, \`bun run "${door}" outcome ${word} "${root}" <pass|fail>${steps}\`, then retry this action.`
+  );
 }
 
 /**
@@ -2414,6 +2744,7 @@ export function gateReceiptMiss(
     namedAll: evidence.namedAll,
     namedCount: evidence.namedCount,
     dropCount: evidence.droppedCount,
+    stampDetail: evidence.stampDetail,
   };
   return {
     why:
@@ -2423,10 +2754,22 @@ export function gateReceiptMiss(
       MISS_PROSE[evidence.reason as keyof typeof MISS_PROSE](words) +
       (UNVOUCHED_REASONS.has(evidence.reason) ? nonPlainNote(subject, vouch?.nonPlain) : ""),
     how:
-      evidence.reason === "gate-failed"
+      evidence.reason === "announcement-door-stamp"
+        ? (evidence.stampDetail?.includes(UNTRUSTED_DOOR_MARK)
+            ? "restart the session so the hooks and the door agree, or "
+            : evidence.stampDetail?.includes(OLDER_DOOR_MARK)
+            ? "start a new session so the skill names the current door, or "
+            : "") + ownDoorSequence(subject, root)
+        : evidence.reason === "gate-failed"
         ? `fix what failed the gate, or re-run it: ${remedyCommand(subject, root)}, then retry this action.`
+        : evidence.reason === "outcome-unreadable" && evidence.stampDetail !== undefined
+        ? (evidence.stampDetail.includes(UNTRUSTED_DOOR_MARK)
+            ? "restart the session so the hooks and the door agree, or "
+            : evidence.stampDetail.includes(OLDER_DOOR_MARK)
+            ? "start a new session so the skill names the current door, or "
+            : "") + ownDoorSequence(subject, root)
         : evidence.reason === "outcome-pending" || evidence.reason === "outcome-unreadable"
-        ? `record the outcome with its own plain call once the gate has finished, or re-run it: ${remedyCommand(subject, root)}, then retry this action.`
+        ? `record the outcome with its own plain call once the gate has finished, or re-run it: ${remedyCommand(subject, root)}, or ${ownDoorSequence(subject, root)}`
         : `${remedyCommand(subject, root)}, then retry this action.`,
     root,
     reason: evidence.reason,
@@ -2656,7 +2999,8 @@ export function gateEvidenceTarget(
     roots,
     receiptLeg: gateReceiptLeg(subject, sessionId, peerRoots),
     receiptNotes: gateReceiptNoteLeg(subject, sessionId, peerRoots),
-    announcesReceipts: announcesGateReceipt,
+    // STE-971: an untrusted door's run is read too, so its stamp can be refused by name.
+    announcesReceipts: (command) => announcesGateReceipt(command) || announcesUntrustedDoor(command),
     // Scoped like `announcesOutcomes`: another gate's non-plain call never explains this gate's refusal.
     nearMiss: (command) => gateReceiptNearMiss(command, subject),
     // Scoped like `mentionsOutcomes`: another gate's outcome call is never this gate's pending or unreadable one.

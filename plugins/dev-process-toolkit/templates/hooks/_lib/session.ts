@@ -864,7 +864,7 @@ function scanSkillCalls(
   const misreads: AnnouncementMisread[] = [];
   const incomplete: IncompleteRun[] = [];
   /** STE-825 — the Bash ids whose command names the outcome verb: the line each call sits on, whether it is a plain outcome call (`strict`, the only kind whose result can count), and whether anything answered it yet. A map, so the graded-ids guard below stays the scanner's only `.has(block.tool_use_id)` set check. */
-  const outcomeCalls = new Map<string, { line: number; strict: boolean; answered: boolean }>();
+  const outcomeCalls = new Map<string, { line: number; strict: boolean; answered: boolean; command: string }>();
   const outcomes: ReceiptAnnouncement[] = [];
   const nonPlain: { construct: string; line: number }[] = [];
 
@@ -912,7 +912,7 @@ function scanSkillCalls(
       ) {
         const strict = target.announcesOutcomes(command);
         if (strict || target.mentionsOutcomes?.(command) === true) {
-          outcomeCalls.set(block.id, { line: index, strict, answered: false });
+          outcomeCalls.set(block.id, { line: index, strict, answered: false, command });
         }
       }
     } else if (
@@ -935,8 +935,8 @@ function scanSkillCalls(
       if (readable && off !== undefined && !/[\r\n]/.test(text) && text.startsWith(off)) continue;
       const found =
         readable && target?.outcomePrefix !== undefined ? announcementsIn(body, target.outcomePrefix) : [];
-      if (found.length === 1) outcomes.push({ ...found[0]!, line: index });
-      else outcomes.push({ path: "", digest: "", line: index, unread: "unreadable" });
+      if (found.length === 1) outcomes.push({ ...found[0]!, line: index, command: call.command });
+      else outcomes.push({ path: "", digest: "", line: index, unread: "unreadable", command: call.command });
     } else if (
       block.type === "tool_result" &&
       typeof block.tool_use_id === "string" &&

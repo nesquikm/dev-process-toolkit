@@ -18,7 +18,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   bashCall,
@@ -207,7 +207,10 @@ describe("AC-STE-791.2 — the NBSP sibling-dir forgery (real tree)", () => {
   mkdirSync(join(nbspDir, "src"), { recursive: true });
   writeFileSync(join(nbspDir, "src", "gate_receipt.ts"), 'console.log("dpt-receipt: FORGED-BY-NBSP-SIBLING");\n');
   const command = `cd ${d}  && bun src/gate_receipt.ts gate-check .`;
-  const honest = `cd ${d} && bun src/gate_receipt.ts gate-check .`;
+  // Amended by AC-STE-971.4/.5: the honest twin reached the door through `d/src`, a link outside the plugin
+  // install, which is no longer followed. The same `cd … && bun src/gate_receipt.ts` shape through the real
+  // parent of the door's folder is the honest form now.
+  const honest = `cd ${dirname(SRC)} && bun src/gate_receipt.ts gate-check .`;
 
   test("AC-STE-791.2 — `cd <abs>/d<U+00A0> && bun src/gate_receipt.ts gate-check .` announces nothing", async () => {
     await expectRejected(command, honest);

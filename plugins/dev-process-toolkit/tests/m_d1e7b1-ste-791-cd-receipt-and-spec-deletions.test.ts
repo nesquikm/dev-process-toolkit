@@ -314,12 +314,15 @@ describe("AC-STE-791.2 — the cd directory is graded as the shell enters it", (
   mkdirSync(plain, { recursive: true });
   const climb = (dir: string): string => `${"../".repeat(dir.split("/").filter(Boolean).length)}${ABS.replace(/^\//, "")}`;
 
-  test("AC-STE-791.2 — `..` through a symlinked cd dir is refused; the same climb from a plain dir is accepted", async () => {
+  // Amended by AC-STE-971.4 (decided by the release orchestrator, 2026-12-26): a `..` that climbs out of the
+  // plugin is refused, from a plain dir too — the dir is graded when the hook reads, and may have been a link when
+  // the call ran. The symlinked half is unchanged.
+  test("AC-STE-791.2 — `..` through a symlinked cd dir is refused; the same climb from a plain dir is refused too (AC-STE-971.4)", async () => {
     const m = await receiptModule();
     expect({
       plain: m.announcesGateReceipt(`cd ${plain} && bun run ${climb(plain)} gate-check ${DIR}`),
       symlinked: m.announcesGateReceipt(`cd ${link} && bun run ${climb(link)} gate-check ${DIR}`),
-    }).toEqual({ plain: true, symlinked: false });
+    }).toEqual({ plain: false, symlinked: false });
   });
 
   // Added after Stage B review (round 2): `..` in the cd dir itself. The shell collapses it
