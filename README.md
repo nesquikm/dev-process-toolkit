@@ -203,7 +203,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.21.0 — "Own Door"** (M_1eeb85, a test change that cannot be red before the change commits through its own recorded door — a wiring-only edit, a retired test, or a test that strengthens unchanged code)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.22.0 — "Wrong Spelling"** (M_60f2d9, fork guards read what git and bash really run: three more of git's global options, git aliases and time bounds per command, and forks stay off git commands that rewrite the shared working tree; plus M_498ac7: receipts, readers and releases say what really happened, with gate receipts known by their installed door, Linear's renamed tools read and guarded, and /ship-milestone grading the tree it commits)
 
 ## Core Philosophy
 

@@ -6,6 +6,69 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.22.0] — 2026-12-27 — "Wrong Spelling"
+
+### Changed
+
+- The toolkit's forks can no longer run `git cherry-pick`, `revert`, `am` or `bisect`, with any verb, the read-only ones included (STE-955, #194). These commands rewrite the working tree the forks share. The docs list the git commands that can still change the tree.
+- Because it now reads aliases, the fork guard refuses from a fork what it cannot resolve: external git commands such as `git lfs`, a subcommand given through a variable, and `git config` writes to alias or include keys (STE-954, #209).
+- A fork can no longer start a background job, in any of the forms the guard reads: `&`, `( … ) &`, `disown`, `nohup`, `setsid`, `coproc` and zsh's `&!` (STE-953, #208).
+- Receipts written before this version carry no stamp and no longer count after the update, for all three gates (STE-971). Each refusal names the versions involved and prints the commands:
+  - gate-check: the commit hook refuses until `/gate-check` runs again through the installed door, with its outcome recorded when gate outcomes are on.
+  - tdd: a commit that rests on `/tdd` is refused until `/tdd` runs again for the FR, through the installed door, including its audit.
+  - spec-review: the PR hook refuses until `/spec-review` runs again through the installed door.
+- A front-door call that reaches the door through `..` from outside a trusted install (for example a relative path from a `cd` directory outside the plugin that climbs back in), through a symlink outside the trusted spellings, or by a path that differs from the installed one only in letter case, no longer counts; such calls counted before. Name the door by its installed path instead (STE-971).
+- Steps stored for reuse by `/gate-check` carry the same stamp. A step stored before this version is not reused: the first run after the update runs the command again and stores a stamped step (STE-971).
+- The review page's fragment check refuses what it accepted before: an allowed element left open (`<p>` and `<li>` included), a self-closed non-void element such as `<details/>`, a closing tag that matches nothing open, and `</br>` or `</hr>` (STE-959, #197).
+- /ship-milestone runs the full gate a second time, on the written release files. It refuses a run of 0 tests, a filtered run, a missing or non-zero exit code, and fewer tests than the CHANGELOG line states; `--lower-total <N>` confirms tests removed on purpose. A project whose test stack is not detected is refused until the check is told `--stack <name>` or `--no-count` (STE-966, #200).
+- A Flutter project with a `.fvmrc` now needs `fvm` on PATH, and a uv workspace package needs `uv` and an up-to-date `uv.lock`: `--locked` refuses a stale one. A recorded `verification.test_commands` still wins (STE-963).
+- Bun's `N error` line, an error outside any test, is now counted: /deliver counts it as a failure, and a CHANGELOG closing line shows it where it read 0 (STE-966).
+- In a repository that declares a `repo_tag` on Linear, these are now refused: writes with the renamed tools that the old tools' rules would refuse, a write with them that names a ticket, project, label or other item by an id that no answer in this session has shown (the refusal names the read to run), an unknown Linear tool whose name does not read as a read, taking the repository's own tag off a ticket (with the old tools too), and an update through `save_issue` that names a label by an id no recorded answer shows. `CreateIssue` and the other new issue, milestone and issue-label writes are gated on every server, so another vendor's tool of that name is refused too (STE-967, #217).
+
+### Fixed
+
+- The commit gate reads three git global options that take a value: `--config-env`, `--attr-source` and `--shallow-file` (STE-952). A commit written with one of them, its value as a separate word (`git --attr-source HEAD commit`), read as no commit and passed with no gate run.
+- A time-bounded test run counts where it stands: inside a nested shell, a condition, a loop or a substitution, where the fork guard refused it before (STE-953, #208).
+- The fork guard reads git aliases (STE-954, #209). A builtin subcommand is judged as itself. Any other name passes only when it resolves to an allowed command and the call carries no config source.
+- The commit and PR hooks count a gate run made through another installed copy of the plugin, when the plugin registry lists it and it is this version or newer, not only the hook's own copy. So, from this version on, a plugin update during a session no longer makes every later run invisible (STE-971, #183, #191). A run through a copy the registry does not list, or through a symlink outside the trusted spellings, still does not count, and a `..` in the door's path counts only while it stays inside a trusted install.
+- Every gate receipt now carries a stamp of the door that wrote it, its version and digest, and a hook counts a receipt only when that stamp matches the installed door its call named. The stamp catches a door that was edited or replaced after the run; it is a consistency check, not protection against forgery (STE-971).
+- When a hook refuses a gate receipt because of its door, it prints the whole way forward through its own door: the run command with the path in full, the gate's own work, and the outcome command (STE-971).
+- The merge door reads conflicted file names whole (STE-950, #203). A valid UTF-8 name holding a non-ASCII character or a tab no longer reads as a hand edit. When a matching receipt has no recorded pass, the door says so before it names an older tree (#202).
+- Two kinds of refused gate receipt call now name what blocked them (STE-951, #194): one with a `cd` into a variable after an earlier `&&`, and one that targets `$PWD` and is blocked by something else, such as a `;`. A `cd` folder that is fine can still be blamed in rare cases (#223).
+- The tracker write gate knows Linear's renamed MCP tools and holds them to the same rules as the old ones (STE-967, #217).
+- The commands that decide a milestone or a ticket create read Linear's new answers. They refuse one that does not show it is complete, and `decide` refuses listing pages whose recorded filters differ. A session that follows the documented steps can finish them with the new tools (STE-968, #217).
+- A saved Linear answer file may hold one answer or an array of them, the old answers included: `decide` refused an array of old pages in v3.21.0 (STE-968, #217).
+- `adapters/linear.md` gives the old and the new Linear call for every step; the shipped skills, the docs they send a session to for a call, the printed remedies and the first-turn check name both, or point to that file (STE-969, #217).
+- A package that belongs to a uv workspace with a `uv.lock` runs `uv run --locked pytest` when it has no virtual environment of its own that already decides the command, and a Flutter project with a `.fvmrc` in its folder or above it, up to the git top level, runs `fvm flutter test` (STE-963). When `uv`, `poetry` or `fvm` is not on PATH, the gate names it before the "totals unreadable" line.
+- /setup offers to record `verification.test_commands` for a pytest project with several `pyproject.toml` files and no root uv workspace, and offers `branching.trunk_ok_types` (STE-964). Decline is the default, and a recorded value is kept on a second run. Accepting an offer raises `min_dpt_version` when it is lower: to 3.4.0 for the test command, to 3.15.0 for the trunk types. Everybody who works in the repository then needs that version or newer.
+- A /tdd halt on tests that already pass says that a re-run with the same files halts again, and names two routes, each with its condition (STE-972, part of #156, which stays open). The halt text changes; /tdd's behaviour does not.
+- A makefile target is found by one matcher that reads make's assignment operators, target-specific variables, `define` blocks, recipes and comments (STE-956, #188). It serves the runnability probe and the `/setup` `make dev-up` proposal.
+- A branch proposal renders every milestone token form (`M19` gives `m19`, not `mM19`) and refuses a template slot with no value instead of rendering `fix/m-…` (STE-957, #192).
+- Both research agents show their banner directly above the result fence, so a saved result passes its shape check (STE-958, #205).
+- The review page keeps copied references on one line and keeps headings that hold a Unicode line separator (STE-959, #197). `--open` opens the page when a display is present, outside a driven run, CI and SSH, instead of requiring a terminal.
+- /ship-milestone grades the tree it commits (STE-966, #200). After its last write it runs the gate again on the written tree, and a failed, partial or filtered run stops the release before anything is staged. The check stops mistakes, not deliberate forgery.
+- This repository's suite stops at once in a worktree without installed dependencies and names `bun install --frozen-lockfile` (STE-965, #186). Each run gets one temp folder and removes it at the end (#204).
+- This repository's own tests: the skip scan counts skip calls in code, not in strings or comments (STE-960, #190); the archive guard sees current milestone ids and the root names `REPO` and `ROOT` (STE-961, #199); the archive-window test copies uncommitted files, so it no longer fails on a staged release (STE-962, #212).
+
+**Updating in the middle of a session.**
+- Hooks loaded before this version (v3.21.0 or earlier) are not reached by this change. A run through the new version's door is still refused there, as before, so restart the session after updating.
+- Once the hooks are from this version, a run through another listed install counts when its stamp matches. A run through an older install, which writes no stamp, is refused with both versions and both paths named, and the hook prints its own door's commands. Run those, or start a new session.
+
+Most projects need no change in settings or files; the entries on `fvm`, `uv` and /ship-milestone under Changed name the exceptions. After updating, start a new session and run each gate you need once more before committing or opening a PR.
+
+Known limits:
+
+- Moving a repository to another Linear project still fails with Linear's renamed tools (#219).
+- The tracker write hook now also starts on reads from a server whose name contains "linear", which added about 38 ms per read on the machine we measured.
+- `ListIssues` gives no total, so a ticket that leaves the listing between two pages can hide a later one.
+- In a repository that declares a `repo_tag`, /ship-milestone refuses a `ListIssues` listing that lacks the `projectMilestone` field with "children=0" and does not name the missing field. `adapters/linear.md` has the full `select`, in the row for listing a project's tickets.
+- On a server without "linear" in its name, only the issue, milestone and issue-label writes are gated.
+- A gate-check receipt still does not say which tree it vouches for, except during a merge (#218).
+
+Milestones M_60f2d9 (fork guards read what git and bash really run) and M_498ac7 (receipts, readers and releases say what really happened).
+
+Total test count at release: 34307 tests, 0 failures, 0 errors.
+
 ## [3.21.0] — 2026-12-13 — "Own Door"
 
 ### Added
