@@ -33,7 +33,9 @@ import { skipNamesSource } from "./skip_identities";
 import {
   STACK_LAYOUTS,
   packageJsonNamesNonBunRunner,
+  flutterCommandFor,
   pytestCommandFor,
+  missingProgramNote,
   tableGateRefusal,
   type GateInvocation,
 } from "./stack_layout";
@@ -57,7 +59,12 @@ export function detectGate(projectRoot: string): GateInvocation | null {
       // Rebuilt rather than returned by reference so this function's contract —
       // exactly `{ stack, command }` — cannot drift with the table's entry shape.
       // STE-895: a pytest project locked with uv or poetry runs its gate through that tool.
-      const command = entry.gate.stack === "pytest" ? pytestCommandFor(projectRoot) : entry.gate.command;
+      const command =
+        entry.gate.stack === "pytest"
+          ? pytestCommandFor(projectRoot)
+          : entry.gate.stack === "flutter"
+            ? flutterCommandFor(projectRoot)
+            : entry.gate.command;
       return { stack: entry.gate.stack, command };
     }
   }
@@ -216,7 +223,8 @@ export function runCapture(projectRoot: string, typedTarget?: string): CaptureRu
 
   const parsed = parseTestOutput(run.output, gate.stack);
   if (!parsed.ok) {
-    throw new Error(`${gate.command.join(" ")} produced no readable count — ${parsed.reason}`);
+    const missing = missingProgramNote(gate.command);
+    throw new Error(`${missing !== null ? `${missing} ` : ""}${gate.command.join(" ")} produced no readable count — ${parsed.reason}`);
   }
 
   return {

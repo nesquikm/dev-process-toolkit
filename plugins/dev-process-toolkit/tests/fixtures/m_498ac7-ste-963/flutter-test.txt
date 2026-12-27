@@ -1,0 +1,4 @@
+Running "flutter pub get" in synthetic_app...
+00:00 +0: loading test/a_test.dart
+00:01 +3 ~1 -1: test/a_test.dart: widget renders [E]
+00:02 +7 ~1 -1: Some tests failed.

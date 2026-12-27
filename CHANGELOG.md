@@ -129,7 +129,7 @@ Total test count at release: 31480 tests, 0 failures, 0 errors.
 
 ### Added
 
-- Projects can let chosen commit types land on trunk (STE-900). The opt-in `branching.trunk_ok_types` setting in `specs/settings.yaml` lists the Conventional Commits types a protected trunk accepts without a branch; it defaults to `[ci]`, must keep `ci`, and accepts only the 11 types the commit-msg hook accepts. The new `trunk_ok.ts` reader prints the effective list and falls back to `[ci]` with a note when the setting is malformed or the toolkit is older than `min_dpt_version`. `requireCommittableBranch` takes an optional `trunkOkTypes`, every commit-producing skill passes the reader's list, and `/spec-write`'s trunk classifier accepts a trunk-OK commit as the sanctioned `committed_on_trunk` terminal. With nothing set, behaviour is unchanged.
+- Projects can let chosen commit types land on trunk (STE-900). The opt-in `branching.trunk_ok_types` setting in `specs/settings.yaml` lists the Conventional Commits types a protected trunk accepts without a branch; it defaults to `[ci]`, must keep `ci`, and accepts only the 11 types the commit-msg hook accepts. The new `trunk_ok.ts` reader prints the effective list and falls back to `[ci]` with a note when the setting is malformed or the toolkit is older than `min_dpt_version`. `requireCommittableBranch` takes an optional `trunkOkTypes`, every commit-producing skill but /setup passes the reader's list, and `/spec-write`'s trunk classifier accepts a trunk-OK commit as the sanctioned `committed_on_trunk` terminal. With nothing set, behaviour is unchanged.
 
 ### Fixed
 

@@ -118,17 +118,34 @@ function resumeSentence(report: HaltReport): string {
 }
 
 /**
- * A false-RED test-writer halt the report cannot place. The orchestrator sets
- * `auditRound` for implementer halts, so a test-writer that found nothing to
- * fail in the audit retry round reaches here too, and so does a bug FR whose
- * fix was already in the working tree at Stage RED. A plain re-run halts again
- * in both: name the way out of each beside the re-run clause.
+ * The two routes for an FR the code already satisfies, each with its condition
+ * and what it proves. Both halts that reach that case print them verbatim.
+ */
+function satisfiedFrRoutes(report: HaltReport): string {
+  return (
+    "Only when something the FR should do is really missing: add a criterion for it, " +
+    `then run /dev-process-toolkit:${report.entry ?? "tdd"} ${report.fr ?? "<FR-id>"} without \`--tests-provided\`. ` +
+    "When nothing is missing: in a new session, use the mutation door (`dpt-mutation-proof:`) in the plugin's docs/hooks-reference.md; " +
+    "it commits the tests and proves they notice a break, not that /tdd built the FR."
+  );
+}
+
+/**
+ * The whole remedy for a false-RED test-writer halt the report cannot place.
+ * The orchestrator sets `auditRound` for implementer halts only, so this text
+ * reaches three readers: a test writer in the audit retry round, a Stage RED
+ * run whose code already does what the FR asks, and one whose tests check
+ * nothing. Every sentence carries its own condition. The audit-round sentence
+ * comes first, the bug-FR sentence last.
  */
 function falseRedExits(report: HaltReport): string {
   if (report.role !== "test-writer" || report.mode !== "A" || report.auditRound) return "";
   return (
-    " A re-run halts again when nothing can fail. If every test was already GREEN after REFACTOR (the audit retry round), " +
+    "Remedy: If every test was already GREEN after REFACTOR (the audit retry round), " +
     `write the missing test by hand and resume with ${resumeCommand(report, "audit")}. ` +
+    "If the code already does what the FR asks, a re-run halts again: /tdd has no path for that (issue #156 of the toolkit). " +
+    satisfiedFrRoutes(report) +
+    " Tests that check nothing pass too, though the code may be missing. " +
     "On a bug FR whose fix is already in the working tree, take the fix out and re-run, so Stage RED runs on the code before the fix."
   );
 }
@@ -198,28 +215,33 @@ export function formatHaltReport(report: HaltReport): string {
     return lines.join("\n");
   }
   if (report.mode === "provided-tests-pass") {
-    // Nothing failed, so nothing is left for an implementer to make pass:
-    // either the files are not this FR's tests, or the code already exists.
+    // Nothing failed, so nothing is left for an implementer to make pass. The
+    // remedy says the same-files re-run halts again, asks whether the files are
+    // this FR's tests, and gives the two routes when the code already exists.
     const files = report.testsProvided?.join(", ") ?? "the provided files";
     lines.push(
-      `Remedy: no provided test failed, so there is nothing to build. Check that ${files} are the tests for ${report.fr ?? "this FR"}, ` +
-        "and whether its behavior is already implemented. Then re-run with the right files: " +
-        `/dev-process-toolkit:${report.entry ?? "tdd"} ${report.fr ?? "<FR-id>"} --tests-provided <path...>.`,
+      "Remedy: these tests passed before anything was built. " +
+        "A re-run with the same files halts again. " +
+        "/tdd has no path for an FR the code already satisfies (issue #156 of the toolkit). " +
+        `Check that ${files} are the tests for ${report.fr ?? "this FR"}. ` +
+        satisfiedFrRoutes(report),
     );
     lines.push(`Context: skill=tdd, mode=${report.mode}, role=${report.role}, retries=${report.retryCount}`);
     return lines.join("\n");
   }
   const resume = resumeSentence(report);
+  const falseRed = falseRedExits(report);
   lines.push(
-    resume
+    falseRed && !resume
+      ? falseRed
+      : resume
       ? `Remedy: inspect the report above. ${resume}`
       : "Remedy: inspect the report above and resume manually. " +
           `Re-run /dev-process-toolkit:${report.entry ?? "tdd"} against the FR ` +
           `(\`/dev-process-toolkit:${report.entry ?? "tdd"} ${report.fr ?? "<FR-id>"}${providedFlag(report)}\`) after fixing the ` +
           "identified failure mode (test-writer false-RED, implementer GREEN " +
           "miss, refactorer regression, format drift, subagent maxTurns, or " +
-          "spec-review reporting unimplemented acceptance criteria)." +
-          falseRedExits(report),
+          "spec-review reporting unimplemented acceptance criteria).",
   );
   lines.push(
     `Context: skill=tdd, mode=${report.mode}, role=${report.role}` +

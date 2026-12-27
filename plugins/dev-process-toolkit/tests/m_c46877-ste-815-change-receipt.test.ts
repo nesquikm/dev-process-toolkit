@@ -591,6 +591,9 @@ const PINNED_IMPORTERS = [
   "adapters/_shared/src/migrations/entries/settings_file.ts",
   "adapters/_shared/src/project_settings.ts",
   "adapters/_shared/src/retro_proposal.ts",
+  // Amended by AC-STE-964.8 (M_498ac7): /setup's test-command and trunk-OK offers write their keys through
+  // writeProjectSettings, the one writer path, so the module that holds them is pinned here.
+  "adapters/_shared/src/setup/test_command_offer.ts",
 ];
 
 const SPECIFIER_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)["']([^"']+)["']/g;

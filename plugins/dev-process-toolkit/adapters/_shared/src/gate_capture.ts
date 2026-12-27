@@ -35,7 +35,7 @@
 import { relative, resolve } from "node:path";
 
 import { detectGate } from "./capture_skip_baseline";
-import { tableGateRefusal } from "./stack_layout";
+import { missingProgramNote, tableGateRefusal } from "./stack_layout";
 import { declaredTestCommands, namedDeclaredCommands, runDeclaredTestCommands } from "./declared_test_commands";
 import { retroSwitchOn, upgradeOfferSwitchOn } from "./project_settings";
 import { deriveRunCounts, type CapturedRun } from "./deliver_stage_evidence";
@@ -141,7 +141,8 @@ export function captureGateRunNamingFailures(
 //
 //   bun run gate_capture.ts [projectRoot]
 //
-// It prints ONE totals line first (`renderTotalsLine`, AC-STE-662.6), then, for
+// It prints ONE totals line first (`renderTotalsLine`, AC-STE-662.6) — preceded only, when a detected
+// gate's program (uv, poetry, fvm) is not on PATH, by one line naming it (AC-STE-963.7) — then, for
 // a run killed on its bound, one line saying so and naming the bound
 // (AC-STE-686.9), then one line per failing test (AC-STE-686.8), then the
 // skip-identity verdict. The totals, the killed line and the failing lines
@@ -198,7 +199,10 @@ if (import.meta.main) {
     );
     const names = captured.skipNames;
     // Totals first, from this run's own bytes — the count and the names are
-    // separate facts, so it prints whatever happened to the report.
+    // separate facts, so it prints whatever happened to the report. The one line that may precede
+    // them names a detected program missing from PATH (AC-STE-963.7), so the reason comes first.
+    const missing = missingProgramNote(gate.command);
+    if (missing !== null) console.log(`gate_capture: ${missing}`);
     console.log(renderTotalsLine(captured));
     // STE-895: unreadable table totals name the escape hatch. Never moves the exit code.
     // The example is the detected gate as one `{ stack, command }` entry, in JSON flow

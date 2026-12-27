@@ -21,7 +21,7 @@
 // mutation that flips exactly that stack's recognition off (AC-STE-547.6).
 
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import { STACKS, type Stack } from "./test_count_parser";
 
@@ -101,7 +101,184 @@ export function pytestCommandFor(projectRoot: string): readonly string[] {
     const py = join(projectRoot, dir, "bin", "python");
     if (isExecutableFile(py)) return [py, "-m", "pytest"];
   }
+  if (isUvWorkspaceMember(projectRoot)) return ["uv", "run", "--locked", "pytest"];
   return PYTEST_GATE.command;
+}
+
+function readToml(path: string): Record<string, any> | null {
+  try {
+    return Bun.TOML.parse(readFileSync(path, "utf8")) as Record<string, any>;
+  } catch {
+    return null;
+  }
+}
+
+function normaliseMember(g: string): string {
+  return g.replace(/^(\.\/)+/, "").replace(/\/+$/, "");
+}
+
+/** The `members` patterns uv honours: braces and a leading `!` are not uv syntax, so they match nothing. */
+function memberPatterns(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  return list.filter((g): g is string => typeof g === "string" && !/[{}]/.test(g) && !g.startsWith("!")).map(normaliseMember);
+}
+
+/**
+ * How `exclude` treats `rel`: "yes" (dropped), "no", or "unsure". The rule is fail-safe, not a copy
+ * of every uv corner: a pattern this matcher reads with certainty is translated as uv reads it
+ * (`*` and `?` cross `/`, `**` + `/` may also match no folder at all, a class `[…]` or `[!…]` is one
+ * character, and braces or a leading `!` are not uv syntax, so they match nothing). Any other
+ * pattern — `//`, a `.` or `..` part, a class opening on `]`, one that does not compile — is
+ * "unsure", and an unsure workspace keeps today's command.
+ */
+function excludeVerdict(list: unknown, rel: string): "yes" | "no" | "unsure" {
+  if (!Array.isArray(list)) return "no";
+  let verdict: "yes" | "no" | "unsure" = "no";
+  for (const g of list) {
+    if (typeof g !== "string") continue;
+    const pat = normaliseMember(g);
+    if (/[{}]/.test(pat) || pat.startsWith("!")) continue;
+    if (pat.includes("//") || pat.split("/").some((part) => part === "." || part === "..") || /\[!?\]/.test(pat)) return "unsure";
+    const re = pat
+      .replace(/[.+^$()|\\]/g, "\\$&")
+      .replace(/\?/g, "\u0000")
+      .replace(/\[!/g, "[^")
+      .replace(/\*\*\//g, "\u0001")
+      .replace(/\*+/g, ".*")
+      .replace(/\u0001/g, "(?:.*/)?")
+      .replace(/\u0000/g, ".");
+    let compiled: RegExp;
+    try {
+      compiled = new RegExp(`^${re}$`);
+    } catch {
+      return "unsure";
+    }
+    if (compiled.test(rel)) verdict = "yes";
+  }
+  return verdict;
+}
+
+/**
+ * STE-963: `dir` is a member of the uv workspace uv itself would put it in. The walk stops at the
+ * first folder above `dir` that holds a pyproject.toml of ANY kind, as uv does, and decides there:
+ * that file must declare `[tool.uv.workspace]` beside a uv.lock, its `members` must list `dir`, its
+ * `exclude` must not drop it, and every folder its `members` match must hold a pyproject.toml
+ * (uv refuses the workspace otherwise; like uv, a match whose own name is hidden is skipped). It never passes the git top level.
+ */
+function isUvWorkspaceMember(dir: string): boolean {
+  // Nothing here may throw, whatever the TOML or the globs hold: a throw would end the gate run
+  // where today's command ran. Any failure is "not a member", which keeps today's command.
+  try {
+    return uvMemberCheck(dir);
+  } catch {
+    return false;
+  }
+}
+
+/** uv's project name normalisation (PEP 503): lower case, every run of `-`, `_`, `.` as one `-`. */
+function normalisedName(name: string): string {
+  return name.toLowerCase().replace(/[-_.]+/g, "-");
+}
+
+/**
+ * The `[project]` table uv accepts in a workspace, or null: a string `name`, and a string `version`
+ * or `version` listed in `dynamic`. uv refuses the whole workspace over any member that fails this.
+ */
+function validProject(doc: Record<string, any> | null): { name: string } | null {
+  const project = doc?.project;
+  if (project === null || typeof project !== "object") return null;
+  if (typeof project.name !== "string" || project.name === "") return null;
+  const dynamicVersion = Array.isArray(project.dynamic) && project.dynamic.includes("version");
+  if (typeof project.version !== "string" && !dynamicVersion) return null;
+  return { name: project.name };
+}
+
+function uvMemberCheck(dir: string): boolean {
+  const own = readToml(join(dir, "pyproject.toml"));
+  // The member's own [project] is validated with every other match in everyMatchIsAProject, except
+  // when the member is reached through a symlinked parent folder the scan does not enter; uv refuses
+  // that workspace anyway, so the miss is harmless.
+  if (!own?.project || own.tool?.uv?.workspace || own.tool?.uv?.managed === false) return false;
+  // No checkout, no upward search: the walk is bounded by the git top level and never passes it.
+  const top = gitTopLevel(dir);
+  if (top === null || dir === top) return false;
+  for (let cur = dirname(dir); cur !== dirname(cur); cur = dirname(cur)) {
+    if (existsSync(join(cur, "pyproject.toml"))) {
+      const rootDoc = readToml(join(cur, "pyproject.toml"));
+      const wsTable = rootDoc?.tool?.uv?.workspace;
+      if (!wsTable || !existsSync(join(cur, "uv.lock"))) return false;
+      const rel = relative(cur, dir).split(sep).join("/");
+      const patterns = memberPatterns(wsTable.members);
+      // A `members` part that starts with `.` (such as `packages/.*`) can reach `.` or `..`; not read.
+      if (patterns.some((g) => g.split("/").some((part) => part.startsWith(".")))) return false;
+      if (!patterns.some((g) => new Bun.Glob(g).match(rel)) || excludeVerdict(wsTable.exclude, rel) !== "no") return false;
+      return everyMatchIsAProject(cur, patterns, wsTable.exclude, rootDoc!);
+    }
+    if (cur === top) return false;
+  }
+  return false;
+}
+
+/**
+ * Every folder the `members` patterns match under `root` (less `exclude`) is a project uv accepts:
+ * a valid `[project]`, no workspace table of its own, and a name no other member (or the root
+ * project) already has. uv refuses the whole workspace otherwise.
+ */
+function everyMatchIsAProject(root: string, patterns: string[], exclude: unknown, rootDoc: Record<string, any>): boolean {
+  const names = new Set<string>();
+  const rootProject = rootDoc.project !== undefined ? validProject(rootDoc) : null;
+  if (rootDoc.project !== undefined && rootProject === null) return false;
+  if (rootProject !== null) names.add(normalisedName(rootProject.name));
+  const seen = new Set<string>();
+  for (const g of patterns) {
+    for (const rel of new Bun.Glob(g).scanSync({ cwd: root, onlyFiles: false, dot: true })) {
+      // Like uv, a match whose own name is hidden (`.cache`, `.git`) and that holds no pyproject.toml
+      // is skipped; one that holds a pyproject.toml is read like any member, and a hidden folder higher
+      // up the path (`.git/hooks`) is not skipped at all.
+      const path = join(root, rel);
+      if (basename(rel).startsWith(".") && !existsSync(join(path, "pyproject.toml"))) continue;
+      if (seen.has(path) || !statSync(path, { throwIfNoEntry: false })?.isDirectory()) continue;
+      seen.add(path);
+      // An unsure `exclude` already ended the check before this scan, so here it is "yes" or "no".
+      if (excludeVerdict(exclude, rel.split(sep).join("/")) === "yes") continue;
+      const doc = readToml(join(path, "pyproject.toml"));
+      const project = validProject(doc);
+      if (project === null || doc!.tool?.uv?.workspace) return false;
+      const name = normalisedName(project.name);
+      if (names.has(name)) return false;
+      names.add(name);
+    }
+  }
+  return true;
+}
+
+function gitTopLevel(dir: string): string | null {
+  for (let cur = dir; ; cur = dirname(cur)) {
+    if (existsSync(join(cur, ".git"))) return cur;
+    if (cur === dirname(cur)) return null;
+  }
+}
+
+/** STE-963.7: a sentence naming a missing wrapper program (uv, poetry, fvm) and the command, or null. */
+export function missingProgramNote(command: readonly string[]): string | null {
+  const program = command[0];
+  if (program === undefined || !["uv", "poetry", "fvm"].includes(program)) return null;
+  if (Bun.which(program) !== null) return null;
+  return `${program} was not found on PATH, so \`${command.join(" ")}\` cannot run — install ${program}, or declare verification.test_commands.`;
+}
+
+/**
+ * STE-963: the flutter command for `projectRoot` — `fvm flutter test` when a `.fvmrc` sits at
+ * projectRoot or in a folder above it up to the git top level (only "fvm or not" is decided;
+ * the file is never read). Outside a checkout only projectRoot's own `.fvmrc` counts.
+ */
+export function flutterCommandFor(projectRoot: string): readonly string[] {
+  const top = gitTopLevel(projectRoot);
+  for (let cur = projectRoot; ; cur = dirname(cur)) {
+    if (existsSync(join(cur, ".fvmrc"))) return ["fvm", "flutter", "test"];
+    if (top === null || cur === top || cur === dirname(cur)) break;
+  }
+  return ["flutter", "test"];
 }
 
 const PYTEST_LAYOUT: StackPathLayout = {

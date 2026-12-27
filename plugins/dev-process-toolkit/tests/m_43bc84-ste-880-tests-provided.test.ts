@@ -283,11 +283,15 @@ describe("AC-STE-880.2 hardening — the provided-tests-pass halt says what happ
     expect(out).not.toContain("bounded retry budget exhausted");
   });
 
-  test("the remedy names the two checks and the re-run, not the generic false-RED wording", () => {
+  // Amended by AC-STE-972.1 (M_498ac7): a re-run with the same files halts again, so the remedy no longer
+  // offers one. It names the files in its check, says /tdd has no path for a satisfied FR, and prints the
+  // criterion route through the entry skill, without --tests-provided.
+  test("the remedy names the files, the no-path statement and the routes, not the generic false-RED wording", () => {
     const remedy = out.split("\n").find((l) => l.startsWith("Remedy:")) ?? "";
     expect(remedy).toContain("tests/widget.test.ts, tests/gadget.test.ts");
-    expect(remedy).toContain("already implemented");
-    expect(remedy).toContain("/dev-process-toolkit:implement STE-9001 --tests-provided");
+    expect(remedy).toContain("no path for an FR the code already satisfies");
+    expect(remedy).toContain("/dev-process-toolkit:implement STE-9001 without `--tests-provided`");
+    expect(remedy).not.toContain("--tests-provided <path...>");
     expect(remedy).not.toContain("test-writer false-RED");
   });
 });
@@ -344,9 +348,11 @@ describe("AC-STE-880.6 hardening — printed commands paste and run as they stan
     expect(line).toContain("--tests-provided 'tests/my dir/a.test.ts' 'tests/it'\\''s.test.ts' tests/plain.test.ts");
   });
 
+  // Amended by AC-STE-972.2 (M_498ac7): mode A for a test-writer outside the audit round no longer carries
+  // the generic re-run clause; its own row below checks that its commands still name the entry skill, the FR
+  // and, on the audit-round command, --tests-provided.
   const fallbacks: [string, Record<string, unknown>][] = [
     ["mode E, an implementer with no AC", { mode: "E", role: "implementer" }],
-    ["mode A, a test-writer outside the audit round", { mode: "A", role: "test-writer" }],
   ];
   for (const [label, extra] of fallbacks) {
     test(`${label}: the re-run clause names the entry skill, the FR and --tests-provided`, () => {
@@ -359,4 +365,16 @@ describe("AC-STE-880.6 hardening — printed commands paste and run as they stan
       expect(line).not.toContain("/dev-process-toolkit:tdd ");
     });
   }
+
+  // Amended by AC-STE-972.2 (M_498ac7). Kills: the mode-A remedy losing the entry skill, the FR, or the
+  // --tests-provided flag on the audit-round resume command.
+  test("mode A, a test-writer outside the audit round: its commands name the entry skill, the FR and --tests-provided", () => {
+    const out = formatHaltReport({
+      mode: "A", role: "test-writer", entry: "implement", fr: "STE-9001", retryCount: 2, rawOutput: "x", testsProvided: ["tests/a.test.ts"],
+    } as never);
+    const line = remedy(out);
+    expect(line).toContain("/dev-process-toolkit:implement STE-9001 without `--tests-provided`");
+    expect(line).toContain("/dev-process-toolkit:implement STE-9001 --resume-at audit --tests-provided tests/a.test.ts");
+    expect(line).not.toContain("/dev-process-toolkit:tdd ");
+  });
 });

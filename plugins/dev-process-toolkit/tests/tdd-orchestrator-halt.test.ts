@@ -300,10 +300,12 @@ describe("AC-STE-738.10 — with a resume point, the Remedy names that resume co
   // Kills: an over-eager fix that drops the re-run clause where no resume
   // point exists — a Stage RED test-writer halt has nothing implemented to
   // resume. The audit-round exit rides beside it, never in its place.
-  test("with no resume point (a test-writer halt) the Remedy keeps the re-run clause and names only the audit exit", () => {
+  // Amended by AC-STE-972.2 (M_498ac7): a Stage RED mode-A halt halts again on a re-run, so its remedy
+  // drops the re-run clause and names the routes instead; the audit exit is still its only resume command.
+  test("with no resume point (a test-writer halt) the Remedy drops the re-run clause and names only the audit exit", () => {
     const remedy = remedyOf(formatHaltReport({ mode: "A", role: "test-writer", fr: "STE-901", retryCount: 2 }));
     expect({ rerun: remedy.includes(RERUN_CLAUSE), commands: commandsIn(remedy) }).toEqual({
-      rerun: true,
+      rerun: false,
       commands: ["/dev-process-toolkit:tdd STE-901 --resume-at audit"],
     });
   });
@@ -313,7 +315,8 @@ describe("AC-STE-738.10 — with a resume point, the Remedy names that resume co
   // working tree, every test is GREEN and a re-run halts the same way.
   test("a false-RED test-writer halt names the way out when a re-run cannot fail", () => {
     const remedy = remedyOf(formatHaltReport({ mode: "A", role: "test-writer", fr: "STE-901", retryCount: 2 }));
-    expect(remedy).toContain("A re-run halts again when nothing can fail.");
+    // Amended by AC-STE-972.2 (M_498ac7): the statement now carries its condition.
+    expect(remedy).toContain("If the code already does what the FR asks, a re-run halts again");
     expect(remedy).toContain("On a bug FR whose fix is already in the working tree, take the fix out and re-run");
   });
 

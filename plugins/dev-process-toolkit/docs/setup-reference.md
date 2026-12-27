@@ -289,6 +289,14 @@ Adopting writes `verification.verify_skill` and never a skill file; `run_cmd` is
 
 **`run_cmd` order.** A printed `run_cmd: make dev-up` is proposed first, in every branch that runs the helper. The `run_cmd: none` rule for a project that `detectRunnability` reports as not runnable applies only when the helper printed `run_cmd: none` or the operator declines the proposal. Adoption settles `run_cmd` the same way the scaffold path does.
 
+**Test command offer.** Step 8c also offers to record a test command, whether or not the check skill is accepted, and only for a pytest project that `detectionCannotBeRight(projectRoot)` from `adapters/_shared/src/setup/test_command_offer.ts` flags; any other project gets no offer and no prompt. Decline is the default of the test command offer. The prompt states that a recorded command wins over every later detection. On accept, `recordTestCommands(projectRoot, entries)` writes `verification.test_commands` through the settings writer. The offer never pre-fills the absolute venv path that detection can return; `recordTestCommands` refuses any argv element starting with `/`, `~` or a drive letter and leaves settings.yaml untouched. Under auto mode the offer writes nothing: no prompt, no `verification.test_commands`, no file touched.
+
+**Trunk-OK offer.** Step 8c also offers, whether or not the check skill is accepted, `branching.trunk_ok_types`, the commit types allowed on the trunk branch. The default is `[ci]`. The 11 accepted types are feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert, and the list must keep `ci`. `recordTrunkOkTypes(projectRoot, types)` from `adapters/_shared/src/setup/test_command_offer.ts` validates the list and writes it through `writeProjectSettings`. An invalid answer is asked again and nothing is written. The default `[ci]` writes no `branching` section.
+
+**A recorded value stays.** An offer whose key is already recorded in specs/settings.yaml is skipped, and /setup says so in one line. Both helpers refuse a recorded value rather than replacing or ignoring it (`recordTrunkOkTypes` returns `ok: false`, a `[ci]` answer included); the file stays byte-identical and the message names the recorded value and where to change it.
+
+**Version floor.** A recorded test command raises the settings file's `min_dpt_version` to 3.4.0 and a recorded trunk list raises it to 3.15.0, in the same write and never lower than it was; a declined, default or refused answer leaves it alone. The prompt says in one line that the settings then need DPT 3.4.0 or 3.15.0 or newer for everybody who works in the repository, since an older client refuses the file.
+
 ## Step 11 — Workflows reference
 
 **Workflows** — choose the path that matches your task:
