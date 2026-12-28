@@ -221,7 +221,7 @@ const ROWS: Row[] = [
     guard: "relay: the index matches HEAD — a staged, uncommitted change refuses",
     family: "pr",
     file: "adapters/_shared/src/pr_relay.ts",
-    find: 'if (Bun.spawnSync(["git", "-C", root, "diff", "--cached", "--quiet", "--no-ext-diff"]).exitCode !== 0) return false;',
+    find: 'if (!runLocalGit(["-C", root, "diff", "--cached", "--quiet", "--no-ext-diff"]).ok) return false;',
     replace: "",
     kills: ["pr TWIN (clean tree) — a staged, uncommitted change to a tracked file"],
   },

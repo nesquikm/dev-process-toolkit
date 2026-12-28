@@ -50,8 +50,8 @@ export function isOperatorRecord(record: unknown): boolean {
 
   if (r.origin !== undefined) return (r.origin as { kind?: unknown } | null)?.kind === "human";
 
-  // Leading blanks, control characters and format characters are not part of the opening.
-  const opening = text.replace(/^[\s\p{Cc}\p{Cf}]+/u, "");
+  // Leading blanks, colour codes, control characters and format characters are not part of the opening.
+  const opening = text.replace(/^(?:(?:\x1b\[|\x9b)[0-9;:]*m|[\s\p{Cc}\p{Cf}])+/u, "");
   // Any `<` followed by something other than a blank, a digit, `=` or `>` opens a tag,
   // comments and closing tags included.
   const tag = /^<([^\s\d=>][^\s/>]*)/.exec(opening)?.[1];

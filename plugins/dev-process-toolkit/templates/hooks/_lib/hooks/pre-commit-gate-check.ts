@@ -31,14 +31,15 @@ import {
   requireSkillToolUse,
 } from "../session.ts";
 import { resolveCommitTargetFromPayload } from "../../../../adapters/_shared/src/commit_target_repo.ts";
-// `checkoutRootOf` comes from the RECEIPT module, not from the commit resolver:
+// `checkoutRootOrOnDisk` comes from the RECEIPT module, not from the commit resolver:
 // the session's own root is a key into the receipt store, and the store keys on
 // git's own top level, realpath'd. The sibling /tdd hook reads it from the same
 // place, so the two gates cannot disagree about which checkout a session is in.
 import {
-  checkoutRootOf,
+  checkoutRootOrOnDisk,
   gateEvidenceTarget,
 } from "../../../../adapters/_shared/src/gate_receipt.ts";
+import { brokenGitNote } from "../../../../adapters/_shared/src/local_git_limit.ts";
 import { isSpecOnlyAfterAdding, isStagedArchiveOnly, isStagedSpecOnly, isWorkingTreeClean } from "../../../../adapters/_shared/src/archive_only_change.ts";
 
 /** An NFR-10 `Reminder:`, then exit 1: visible and non-blocking (the sibling /tdd hook's idiom). */
@@ -131,7 +132,7 @@ const { found } = requireSkillToolUse(
     roots: target.repoRoots,
     unplaced: target.unplaced,
     candidateRoots: target.candidateRoots,
-    sessionRoot: checkoutRootOf(payload.cwd ?? process.cwd()),
+    sessionRoot: checkoutRootOrOnDisk(payload.cwd ?? process.cwd()),
   }),
 );
 if (!found) {
@@ -143,6 +144,7 @@ if (!found) {
       `Target: ${oneLine(target.unresolved ?? "unplaced")}; candidate checkouts: ${oneLine(target.candidateRoots.join(", "))}\n`,
     );
   }
+  process.stderr.write(brokenGitNote());
   process.exit(2);
 }
 // STE-614 AC.9 — the evidence holds in every checkout this command could land

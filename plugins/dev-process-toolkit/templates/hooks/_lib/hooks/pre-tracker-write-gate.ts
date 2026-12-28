@@ -48,7 +48,7 @@ import { checkVersionFloor, runningDptVersion } from "../../../../adapters/_shar
 // The ONE reading of "which command ran which module" (M_85e846 review). Both
 // this gate and the gate-receipt front door reach it here; a second copy is how
 // the two gates came to disagree about the one rule.
-import { forgedSettingsFiles, trackerWriteGateSetting } from "../../../../adapters/_shared/src/tracker_write_gate_setting.ts";
+import { forgedSettingsFiles, topLevelWithWalk, trackerWriteGateSetting } from "../../../../adapters/_shared/src/tracker_write_gate_setting.ts";
 import { detectSettingsSource, SETTINGS_FILE } from "../../../../adapters/_shared/src/project_settings.ts";
 import { bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, realpathOr } from "../../../../adapters/_shared/src/shell_invocations.ts";
 import { flaggedError, inBandError, isLinearKnowingTool, isLinearUuid, linearEntityRows, listingRequestCursor, OWNERSHIP_SELECT, readTrackerItem, readTrackerListing, trackerItemKey, unkeyedJiraItem } from "../../../../adapters/_shared/src/tracker_answer.ts";
@@ -575,7 +575,7 @@ type ExitCode = 0 | 2;
 
 /** Every refusal goes through here: one NFR-10 `Refusing` block on stderr, exit 2. */
 function refuse(what: string, remedy: string): 2 {
-  emitNFR10("Refusing", what, remedy, "none", HOOK_NAME);
+  emitNFR10("Refusing", `${what}${walkedNote}`, remedy, "none", HOOK_NAME);
   return 2;
 }
 
@@ -605,20 +605,17 @@ function sessionIdOf(payload: HookPayload): string {
 // §3 — candidate roots
 // ---------------------------------------------------------------------------
 
-/** The git top level of `dir`, or null when `dir` is not inside a repository. */
+/** Set when git failed and the walk found the checkout; every refusal then says so. */
+let walkedNote = "";
+
+/** The git top level of `dir`; when git fails, the nearest folder up with a `.git` entry, else null. */
 export function gitTopLevel(dir: string): string | null {
   if (!dir) return null;
-  try {
-    const p = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--show-toplevel"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    if (p.exitCode !== 0) return null;
-    const top = p.stdout.toString().trim();
-    return top.length > 0 ? top : null;
-  } catch {
-    return null;
+  const { root, failure } = topLevelWithWalk(dir);
+  if (root !== null && failure !== "") {
+    walkedNote = ` git could not name the checkout (${failure}), so it was found by its .git entry.`;
   }
+  return root;
 }
 
 interface ContentBlock {
@@ -2278,6 +2275,8 @@ function operatorText(p: ParsedLine): string {
  * STE-655 AC-13: among the answered asks that put the subject, the latest
  * decides — an Import later answered Skip is withdrawn; an ask that does not
  * name the subject changes nothing.
+ * A question asked in a sidechain is not put to the operator, so a call or an
+ * answer recorded in one is skipped here and in the two readers below.
  */
 function consentedBefore(parsed: Array<ParsedLine | null>, key: string, verb: "Import" | "Adopt", before: number): boolean {
   const label = `${verb} ${key}`;
@@ -2285,7 +2284,7 @@ function consentedBefore(parsed: Array<ParsedLine | null>, key: string, verb: "I
   let latest = false;
   for (let idx = 0; idx < before && idx < parsed.length; idx++) {
     const p = parsed[idx];
-    if (!p) continue;
+    if (!p || p.raw.isSidechain === true) continue;
     for (const b of p.blocks) {
       if (b.type === "tool_use" && b.name === "AskUserQuestion" && typeof b.id === "string") {
         asks.set(b.id, (b.input as { questions?: unknown } | undefined)?.questions);
@@ -2609,7 +2608,7 @@ function editWithdrawnAfter(parsed: Array<ParsedLine | null>, from: number, key:
   let withdrawn = false;
   for (let idx = from + 1; idx < parsed.length; idx++) {
     const p = parsed[idx];
-    if (!p) continue;
+    if (!p || p.raw.isSidechain === true) continue;
     for (const b of p.blocks) {
       if (b.type === "tool_use" && b.name === "AskUserQuestion" && typeof b.id === "string") {
         asks.set(b.id, (b.input as { questions?: unknown } | undefined)?.questions);
@@ -2945,7 +2944,7 @@ function answeredAfter(parsed: Array<ParsedLine | null>, d: ConsentSubject, labe
   let latest = false;
   for (let idx = d.line + 1; idx < parsed.length; idx++) {
     const p = parsed[idx];
-    if (!p) continue;
+    if (!p || p.raw.isSidechain === true) continue;
     for (const b of p.blocks) {
       if (b.type === "tool_use" && b.name === "AskUserQuestion" && typeof b.id === "string") {
         asks.set(b.id, (b.input as { questions?: unknown } | undefined)?.questions);

@@ -21,7 +21,7 @@
 
 import { GIT_VALUE_GLOBAL_OPTIONS } from "./git_global_options";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import {
@@ -483,7 +483,8 @@ export type GitAliasLookup = (dir: string, name: string) => string | null | unde
 /**
  * Every `alias.*` setting in `dir`, read once with `git config -z --get-regexp`
  * and matched here, so any name git accepts is found (`alias.<name>` and
- * `alias.<name>.command`; the last definition wins). Exit 1 = none defined.
+ * `alias.<name>.command`; the last definition wins). Exit 1 with no output = none defined; a list
+ * without its last separator was cut off, so it is unreadable.
  */
 export function gitAliasOf(dir: string, name: string): string | null | undefined {
   const run = spawnSync("git", ["-C", dir, "config", "-z", "--get-regexp", "^alias\\."], {
@@ -498,8 +499,8 @@ export function gitAliasOf(dir: string, name: string): string | null | undefined
     env: process.env,
   });
   if (run.error !== undefined) return undefined;
-  if (run.status === 1) return null;
-  if (run.status !== 0) return undefined;
+  if (run.status === 1 && run.stdout === "") return null;
+  if (run.status !== 0 || !run.stdout.endsWith("\0")) return undefined;
   let found: string | null = null;
   for (const entry of run.stdout.split("\0")) {
     if (entry === "") continue;
@@ -1095,4 +1096,10 @@ export function resolveCommitTargetFromPayload(
     payload.cwd ?? process.cwd(),
     roots,
   );
+}
+
+/** The realpath of the checkout around `dir`, read from disk without git. */
+export function checkoutRootOnDisk(dir: string): string | null {
+  const root = checkoutRootOf(dir);
+  return root === null ? null : realpathSync(root);
 }

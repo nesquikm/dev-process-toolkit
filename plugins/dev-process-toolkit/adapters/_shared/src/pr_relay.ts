@@ -16,6 +16,7 @@ import {
 } from "./gate_receipt.ts";
 import { isRemoteHeadEqualToHead, isWorkingTreeClean } from "./archive_only_change.ts";
 import { receiptsRoot } from "./dpt_paths.ts";
+import { runLocalGit } from "./local_git_limit.ts";
 import { receiptDigest } from "./tracker_receipts.ts";
 
 /** A realpath, or null when the path cannot be resolved. */
@@ -47,7 +48,7 @@ export function relayPermits(root: string, selfSession: string, selfTranscript: 
   try {
     if (!isWorkingTreeClean(root)) return false;
     // The index must match HEAD too: a staged, uncommitted change is not what was reviewed.
-    if (Bun.spawnSync(["git", "-C", root, "diff", "--cached", "--quiet", "--no-ext-diff"]).exitCode !== 0) return false;
+    if (!runLocalGit(["-C", root, "diff", "--cached", "--quiet", "--no-ext-diff"]).ok) return false;
     const head = headOf(root);
     if (head === null) return false;
     const realRoot = real(root);

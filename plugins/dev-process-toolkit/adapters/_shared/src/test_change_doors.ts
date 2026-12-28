@@ -1,6 +1,7 @@
 // STE-942 — the wiring door: a wiring-only test edit commits on a recorded
 // wiring claim. Pure grader plus one async gatherer of git's name-status.
 
+import { runLocalGit } from "./local_git_limit";
 import { buildLayoutPredicates, type StackPathLayout } from "./stack_layout";
 
 export const WIRING_MARKER = "dpt-wiring-change:";
@@ -111,41 +112,33 @@ export function testNamePredicate(layout: StackPathLayout): (p: string) => boole
   return buildLayoutPredicates({ ...layout, testDirs: [] }).isTest;
 }
 
-type NameStatusEntry = { letter: string; path: string; old?: string };
+export type NameStatusEntry = { letter: string; path: string; old?: string };
 
 /** `git diff --cached --name-status -M -z` parsed; `null` when git could not answer. */
-async function readStagedNameStatus(repoRoot: string): Promise<NameStatusEntry[] | null> {
-  try {
-    const proc = Bun.spawn(["git", "diff", "--cached", "--name-status", "-M", "-z"], {
-      cwd: repoRoot,
-      stdout: "pipe",
-      stderr: "ignore",
-    });
-    const out = await new Response(proc.stdout).text();
-    if ((await proc.exited) !== 0) return null;
-    const parts = out.split("\0");
-    const entries: NameStatusEntry[] = [];
-    for (let i = 0; i < parts.length; i++) {
-      const code = parts[i]!;
-      if (code === "") continue;
-      const letter = code[0]!;
-      if (letter === "R" || letter === "C") {
-        const old = parts[i + 1];
-        const next = parts[i + 2];
-        if (next === undefined || old === undefined) break;
-        entries.push({ letter, path: next, old });
-        i += 2;
-      } else {
-        const p = parts[i + 1];
-        if (p === undefined) break;
-        entries.push({ letter, path: p });
-        i += 1;
-      }
+export async function readStagedNameStatus(repoRoot: string): Promise<NameStatusEntry[] | null> {
+  const run = runLocalGit(["diff", "--cached", "--name-status", "-M", "-z"], undefined, repoRoot);
+  if (!run.ok) return null;
+  const out = run.stdout.toString();
+  const parts = out.split("\0");
+  const entries: NameStatusEntry[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const code = parts[i]!;
+    if (code === "") continue;
+    const letter = code[0]!;
+    if (letter === "R" || letter === "C") {
+      const old = parts[i + 1];
+      const next = parts[i + 2];
+      if (next === undefined || old === undefined) break;
+      entries.push({ letter, path: next, old });
+      i += 2;
+    } else {
+      const p = parts[i + 1];
+      if (p === undefined) break;
+      entries.push({ letter, path: p });
+      i += 1;
     }
-    return entries;
-  } catch {
-    return null;
   }
+  return entries;
 }
 
 /**
@@ -156,7 +149,11 @@ async function readStagedNameStatus(repoRoot: string): Promise<NameStatusEntry[]
  */
 export async function gatherStagedStatus(repoRoot: string, isTestName: (p: string) => boolean = () => true): Promise<Map<string, string> | null> {
   const entries = await readStagedNameStatus(repoRoot);
-  if (entries === null) return null;
+  return entries === null ? null : stagedStatusOf(entries, isTestName);
+}
+
+/** `gatherStagedStatus` over entries already read. */
+export function stagedStatusOf(entries: readonly NameStatusEntry[], isTestName: (p: string) => boolean): Map<string, string> {
   const map = new Map<string, string>();
   for (const e of entries) {
     if (e.letter === "C") {
@@ -180,7 +177,11 @@ export async function gatherStagedStatus(repoRoot: string, isTestName: (p: strin
  */
 export async function testsRenamedAway(repoRoot: string, isTestName: (p: string) => boolean): Promise<string[] | null> {
   const entries = await readStagedNameStatus(repoRoot);
-  if (entries === null) return null;
+  return entries === null ? null : renamedAwayOf(entries, isTestName);
+}
+
+/** `testsRenamedAway` over entries already read. */
+export function renamedAwayOf(entries: readonly NameStatusEntry[], isTestName: (p: string) => boolean): string[] {
   return entries.filter((e) => e.letter === "R" && isTestName(e.old!) && !isTestName(e.path)).map((e) => e.old!);
 }
 
@@ -189,25 +190,17 @@ export async function testsRenamedAway(repoRoot: string, isTestName: (p: string)
  * line and not binary. `null` when git could not answer.
  */
 export async function gatherRemovalsOnly(repoRoot: string): Promise<Map<string, boolean> | null> {
-  try {
-    const proc = Bun.spawn(["git", "diff", "--cached", "--numstat", "--no-renames", "-z"], {
-      cwd: repoRoot,
-      stdout: "pipe",
-      stderr: "ignore",
-    });
-    const out = await new Response(proc.stdout).text();
-    if ((await proc.exited) !== 0) return null;
-    const map = new Map<string, boolean>();
-    for (const rec of out.split("\0")) {
-      if (rec === "") continue;
-      const m = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(rec);
-      if (m === null) continue;
-      map.set(m[3]!, m[1] === "0");
-    }
-    return map;
-  } catch {
-    return null;
+  const run = runLocalGit(["diff", "--cached", "--numstat", "--no-renames", "-z"], undefined, repoRoot);
+  if (!run.ok) return null;
+  const out = run.stdout.toString();
+  const map = new Map<string, boolean>();
+  for (const rec of out.split("\0")) {
+    if (rec === "") continue;
+    const m = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(rec);
+    if (m === null) continue;
+    map.set(m[3]!, m[1] === "0");
   }
+  return map;
 }
 
 export interface MutatedFacts {
@@ -257,14 +250,9 @@ export function mutatedPaths(claimText: string): string[] {
 }
 
 async function gitLines(repoRoot: string, args: string[]): Promise<string[] | null> {
-  try {
-    const proc = Bun.spawn(["git", ...args], { cwd: repoRoot, stdout: "pipe", stderr: "ignore" });
-    const out = await new Response(proc.stdout).text();
-    if ((await proc.exited) !== 0) return null;
-    return out.split("\0").filter((x) => x !== "");
-  } catch {
-    return null;
-  }
+  const run = runLocalGit(args, undefined, repoRoot);
+  if (!run.ok) return null;
+  return run.stdout.toString().split("\0").filter((x) => x !== "");
 }
 
 /**
