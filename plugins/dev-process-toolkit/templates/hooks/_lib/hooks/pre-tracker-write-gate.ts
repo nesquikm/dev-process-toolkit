@@ -2275,6 +2275,8 @@ function operatorText(p: ParsedLine): string {
  * STE-655 AC-13: among the answered asks that put the subject, the latest
  * decides — an Import later answered Skip is withdrawn; an ask that does not
  * name the subject changes nothing.
+ * A question asked in a sidechain is not put to the operator, so a call or an
+ * answer recorded in one is skipped here and in the two readers below.
  */
 function consentedBefore(parsed: Array<ParsedLine | null>, key: string, verb: "Import" | "Adopt", before: number): boolean {
   const label = `${verb} ${key}`;
@@ -2282,7 +2284,7 @@ function consentedBefore(parsed: Array<ParsedLine | null>, key: string, verb: "I
   let latest = false;
   for (let idx = 0; idx < before && idx < parsed.length; idx++) {
     const p = parsed[idx];
-    if (!p) continue;
+    if (!p || p.raw.isSidechain === true) continue;
     for (const b of p.blocks) {
       if (b.type === "tool_use" && b.name === "AskUserQuestion" && typeof b.id === "string") {
         asks.set(b.id, (b.input as { questions?: unknown } | undefined)?.questions);
@@ -2606,7 +2608,7 @@ function editWithdrawnAfter(parsed: Array<ParsedLine | null>, from: number, key:
   let withdrawn = false;
   for (let idx = from + 1; idx < parsed.length; idx++) {
     const p = parsed[idx];
-    if (!p) continue;
+    if (!p || p.raw.isSidechain === true) continue;
     for (const b of p.blocks) {
       if (b.type === "tool_use" && b.name === "AskUserQuestion" && typeof b.id === "string") {
         asks.set(b.id, (b.input as { questions?: unknown } | undefined)?.questions);
@@ -2942,7 +2944,7 @@ function answeredAfter(parsed: Array<ParsedLine | null>, d: ConsentSubject, labe
   let latest = false;
   for (let idx = d.line + 1; idx < parsed.length; idx++) {
     const p = parsed[idx];
-    if (!p) continue;
+    if (!p || p.raw.isSidechain === true) continue;
     for (const b of p.blocks) {
       if (b.type === "tool_use" && b.name === "AskUserQuestion" && typeof b.id === "string") {
         asks.set(b.id, (b.input as { questions?: unknown } | undefined)?.questions);
