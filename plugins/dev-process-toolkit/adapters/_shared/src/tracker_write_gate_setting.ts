@@ -11,6 +11,9 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { checkoutRootOnDisk } from "./commit_target_repo.ts";
+import { runLocalGit } from "./local_git_limit.ts";
+
 export const TRACKER_WRITE_GATE_ENV = "CLAUDE_PLUGIN_OPTION_TRACKER_WRITE_GATE";
 
 export interface TrackerWriteGateSetting {
@@ -82,14 +85,20 @@ export function forgedSettingsFiles(
   });
 }
 
+/**
+ * The git top level of `dir`; when git fails, the nearest folder up with a
+ * `.git` entry, else null. `failure` says why git could not name it, and is
+ * empty when it did.
+ */
+export function topLevelWithWalk(dir: string): { root: string | null; failure: string } {
+  const git = runLocalGit(["-C", dir, "rev-parse", "--show-toplevel"]);
+  const top = git.stdout.toString().trim();
+  if (git.ok && top.length > 0) return { root: top, failure: "" };
+  return { root: checkoutRootOnDisk(dir), failure: git.failure || "git printed no top level" };
+}
+
 function gitTopLevelOf(dir: string): string | null {
-  try {
-    const p = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--show-toplevel"], { stdout: "pipe", stderr: "pipe" });
-    const top = p.exitCode === 0 ? p.stdout.toString().trim() : "";
-    return top.length > 0 ? top : null;
-  } catch {
-    return null;
-  }
+  return topLevelWithWalk(dir).root;
 }
 
 function realOrResolved(p: string): string {

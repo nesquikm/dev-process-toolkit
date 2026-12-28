@@ -29,6 +29,8 @@ import { receiptsDir } from "./dpt_paths";
 import { nfr10Message } from "./dpt_version";
 import { trustedRootSpellings } from "./front_door_identity";
 import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, OWN_PLUGIN_ROOT /* the plugin this front door ships in — the reuse key's `plugin` names its version, not CLAUDE_PLUGIN_ROOT's */, pluginRootVarAt, readInvocations, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
+import { checkoutRootOnDisk } from "./commit_target_repo";
+import { runLocalGit } from "./local_git_limit";
 import { isToolkitManaged } from "./toolkit_managed";
 import { dptGitignorePath, writeDptGitignore } from "./setup/dpt_gitignore";
 import { announceReceipt, oneLine, readSessionReceipts, receiptDigest, writeReceipt } from "./tracker_receipts";
@@ -512,7 +514,7 @@ export function receiptTargetRoots(command: string, cwd?: string): Set<string> |
     else if (word.startsWith("/")) dir = word;
     else dir = call.dir === null ? null : resolve(realOrSelf(call.dir), word);
     if (dir === null) continue;
-    const root = checkoutRootOf(dir);
+    const root = checkoutRootOrOnDisk(dir);
     if (root !== null) roots.add(root);
   }
   return roots;
@@ -987,13 +989,15 @@ function containingDirectory(target: string): string {
 }
 
 function git(directory: string, args: readonly string[]): string | null {
-  const proc = Bun.spawnSync(["git", "-C", directory, ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (proc.exitCode !== 0) return null;
-  const out = proc.stdout.toString().trim();
+  const run = runLocalGit(["-C", directory, ...args]);
+  if (!run.ok) return null;
+  const out = run.stdout.toString().trim();
   return out.length === 0 ? null : out;
+}
+
+/** `checkoutRootOf`, else the disk walk, so a checkout git cannot name is still graded. */
+export function checkoutRootOrOnDisk(target: string): string | null {
+  return checkoutRootOf(target) ?? checkoutRootOnDisk(target);
 }
 
 /**
@@ -1117,8 +1121,8 @@ export async function recordGateRun(skill: string, target: string): Promise<stri
 function stagedTreeEvidence(root: string): { tree: string | null; index_matches_worktree: boolean } | Record<string, never> {
   if (git(root, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]) === null) return {};
   const tree = git(root, ["write-tree"]);
-  const diff = Bun.spawnSync(["git", "-C", root, "diff", "--quiet"], { stdout: "pipe", stderr: "pipe", env: process.env });
-  const untracked = Bun.spawnSync(["git", "-C", root, "ls-files", "--others", "--exclude-standard"], { stdout: "pipe", stderr: "pipe", env: process.env });
+  const diff = runLocalGit(["-C", root, "diff", "--quiet"]);
+  const untracked = runLocalGit(["-C", root, "ls-files", "--others", "--exclude-standard"]);
   const clean = diff.exitCode === 0 && untracked.exitCode === 0 && untracked.stdout.toString().trim() === "";
   return { tree, index_matches_worktree: tree !== null && clean };
 }

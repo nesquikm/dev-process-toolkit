@@ -9,6 +9,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { runLocalGit } from "./local_git_limit";
 
 export interface WaivedPath {
   path: string;
@@ -18,13 +19,8 @@ export interface WaivedPath {
 
 /** `git <args>` in `cwd`: its exit code and stdout, or `null` when it could not be run. */
 async function gitRun(args: string[], cwd: string): Promise<{ code: number; out: string } | null> {
-  try {
-    const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "ignore" });
-    const out = await new Response(proc.stdout).text();
-    return { code: await proc.exited, out };
-  } catch {
-    return null;
-  }
+  const run = runLocalGit(args, undefined, cwd);
+  return run.exitCode === null ? null : { code: run.exitCode, out: run.stdout.toString() };
 }
 
 /** `git <args>` in `cwd`; null on a spawn failure or a non-zero exit. */
@@ -226,7 +222,8 @@ export type MergeClass = "incoming" | "auto" | "conflict-resolved" | "merge-adap
  * STE-950 — the tree and the conflicted paths in the output of
  * `git merge-tree --write-tree --name-only -z` (exit `code` 0 or 1): the tree,
  * then one NUL-terminated path per conflicted file, then an empty field before
- * the informational messages. Null when the first field is no tree id. A name
+ * the informational messages. Null when the first field is no tree id, or when a
+ * conflicted list does not end in NUL. A name
  * that is not valid UTF-8 decodes with U+FFFD, and two such names can decode to
  * the same string, so a name holding U+FFFD is never put in the conflicted set:
  * that path fails closed, as a hand edit.
@@ -235,6 +232,8 @@ export function parseMergeTreeNames(out: string, code: number): { tree: string; 
   const fields = out.split("\0");
   const tree = fields[0]?.trim() ?? "";
   if (!SHA_RE.test(tree)) return null;
+  // Cut off: the last name may be the start of a longer one.
+  if (code === 1 && !out.endsWith("\0")) return null;
   const conflicted = new Set<string>();
   if (code === 1) {
     for (const f of fields.slice(1)) {

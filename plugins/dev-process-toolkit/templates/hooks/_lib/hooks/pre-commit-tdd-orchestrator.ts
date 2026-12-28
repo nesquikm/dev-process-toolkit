@@ -39,6 +39,7 @@ import {
   harnessAbsent,
   parseHookPayload,
   relayedAnnouncements,
+  requireSkillToolUse,
   requireTddEvidence,
   uncoveredByClaim,
   claimTextsForMarkers,
@@ -46,14 +47,15 @@ import {
   type HookPayload,
   type ProofScope,
 } from "../session.ts";
-import { MUTATION_MARKER, RETIRED_MARKER, WIRING_MARKER, gatherMutatedFacts, type MutatedPathFacts, gatherRemovalsOnly, gatherStagedStatus, testNamePredicate, testsRenamedAway, gradeMutationClaim, gradeRetiredClaim, gradeWiringClaim, doorStatus, mutatedPaths, claimTokens } from "../../../../adapters/_shared/src/test_change_doors.ts";
+import { MUTATION_MARKER, RETIRED_MARKER, WIRING_MARKER, gatherMutatedFacts, type MutatedPathFacts, gatherRemovalsOnly, readStagedNameStatus, renamedAwayOf, stagedStatusOf, testNamePredicate, gradeMutationClaim, gradeRetiredClaim, gradeWiringClaim, doorStatus, mutatedPaths, claimTokens } from "../../../../adapters/_shared/src/test_change_doors.ts";
 import {
   buildLayoutPredicates,
   resolveStackLayout,
   type LayoutPredicates,
   type StackLayoutEntry,
 } from "../../../../adapters/_shared/src/stack_layout.ts";
-import { resolveCommitTargetFromPayload } from "../../../../adapters/_shared/src/commit_target_repo.ts";
+import { gitTimedOut, runLocalGit } from "../../../../adapters/_shared/src/local_git_limit.ts";
+import { checkoutRootOnDisk, resolveCommitTargetFromPayload } from "../../../../adapters/_shared/src/commit_target_repo.ts";
 import {
   GATE_OUTCOME_KIND,
   GATE_RECEIPT_KIND,
@@ -240,30 +242,14 @@ interface GitResult {
  * with where the commit lands: the same staged set produced opposite verdicts
  * depending on which tree the calling session happened to sit in.
  *
- * STE-597 (FINDING B) — a spawn that throws is REPORTED, not propagated. Every
+ * STE-597 (FINDING B) — a git that cannot run is REPORTED, not propagated. Every
  * other failure mode in this file emits a worded NFR-10 block and exits 1 (a
  * visible, non-blocking Reminder — STE-601); an uncaught `Bun.spawn` made the
  * one remaining mode a raw stack trace, which is an unexplained interruption.
  */
 async function gitOut(args: string[], cwd: string): Promise<GitResult> {
-  const failed: GitResult = { exitCode: -1, stdout: "", spawnFailed: true };
-  let proc: ReturnType<typeof Bun.spawn>;
-  try {
-    proc = Bun.spawn(["git", ...args], {
-      cwd,
-      stdout: "pipe",
-      stderr: "ignore",
-    });
-  } catch {
-    return failed;
-  }
-  try {
-    const stdout = await new Response(proc.stdout).text();
-    const exitCode = await proc.exited;
-    return { exitCode, stdout, spawnFailed: false };
-  } catch {
-    return failed;
-  }
+  const run = runLocalGit(args, undefined, cwd);
+  return { exitCode: run.exitCode ?? -1, stdout: run.stdout.toString(), spawnFailed: run.exitCode === null };
 }
 
 // ---------------------------------------------------------------------------
@@ -292,7 +278,7 @@ async function isExemptPlaceholder(
     ["diff", "--cached", "--name-status", "--", path],
     repoRoot,
   );
-  if (status.stdout.trimStart().startsWith("D")) {
+  if (status.exitCode === 0 && status.stdout.trimStart().startsWith("D")) {
     return true;
   }
   // Marker leg: grep the staged blob for the workaround marker comment.
@@ -422,6 +408,7 @@ if (import.meta.main) {
    */
   // A declaration, not an arrow: only a declared `never` narrows the caller.
   function remind(sentence: string, remedy: string): never {
+    askTimeout();
     emitNFR10("Reminder", sentence, remedy, "dev-process-toolkit:tdd", "pre-commit-tdd-orchestrator");
     process.exit(1);
   }
@@ -443,6 +430,31 @@ if (import.meta.main) {
   // hook process's cwd (AC-STE-597.2).
   const repoRoot = target.repoRoot;
 
+  // STE-974 — once a git call has timed out, only a /tdd run with its receipt
+  // for this checkout passes. Asked before every verdict from the staged read on.
+  function askTimeout(): void {
+    const timedOut = gitTimedOut();
+    if (timedOut === "") return;
+    const { found } = requireSkillToolUse(
+      "dev-process-toolkit:tdd",
+      "pre-commit-tdd-orchestrator",
+      payload!,
+      gateEvidenceTarget("dev-process-toolkit:tdd", payload!.session_id, {
+        roots: [checkoutRootOnDisk(repoRoot) ?? repoRoot],
+        sessionRoot: checkoutRootOnDisk(payload!.cwd ?? process.cwd()),
+      }),
+    );
+    if (found) process.exit(0);
+    emitNFR10(
+      "Refusing",
+      `${timedOut} (it took longer than the limit), so the /tdd guard could not grade this commit.`,
+      "retry the commit; or run /dev-process-toolkit:tdd for this checkout.",
+      "dev-process-toolkit:tdd",
+      "pre-commit-tdd-orchestrator",
+    );
+    process.exit(2);
+  }
+
   // AC-STE-601.8 — a merge, cherry-pick, revert, am or commit-tree writes a
   // commit whose content is NOT the staged set (only a `--continue` concludes
   // one from the index), so the staged-set classifier below cannot speak for
@@ -457,12 +469,9 @@ if (import.meta.main) {
     );
   }
 
-  // Collect staged files via filesystem call (no $CLAUDE_STAGED_FILES env var).
-  const stagedResult = await gitOut(["diff", "--cached", "--name-only", "-z"], repoRoot);
-  if (stagedResult.spawnFailed) {
-    // AC-STE-597.4 (FINDING B) — ADVISORY, never a refusal, and it NAMES what
-    // could not be done. A toolchain the guard cannot run is the toolkit's
-    // problem, not the operator's mistake, and a stack trace is not a sentence.
+  // AC-STE-597.4 — ADVISORY, never a refusal, and it NAMES what could not be
+  // done: a git that cannot answer is not the operator's mistake.
+  function remindUnreadStaged(): never {
     remind(
       `\`git\` could not be run in ${repoRoot}, so the /tdd guard could not read ` +
         `the staged files and could not tell whether this commit stages a ` +
@@ -472,6 +481,12 @@ if (import.meta.main) {
         "/dev-process-toolkit:tdd yourself when this commit carries an FR.",
     );
   }
+
+  // Collect staged files via filesystem call (no $CLAUDE_STAGED_FILES env var).
+  const stagedResult = await gitOut(["diff", "--cached", "--name-only", "-z"], repoRoot);
+  askTimeout();
+  // STE-974 — a failed read is not an empty staged set.
+  if (stagedResult.spawnFailed || stagedResult.exitCode !== 0) remindUnreadStaged();
   const stagedNames = stagedResult.stdout.split("\0").filter((l) => l.length > 0);
 
   // ONE resolution, reused below: the verdict and the STE-360 subtraction must
@@ -482,7 +497,11 @@ if (import.meta.main) {
   // of the old test, but `--name-only` lists only the new path. Add the old
   // path, so the requirement is raised and the doors grade it as deleted even
   // when the new path is outside the test tree.
-  const renamedAway = entry && !stagedResult.spawnFailed ? ((await testsRenamedAway(repoRoot, testNamePredicate(entry.layout))) ?? []) : [];
+  // The status is read once, here: a git that fails later keeps the later outcome.
+  const entries = entry ? await readStagedNameStatus(repoRoot) : [];
+  askTimeout();
+  if (entries === null) remindUnreadStaged();
+  const renamedAway = entry ? renamedAwayOf(entries, testNamePredicate(entry.layout)) : [];
   const staged = [...stagedNames, ...renamedAway.filter((p) => !stagedNames.includes(p))];
   const verdict = classifyStagedPathsForEntry(staged, entry);
   if (verdict === "stack-unknown") {
@@ -505,6 +524,7 @@ if (import.meta.main) {
         "/dev-process-toolkit:tdd yourself when this commit carries an FR.",
     );
   }
+  askTimeout();
   if (verdict !== "tdd-required") {
     process.exit(0);
   }
@@ -519,6 +539,7 @@ if (import.meta.main) {
   const { isTest } = predicatesFor(entry!);
   const required = staged.filter((p) => isTddRequiredPath(p, isTest, entry!));
   const exemptFlags = await Promise.all(required.map((p) => isExemptPlaceholder(p, repoRoot)));
+  askTimeout();
   if (required.length > 0 && exemptFlags.every(Boolean)) {
     process.exit(0);
   }
@@ -562,7 +583,7 @@ if (import.meta.main) {
   // Read once and shared: the doors grade against it, and the evidence check
   // below uses it to keep a red-before line off a staged deletion even when a
   // /tdd call in the session leaves the doors shut.
-  const stagedStatus = graded.length > 0 ? await gatherStagedStatus(repoRoot, testNamePredicate(entry!.layout)) : null;
+  const stagedStatus = graded.length > 0 ? stagedStatusOf(entries, testNamePredicate(entry!.layout)) : null;
   const deletedGraded = graded.filter((p) => stagedStatus?.get(p) === "D");
   const doors = graded.length > 0 && !tddRan
     ? await gradeTestChangeDoors(payload, repoRoot, entry!, graded, { targetRoot: doorRoot, sessionRoot: doorSessionRoot }, stagedStatus)
@@ -641,6 +662,7 @@ if (import.meta.main) {
         const listed = stray.length === 0
           ? ""
           : `: ${shown}${stray.length > 5 ? `, and ${stray.length - 5} more` : ""}`;
+        askTimeout();
         emitNFR10(
           "Refusing",
           `the gate receipt for the staged tree ${tree} was minted while the working tree had unstaged changes or untracked files${listed}.`,
@@ -653,6 +675,7 @@ if (import.meta.main) {
       // STE-950 — a receipt for the staged tree with no pass is the cause, so it
       // is named before any receipt for another tree, which is only older work.
       if (!opened && outcomesRecorded && unpassed) {
+        askTimeout();
         emitNFR10(
           "Refusing",
           "the gate receipt for the staged tree has no passing outcome recorded.",
@@ -663,6 +686,7 @@ if (import.meta.main) {
         process.exit(2);
       }
       if (!opened && otherTree !== null) {
+        askTimeout();
         emitNFR10(
           "Refusing",
           `the staged tree ${tree} is not the tree ${otherTree} the gate receipt vouches for; something was staged after the gate ran.`,
@@ -675,6 +699,7 @@ if (import.meta.main) {
       if (opened) {
         const smuggled = production.filter((p) => all!.get(p) === "merge-adaptation");
         if (smuggled.length > 0) {
+          askTimeout();
           emitNFR10(
             "Refusing",
             `${smuggled.join(", ")} differs from both sides of the merge and from git's merge result, and it is outside the conflicted set.`,
@@ -692,6 +717,7 @@ if (import.meta.main) {
           { targetRoot: root, sessionRoot: doorSessionRoot },
         );
         if (unclaimed.length > 0) {
+          askTimeout();
           emitNFR10(
             "Refusing",
             `${unclaimed.join(", ")} was adapted by hand during the merge and no in-scope dpt-merge-red: claim covers it.`,
@@ -739,6 +765,7 @@ if (import.meta.main) {
   let evidenceFor = graded;
   if (doors !== null) {
     if (doors.redOnDeleted.length > 0) {
+      askTimeout();
       emitNFR10(
         "Refusing",
         `a red-before line no longer covers a deleted test path: ${doors.redOnDeleted.join(", ")}. ` +
@@ -762,6 +789,7 @@ if (import.meta.main) {
     if (doors.uncovered.length > 0) evidenceFor = doors.uncovered;
   }
 
+  askTimeout();
   const { found } = requireTddEvidence(
     "dev-process-toolkit:tdd",
     "pre-commit-tdd-orchestrator",
@@ -782,5 +810,7 @@ if (import.meta.main) {
     [remedyNote ?? "", doors !== null ? doorsNote : ""].filter((x) => x !== "").join(" ") || undefined,
   );
   if (!found && doors !== null && doors.refusals.length > 0) process.stderr.write(doors.refusals.join("\n") + "\n");
+  // The evidence check runs git too.
+  askTimeout();
   process.exit(found ? 0 : 2);
 }

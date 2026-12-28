@@ -9,6 +9,7 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { normalizeFrontmatterSource } from "./frontmatter";
+import { runLocalGit, type LocalGit } from "./local_git_limit";
 
 export interface ArchiveChange {
   /** git --name-status letter; a rename may carry a score ("R087"). */
@@ -260,10 +261,20 @@ export function isArchiveOnly(changes: readonly ArchiveChange[]): boolean {
 
 // `--literal-pathspecs` (S5): a path argument names exactly that file, so a
 // glob-named file (`specs/frs/[x]*.md`) never pulls a sibling's diff in.
-function gitOut(root: string, args: string[]): string | null {
-  const r = Bun.spawnSync(["git", "--literal-pathspecs", "-C", root, ...args], { stdout: "pipe", stderr: "pipe", env: process.env });
-  return r.exitCode === 0 ? r.stdout.toString() : null;
+function gitRead(root: string, args: string[]): LocalGit {
+  return runLocalGit(["--literal-pathspecs", "-C", root, ...args]);
 }
+
+function gitOut(root: string, args: string[]): string | null {
+  const r = gitRead(root, args);
+  return r.ok ? r.stdout.toString() : null;
+}
+
+/** git's own "not there": exit 1 with nothing to say. Any other failure is not an answer. */
+const saysAbsent = (r: LocalGit): boolean => r.exitCode === 1 && r.stderr === "" && r.stdout.length === 0;
+
+/** `git config --get` for a setting that is not set. Its exit code says so; a warning or a trace on stderr changes nothing. */
+const saysUnset = (r: LocalGit): boolean => r.exitCode === 1 && r.stdout.length === 0;
 
 // Whole-file context, so every hunk starts at line 1 and a frontmatter edit is
 // seen inside its frontmatter however far down the block the line sits (git's
@@ -314,16 +325,21 @@ export function readBranchChanges(root: string, base: string): ArchiveChange[] {
  * The revision a pull request's base names in this checkout: the `--base`
  * branch (its remote-tracking `origin/<b>` when present, else the local
  * branch), or, with no `--base`, the remote's default branch (`origin/HEAD`).
- * Null when none resolves.
+ * Null when none resolves, or when git cannot say the tracking ref is absent.
  */
 export function resolvePrBaseRef(root: string, base: string | null): string | null {
-  const exists = (ref: string) =>
-    gitOut(root, ["rev-parse", "--verify", "-q", "--end-of-options", `${ref}^{commit}`]) !== null;
+  const lookUp = (ref: string) =>
+    gitRead(root, ["rev-parse", "--verify", "-q", "--end-of-options", `${ref}^{commit}`]);
+  const exists = (ref: string) => lookUp(ref).ok;
   if (base !== null && base !== "") {
     // An option-shaped base is never a ref name; refuse it outright.
     if (base.startsWith("-")) return null;
-    for (const ref of [`refs/remotes/origin/${base}`, base]) if (exists(ref)) return ref;
-    return null;
+    const tracking = `refs/remotes/origin/${base}`;
+    const read = lookUp(tracking);
+    if (read.ok) return tracking;
+    // rev-parse also exits 1 for a broken ref, so show-ref has to agree.
+    if (!saysAbsent(read) || !saysAbsent(gitRead(root, ["show-ref", "--verify", "--quiet", tracking]))) return null;
+    return exists(base) ? base : null;
   }
   const head = gitOut(root, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])?.trim();
   return head && exists(head) ? head : null;
@@ -343,6 +359,7 @@ const LS_REMOTE_TIMEOUT_MS = 4000;
  * bounded and non-interactive: a slow or dead remote, a credential prompt or an
  * ssh host-key/password prompt reads as a failure (no pass) instead of hanging
  * the hook. A timeout or kill yields a null exit code, which reads as failure.
+ * It is not run when git cannot say whether `core.sshCommand` is set.
  */
 function lsRemoteOut(root: string, remote: string, ref: string): string | null {
   const env: Record<string, string | undefined> = {
@@ -355,34 +372,54 @@ function lsRemoteOut(root: string, remote: string, ref: string): string | null {
   // BatchMode only when the user configured no ssh command of their own: the env
   // var outranks core.sshCommand and GIT_SSH, and overriding a custom key or
   // jump host would silently withhold the pass. The timeout still bounds those.
-  if (!env.GIT_SSH_COMMAND && !env.GIT_SSH && gitOut(root, ["config", "--get", "core.sshCommand"]) === null) {
-    env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes";
+  if (!env.GIT_SSH_COMMAND && !env.GIT_SSH) {
+    const own = gitRead(root, ["config", "--get", "core.sshCommand"]);
+    if (saysUnset(own)) env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes";
+    else if (!own.ok) return null;
   }
-  const r = Bun.spawnSync(["git", "-C", root, "ls-remote", "--end-of-options", remote, ref], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-    env,
-    timeout: LS_REMOTE_TIMEOUT_MS,
-    killSignal: "SIGKILL",
-  });
-  return r.exitCode === 0 ? r.stdout.toString() : null;
+  try {
+    const r = Bun.spawnSync(["git", "-C", root, "ls-remote", "--end-of-options", remote, ref], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      env,
+      timeout: LS_REMOTE_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    });
+    return r.exitCode === 0 ? r.stdout.toString() : null;
+  } catch {
+    // git could not be started; a throw here would end the hook and let the request through.
+    return null;
+  }
+}
+
+/**
+ * STE-974 AC.13 — the checked-out branch's name when its configured remote is
+ * `.`: it tracks a local branch, so nothing says what is pushed. Null otherwise.
+ */
+export function branchTrackingLocal(root: string): string | null {
+  const branch = gitOut(root, ["symbolic-ref", "-q", "--short", "HEAD"])?.trim();
+  if (!branch) return null;
+  return gitOut(root, ["config", "--get", `branch.${branch}.remote`])?.trim() === "." ? branch : null;
 }
 
 /**
  * AC-STE-702.1/.3 — true when the branch the pull request opens holds exactly
  * the graded commit: HEAD is on a branch `<b>`, and `git ls-remote <remote>
  * refs/heads/<b>` (the remote from `branch.<b>.remote`, else `origin`) names
- * HEAD's sha. A detached HEAD, a missing remote branch, a different sha or a
- * failed ls-remote all read as false.
+ * HEAD's sha. A detached HEAD, a missing remote branch, a different sha, a
+ * failed ls-remote or the remote `.` all read as false.
  */
 export function isRemoteHeadEqualToHead(root: string): boolean {
   const branch = gitOut(root, ["symbolic-ref", "-q", "--short", "HEAD"])?.trim();
   if (!branch) return false;
   const head = gitOut(root, ["rev-parse", "--verify", "-q", "HEAD^{commit}"])?.trim();
   if (!head) return false;
-  const remote = gitOut(root, ["config", "--get", `branch.${branch}.remote`])?.trim() || "origin";
-  if (remote.startsWith("-")) return false;
+  const configured = gitRead(root, ["config", "--get", `branch.${branch}.remote`]);
+  if (!configured.ok && !saysUnset(configured)) return false;
+  const remote = configured.stdout.toString().trim() || "origin";
+  // STE-974 AC.13 — `.` is this repository: ls-remote would compare the branch with itself.
+  if (remote === "." || remote.startsWith("-")) return false;
   const out = lsRemoteOut(root, remote, `refs/heads/${branch}`);
   if (out === null) return false;
   const lines = out.split("\n").filter((l) => l.trim() !== "");

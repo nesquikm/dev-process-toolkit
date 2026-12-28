@@ -18,6 +18,7 @@
 //   - `unowned`         — shared, not tracked-bound, classified `unowned`:
 //                         allowed only after an explicit adopt question.
 
+import { runLocalGit } from "./local_git_limit";
 import { join, resolve } from "node:path";
 import { adapterOf, classifyTicket, containerProject, missingContainerFields, normalizeContainerItems, readJsonFile } from "./container_ownership";
 import { trackerIdsOf } from "./reconcile_tracker_local";
@@ -53,13 +54,10 @@ export interface TrackedBindings {
 
 /** FR bindings from files `git ls-files` lists under specs/frs/ and specs/frs/archive/. */
 export function readTrackedBindings(projectRoot: string): TrackedBindings {
-  const proc = Bun.spawnSync(["git", "-C", projectRoot, "ls-files", "-z", "--", "specs/frs"], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (proc.exitCode !== 0) {
-    const err = proc.stderr.toString().trim();
-    return { ids: new Set(), count: 0, gitError: /not a git repository/i.test(err) ? "not a git repository" : err || "git ls-files failed" };
+  const proc = runLocalGit(["-C", projectRoot, "ls-files", "-z", "--", "specs/frs"]);
+  if (!proc.ok) {
+    const err = proc.stderr.trim();
+    return { ids: new Set(), count: 0, gitError: /not a git repository/i.test(err) ? "not a git repository" : err || proc.failure };
   }
   // The COMMITTED bytes (the index blob `:<path>`), never the working tree: a
   // tracked FR file edited on disk to bind a new key must not vouch for it,
@@ -78,13 +76,12 @@ export function readTrackedBindings(projectRoot: string): TrackedBindings {
   // every confirm. Its framing is `<sha> blob <size>\n<bytes>\n` per request,
   // or `<request> missing\n` — sizes are BYTES, so the buffer is sliced, not
   // the decoded string.
-  const batch = Bun.spawnSync(["git", "-C", projectRoot, "cat-file", "--batch"], {
-    stdin: new TextEncoder().encode(listed.map((p) => `:${p}\n`).join("")),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (batch.exitCode !== 0) {
-    return { ids, count: 0, gitError: batch.stderr.toString().trim() || "git cat-file failed" };
+  const batch = runLocalGit(
+    ["-C", projectRoot, "cat-file", "--batch"],
+    new TextEncoder().encode(listed.map((p) => `:${p}\n`).join("")),
+  );
+  if (!batch.ok) {
+    return { ids, count: 0, gitError: batch.stderr.trim() || batch.failure };
   }
   const out = batch.stdout;
   const decoder = new TextDecoder();

@@ -30,15 +30,17 @@ import {
   requireSkillToolUse,
 } from "../session.ts";
 import { resolvePrTargetFromPayload } from "../../../../adapters/_shared/src/pr_target_repo.ts";
-// `checkoutRootOf` comes from the RECEIPT module, not from a target resolver:
+// `checkoutRootOrOnDisk` comes from the RECEIPT module, not from a target resolver:
 // the session's own root is a key into the receipt store, and the store keys on
 // git's own top level, realpath'd. The commit gates read it from the same
 // place, so the three gates cannot disagree about which checkout a session is in.
 import {
-  checkoutRootOf,
+  checkoutRootOrOnDisk,
   gateEvidenceTarget,
 } from "../../../../adapters/_shared/src/gate_receipt.ts";
+import { brokenGitNote } from "../../../../adapters/_shared/src/local_git_limit.ts";
 import {
+  branchTrackingLocal,
   isBranchArchiveOnly,
   isRemoteHeadEqualToHead,
 } from "../../../../adapters/_shared/src/archive_only_change.ts";
@@ -114,10 +116,11 @@ if (target.foreign !== null) {
 // spec-review evidence: there is no implementation for the review to audit.
 // The pass grades the CHECKED-OUT branch, so a request naming `--head`/`-H`
 // (another branch, possibly carrying code) gets none.
-if (!target.unplaced && !target.headNamed && target.repoRoots.length === 1 &&
+const archiveOnly = !target.unplaced && !target.headNamed && target.repoRoots.length === 1 &&
   // STE-702 AC.2 — EVERY distinct base the command's creations name is graded.
   target.bases.length > 0 &&
-  target.bases.every((base) => isBranchArchiveOnly(target.repoRoots[0]!, base)) &&
+  target.bases.every((base) => isBranchArchiveOnly(target.repoRoots[0]!, base));
+if (archiveOnly &&
   // STE-702 — the pass grades the branch the pull request opens: the REMOTE
   // branch must hold exactly the checked-out commit. Asked last: it is the one
   // network call, paid only by a branch that is otherwise archive-only.
@@ -145,7 +148,7 @@ const { found } = requireSkillToolUse(
     roots: target.repoRoots,
     unplaced: target.unplaced,
     candidateRoots: target.candidateRoots,
-    sessionRoot: checkoutRootOf(payload.cwd ?? process.cwd()),
+    sessionRoot: checkoutRootOrOnDisk(payload.cwd ?? process.cwd()),
   }),
   !target.unplaced && target.repoRoots.length === 1 &&
     anotherSessionHoldsReceipt(target.repoRoots[0]!, payload.session_id)
@@ -153,6 +156,15 @@ const { found } = requireSkillToolUse(
     : undefined,
 );
 if (!found) {
+  // STE-974 AC.13 — say why an archive-only request lost its shortcut.
+  const local = archiveOnly ? branchTrackingLocal(target.repoRoots[0]!) : null;
+  if (local !== null) {
+    process.stderr.write(
+      `Note: ${oneLine(local)} tracks a local branch, so the hook cannot tell what is pushed. ` +
+        `Run git push -u <remote> ${oneLine(local)}, naming the real remote, then try again.\n`,
+    );
+  }
+  process.stderr.write(brokenGitNote());
   process.exit(2);
 }
 // AC-STE-615.4 — the evidence holds for every checkout this request could be
