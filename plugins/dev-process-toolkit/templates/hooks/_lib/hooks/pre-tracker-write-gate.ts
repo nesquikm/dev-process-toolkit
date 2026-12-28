@@ -34,6 +34,7 @@ import {
   parseReceiptAnnouncement,
   receiptDigest,
 } from "../../../../adapters/_shared/src/tracker_receipts.ts";
+import { isOperatorRecord, messageText, queuedOperatorText } from "../../../../adapters/_shared/src/operator_record.ts";
 import { normalizeTitleForCompare } from "../../../../adapters/_shared/src/create_idempotency_probe.ts";
 import { decideTicketOwnership, missingOwnershipFields, readTrackedBindings } from "../../../../adapters/_shared/src/ticket_ownership.ts";
 import { milestoneLabel } from "../../../../adapters/_shared/src/attach_project_milestone.ts";
@@ -2263,13 +2264,12 @@ function consentVerdict(questions: unknown, p: ParsedLine, block: ContentBlock, 
   return perQuestionConsent(questions, label, names, (question) => answerTo(p, block, question));
 }
 
+/** The text of the operator's message on this line, typed or queued; "" when the line holds none. */
 function operatorText(p: ParsedLine): string {
-  if (p.raw.type !== "user" || p.raw.isMeta === true) return "";
-  const content = (p.raw.message as { content?: unknown } | undefined)?.content;
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  if ((content as ContentBlock[]).some((b) => b?.type === "tool_result")) return "";
-  return (content as ContentBlock[]).map((b) => (b?.type === "text" && typeof b.text === "string" ? b.text : "")).join("\n");
+  const queued = queuedOperatorText(p.raw);
+  if (queued !== null) return queued;
+  if (!isOperatorRecord(p.raw)) return "";
+  return messageText((p.raw.message as { content?: unknown } | undefined)?.content) ?? "";
 }
 
 /**

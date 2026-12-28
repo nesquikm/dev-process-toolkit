@@ -37,6 +37,7 @@ import { browseHostMatches, siteMatches, type SiteDeclaration } from "./atlassia
 import { milestoneLabel } from "./attach_project_milestone";
 import { resolveInterviewAnswer } from "./auto_answers";
 import { TOOLKIT_LABELS } from "./container_ownership";
+import { isOperatorRecord } from "./operator_record";
 import { EPIC_EDIT_INPUT_KEYS, exemptsJoinConsent, isStatusOnlyTransition, labelsEnvelope, linkNeedsEverySide, perQuestionConsent, relationTargets, type OwnershipRoute } from "./join_consent_ownership";
 import { normalizeTitleForCompare } from "./create_idempotency_probe";
 import { flaggedError, inBandError, listingRequestCursor, readTrackerItem, readTrackerPage } from "./tracker_answer";
@@ -612,7 +613,7 @@ function parseSession(
   rw: Rewriter,
 ): SessionParse {
   const abort = (code: string, detail: string): SessionParse => ({ ok: false, finding: { code, session: sid, detail } });
-  const first = main.find((r) => r.type === "user" && r.isMeta !== true);
+  const first = main.find(isOperatorRecord);
   if (!first) return abort("no-marker", `session ${sid}: its transcript holds no user message`);
   const firstText = userMessageText(first);
   const mk = parseMarker(firstText);
