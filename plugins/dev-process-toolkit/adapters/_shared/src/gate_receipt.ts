@@ -506,18 +506,22 @@ export function receiptTargetRoots(command: string, cwd?: string): Set<string> |
   if (plain !== null && isFrontDoor(plain.module)) return null;
   const roots = new Set<string>();
   for (const call of frontDoorCalls(command, cwd)) {
-    const word = call.target;
-    if (word === undefined) continue;
-    let dir: string | null;
-    if (word === "$PWD" || word === "${PWD}") dir = call.dir;
-    else if (/[$`]/.test(word)) dir = null;
-    else if (word.startsWith("/")) dir = word;
-    else dir = call.dir === null ? null : resolve(realOrSelf(call.dir), word);
-    if (dir === null) continue;
-    const root = checkoutRootOrOnDisk(dir);
+    const root = callTargetRoot(call);
     if (root !== null) roots.add(root);
   }
   return roots;
+}
+
+/** The checkout one front-door call names, or null when its target word cannot be read or is in no checkout. */
+function callTargetRoot(call: FrontDoorCall): string | null {
+  const word = call.target;
+  if (word === undefined) return null;
+  let dir: string | null;
+  if (word === "$PWD" || word === "${PWD}") dir = call.dir;
+  else if (/[$`]/.test(word)) dir = null;
+  else if (word.startsWith("/")) dir = word;
+  else dir = call.dir === null ? null : resolve(realOrSelf(call.dir), word);
+  return dir === null ? null : checkoutRootOrOnDisk(dir);
 }
 
 /**
@@ -1004,11 +1008,12 @@ export function checkoutRootOrOnDisk(target: string): string | null {
  * The REALPATH of the checkout containing `target`, or `null` when no checkout
  * does.
  *
- * Asked of git (`rev-parse --show-toplevel`) rather than inferred from a `.git`
- * entry: a worktree and a submodule both carry a `.git` FILE, so a hand-rolled
- * walk anchors at the wrong place. Realpath'd because the same checkout reached
- * through a symlink must key ONE store, not two — a receipt filed under the
- * link is a receipt the reader looking under the real root never sees.
+ * Asked of git (`rev-parse --show-toplevel`), whose answer is the authority.
+ * `checkoutRootOnDisk` finds the same root from the `.git` entry, a FILE in a
+ * worktree or a submodule, and is only for a git that fails. Realpath'd because
+ * the same checkout reached through a symlink must key ONE store, not two — a
+ * receipt filed under the link is a receipt the reader looking under the real
+ * root never sees.
  */
 export function checkoutRootOf(target: string): string | null {
   const top = git(containingDirectory(target), ["rev-parse", "--show-toplevel"]);
@@ -2964,7 +2969,22 @@ export interface GateEvidenceTarget {
   mentionsOutcomes(command: string): boolean;
   /** STE-650 — whether a command ran the front door for THIS target's gate. */
   announcesOwnRun(command: string): boolean;
+  /**
+   * STE-975 — where one announcement points, whatever became of its file since.
+   * `here`: a receipt path of this gate in a graded checkout's own store.
+   * `counts`: the receipt rule keeps it (`announcedRoots`).
+   */
+  placeAnnouncement?(announcement: ReceiptAnnouncement): { here: boolean; counts: boolean };
+  /**
+   * STE-975 — where a receipt run without a readable announcement was aimed, by
+   * its command and the directory it ran in. `elsewhere`: every call names
+   * another checkout or another gate. `unknown`: a target that cannot be read.
+   */
+  placeRun?(command: string, cwd?: string): RunPlace;
 }
+
+/** See `GateEvidenceTarget.placeRun`. */
+export type RunPlace = "here" | "elsewhere" | "unknown";
 
 /**
  * The repository-scoped leg for one action, ready to hand to the session
@@ -3013,6 +3033,21 @@ export function gateEvidenceTarget(
     outcomeOffPrefix: GATE_OUTCOME_OFF_PREFIX,
     mentionsOutcomes: (command) => namesGateOutcomeFor(command, subject),
     announcesOwnRun: (command) => announcesGateReceiptFor(command, subject),
+    placeAnnouncement: (a) => {
+      const root = sessionId === undefined || sessionId === "" ? null : announcedRoot(a.path, sessionId);
+      const { command } = a;
+      const otherGate = command !== undefined && GATE_SKILL_NAMES.some((g) => gateSubject(g) !== subject && announcesGateReceiptFor(command, gateSubject(g)));
+      return {
+        here: root !== null && !otherGate && roots.some((r) => realOrSelf(r) === root),
+        counts: root !== null && announcedRoots([a], sessionId!).kept.length === 1,
+      };
+    },
+    placeRun: (command, cwd) => {
+      const calls = frontDoorCalls(command.replace(/(?:\r\n|\r|\n)$/, ""), cwd, true);
+      const targets = calls.filter((c) => gateSubject(c.skill) === subject).map(callTargetRoot);
+      if (targets.some((t) => t !== null && roots.some((r) => realOrSelf(r) === realOrSelf(t)))) return "here";
+      return calls.length === 0 || targets.includes(null) ? "unknown" : "elsewhere";
+    },
   };
 }
 

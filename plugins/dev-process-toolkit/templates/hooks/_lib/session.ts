@@ -449,6 +449,18 @@ export interface EvidenceTarget {
    */
   announcesOwnRun?(command: string): boolean;
   /**
+   * STE-975 — whether an announcement names a receipt of this gate in a graded
+   * checkout (`here`), also when that file is gone or changed, and whether the
+   * receipt rule counts it. Absent ⇒ every announcement counts, and
+   * `answerDoorOne` never opens the lines.
+   */
+  placeAnnouncement?(announcement: ReceiptAnnouncement): { here: boolean; counts: boolean };
+  /**
+   * STE-975 — which checkout a receipt run without a readable announcement was
+   * for. Absent ⇒ `unknown`, which keeps the lines shut.
+   */
+  placeRun?(command: string, cwd?: string): "here" | "elsewhere" | "unknown";
+  /**
    * STE-614 NF-2 — where a red-before proof has to say it ran (see `ProofScope`).
    * Absent ⇒ the second door keeps its pre-STE-614 session-wide reading, which
    * is what every caller with no repository in hand wants.
@@ -520,7 +532,12 @@ function firstReceiptMiss(
     root: first.root,
     // A lag rename needs EVERY root's miss to be one lag can explain, so the
     // reason carried is the first that cannot, when any root has one.
-    reason: misses.find((m) => m.reason !== undefined && !LAG_EXPLAINABLE.has(m.reason))?.reason ?? first.reason,
+    // STE-975 — `not-vouched` is explainable in one state only, so any other
+    // finding is carried ahead of it.
+    reason:
+      misses.find((m) => m.reason !== undefined && m.reason !== "not-vouched" && !LAG_EXPLAINABLE.has(m.reason))?.reason ??
+      misses.find((m) => m.reason === "not-vouched")?.reason ??
+      first.reason,
     tampered: misses.some((m) => m.tampered === true),
   };
 }
@@ -638,6 +655,12 @@ interface SkillCallScan {
    * the one the leg used to be told nothing about (see `IncompleteRun`).
    */
   incomplete: IncompleteRun[];
+  /**
+   * STE-975 — the command, and the directory it ran in, of every front-door run
+   * that announced no receipt: pending, errored or misread. Only `noRunHere`
+   * reads it; the receipt leg keeps the two lists above.
+   */
+  unannounced: Array<{ command: string; cwd?: string }>;
   /**
    * STE-825 — every outcome announcement, in transcript order: one
    * per non-error result of a Bash call that ran the outcome verb (per
@@ -844,6 +867,7 @@ function scanSkillCalls(
       announcements: [],
       misreads: [],
       incomplete: [],
+      unannounced: [],
       outcomes: [],
     };
   }
@@ -863,6 +887,7 @@ function scanSkillCalls(
   const announcements: ReceiptAnnouncement[] = [];
   const misreads: AnnouncementMisread[] = [];
   const incomplete: IncompleteRun[] = [];
+  const announced = new Set<string>();
   /** STE-825 — the Bash ids whose command names the outcome verb: the line each call sits on, whether it is a plain outcome call (`strict`, the only kind whose result can count), and whether anything answered it yet. A map, so the graded-ids guard below stays the scanner's only `.has(block.tool_use_id)` set check. */
   const outcomeCalls = new Map<string, { line: number; strict: boolean; answered: boolean; command: string }>();
   const outcomes: ReceiptAnnouncement[] = [];
@@ -971,6 +996,7 @@ function scanSkillCalls(
       if (found.length === 1) {
         const { command, cwd } = minting.get(block.tool_use_id)!;
         announcements.push({ ...found[0]!, line: index, command, ...(cwd === undefined ? {} : { cwd }) });
+        announced.add(block.tool_use_id);
       }
       else misreads.push({ count: found.length, line: index });
     }
@@ -1024,6 +1050,7 @@ function scanSkillCalls(
     announcements,
     misreads,
     incomplete,
+    unannounced: [...minting].filter(([id]) => !announced.has(id)).map(([, { command, cwd }]) => ({ command, cwd })),
     outcomes,
     // STE-893 — only the near misses at or after the earliest Skill call for the subject explain a refusal.
     nonPlain: nonPlain.filter((n) => n.line >= firstCallLine).map((n) => n.construct),
@@ -1080,27 +1107,50 @@ export function relayedAnnouncements(
 export const RECEIPT_RESULT_WAIT_MS = 2000;
 const RECEIPT_RESULT_POLL_MS = 25;
 
+/** STE-975 — what is left of the one wait this hook process may spend. */
+let receiptWaitLeftMs = RECEIPT_RESULT_WAIT_MS;
+
+/**
+ * STE-975 — a Skill call made after an announced run, with no announcement of
+ * its own that counts and this gate's receipt run pending inside its window.
+ */
+function unusedLaterCallPending(s: SkillCallScan, target?: EvidenceTarget): boolean {
+  const counted = s.announcements.filter((a) => target?.placeAnnouncement?.(a).counts ?? true);
+  return (s.windows ?? []).some((w) => {
+    const inWindow = (line: number): boolean => line >= w.startLine && line < w.endLine;
+    return (
+      counted.some((a) => a.line < w.startLine) &&
+      !counted.some((a) => inWindow(a.line)) &&
+      s.incomplete.some((run) => inWindow(run.line) && pendingRunOf(target, run))
+    );
+  });
+}
+
 /**
  * STE-650 / STE-655 — a receipt miss a pending receipt run could explain: no
  * detected forgery, and a reason (if any) the missing result could change.
+ * STE-975 — a run claimed by another checkout is one only while a later Skill
+ * call is still waiting for its own receipt run.
  */
-function lagCanExplain(m: EvidenceMiss): boolean {
-  return m.tampered !== true && (m.reason === undefined || LAG_EXPLAINABLE.has(m.reason));
+function lagCanExplain(m: EvidenceMiss, s: SkillCallScan, target?: EvidenceTarget): boolean {
+  if (m.tampered === true) return false;
+  if (m.reason === "not-vouched") return unusedLaterCallPending(s, target);
+  return m.reason === undefined || LAG_EXPLAINABLE.has(m.reason);
 }
 
 /**
  * STE-655 — the ONE bounded wait for transcript lag, shared by every evidence
- * reader (`requireSkillToolUse`, `requireTddEvidence`).
+ * reader (`requireSkillToolUse`, `answerDoorOne`, `requireTddEvidence`).
  *
  * A receipt run whose tool_use is on disk but whose tool_result has not been
  * flushed yet is transcript LAG, not a missing receipt. Only in that state (a
  * miss a pending result could change AND this gate's own unresolved run,
  * `pendingRunOf`) re-read the transcript via `rescan` and `grade` again once
- * the result lands, bounded by wall-clock time: the deadline is
- * RECEIPT_RESULT_WAIT_MS after the first grade, and a re-scan started just
- * before it may finish just after, so the worst case is that plus one re-scan
- * and grade. The permit path and a genuinely old receipt with its result on
- * disk never wait.
+ * the result lands, bounded by wall-clock time: one hook process waits
+ * RECEIPT_RESULT_WAIT_MS in all (STE-975: a later call gets only what is
+ * left), and a re-scan started just before the deadline may finish just after,
+ * so the worst case is that plus one re-scan and grade. The permit path and a
+ * genuinely old receipt with its result on disk never wait.
  *
  * `lagging` is true when the wait ended with the miss standing, still
  * lag-explainable, and this gate's receipt run STILL unresolved: the grade was
@@ -1119,8 +1169,9 @@ export function waitOutReceiptLag(
   // STE-825 — a pending outcome call is waited for the same way; when it is
   // still missing, its own miss names it, never the receipt-lag sentence.
   const pending = (s: SkillCallScan): boolean => runPending(s) || s.outcomes.some((o) => o.unread === "pending");
-  const deadline = Date.now() + RECEIPT_RESULT_WAIT_MS;
-  while (miss !== null && lagCanExplain(miss) && Date.now() < deadline && pending(scan)) {
+  const started = Date.now();
+  const deadline = started + receiptWaitLeftMs;
+  while (miss !== null && lagCanExplain(miss, scan, target) && Date.now() < deadline && pending(scan)) {
     Bun.sleepSync(Math.max(1, Math.min(RECEIPT_RESULT_POLL_MS, deadline - Date.now())));
     // The fail-open leg is asked ONCE, before any other verdict: a re-read
     // that finds no transcript (or no Skill call) leaves the miss already
@@ -1130,10 +1181,11 @@ export function waitOutReceiptLag(
     scan = next;
     miss = grade(scan);
   }
+  receiptWaitLeftMs = Math.max(0, receiptWaitLeftMs - (Date.now() - started));
   return {
     scan,
     miss,
-    lagging: miss !== null && lagCanExplain(miss) && miss.reason !== "outcome-pending" && runPending(scan),
+    lagging: miss !== null && lagCanExplain(miss, scan, target) && miss.reason !== "outcome-pending" && runPending(scan),
   };
 }
 
@@ -1151,8 +1203,9 @@ function emitReceiptLagRefusal(miss: EvidenceMiss, skill: string, hook: string):
       `this session still has no result on disk after waiting ${RECEIPT_RESULT_WAIT_MS} ms, ` +
       `so the receipt it announced cannot be read back yet — this is transcript ` +
       `lag, not evidence that the gate did not run.`,
-    `retry this action unchanged in a moment; only if it refuses the same way ` +
-      `again, run /${skill} and let it finish first.`,
+    `retry this action unchanged in a moment; if the result never comes, for ` +
+      `example after an interruption, run /${skill} for this checkout again and ` +
+      `let it finish first.`,
     skill,
     hook,
   );
@@ -1173,8 +1226,8 @@ function emitReceiptLagRefusal(miss: EvidenceMiss, skill: string, hook: string):
  *
  * STE-650 — a receipt miss graded while a receipt run's tool_result is not on
  * disk yet is transcript LAG. This path serves the gate-check and spec-review
- * gates; since STE-655 the tdd commit gate's `requireTddEvidence` waits through
- * the same helper (`waitOutReceiptLag`) on door one.
+ * gates; since STE-655 the tdd commit gate waits through the same helper
+ * (`waitOutReceiptLag`) on door one, in `answerDoorOne` or `requireTddEvidence`.
  * The gate re-reads for up to
  * RECEIPT_RESULT_WAIT_MS; if the result lands it grades again, and if it never
  * does (and the miss is one a pending result could explain, LAG_EXPLAINABLE)
@@ -1504,10 +1557,80 @@ function proofCoverage(
   return { found: uncovered.length === 0, uncovered };
 }
 
+/** Door one's grade: the repository-scoped miss one scan leaves standing. */
+function receiptGrade(target?: EvidenceTarget): (sc: SkillCallScan) => EvidenceMiss | null {
+  return (sc) => firstReceiptMiss(sc.windows, target, sc.announcements, sc.misreads, sc.incomplete, sc.outcomes, sc.nonPlain);
+}
+
+/**
+ * STE-975 — the receipt misses that can mean "no run for this checkout". A
+ * POSITIVE list: a new kind of miss keeps the lines shut until it is added.
+ */
+const NO_RUN_HERE: ReadonlySet<string> = new Set(["no-receipt", "wrong-subject", "not-vouched"]);
+
+/**
+ * STE-975 — whether a miss leaves the claim lines and the merge door open. The
+ * reason alone cannot say it: a receipt deleted or overwritten after its
+ * announcement also reads as a missing one, and so does a run that is pending,
+ * failed or printed no single receipt line. So no announcement may name this
+ * checkout, and every run without one must have been for another checkout.
+ */
+function noRunHere(miss: EvidenceMiss, s: SkillCallScan, target: EvidenceTarget): boolean {
+  const place = target.placeAnnouncement;
+  if (place === undefined || miss.tampered === true) return false;
+  if (miss.reason === undefined || !NO_RUN_HERE.has(miss.reason)) return false;
+  return (
+    !s.announcements.some((a) => place(a).here) &&
+    s.unannounced.every((run) => target.placeRun?.(run.command, run.cwd) === "elsewhere")
+  );
+}
+
+/** Door one, answered: see `answerDoorOne`. */
+export interface DoorOneAnswer {
+  /** A standing Skill call that the receipts of every graded checkout vouch for. */
+  ran: boolean;
+  /** No run for this checkout: the claim lines and the merge door may decide. */
+  linesOpen: boolean;
+  first: SkillCallScan;
+  waited: ReturnType<typeof waitOutReceiptLag> | null;
+}
+
+/**
+ * STE-975 — whether `skill` counts as run for the target's checkouts, after the
+ * wait for a late receipt. A caller that needs this before `requireTddEvidence`
+ * hands the answer back to it, so both decide alike and the wait happens once.
+ * A red-before proof covering all of `requiredPaths` permits whatever the
+ * receipt says, so then there is no wait (STE-655). Silent.
+ */
+export function answerDoorOne(
+  skill: string,
+  payload: HookPayload,
+  target: EvidenceTarget,
+  requiredPaths: string[],
+): DoorOneAnswer {
+  const first = scanSkillCalls(skill, payload, target);
+  const grade = receiptGrade(target);
+  const proven = (): boolean => {
+    const lines = readTranscriptLines(payload);
+    return lines !== null && proofCoverage(lines, requiredPaths, target.proof).found;
+  };
+  const waited = first.found && (grade(first) === null || !proven())
+    ? waitOutReceiptLag(first, () => scanSkillCalls(skill, payload, target), grade, target)
+    : null;
+  const miss = waited === null ? grade(first) : waited.miss;
+  return {
+    ran: waited !== null && waited.miss === null,
+    linesOpen: !first.found || (miss !== null && noRunHere(miss, waited?.scan ?? first, target)),
+    first,
+    waited,
+  };
+}
+
 /**
  * The /tdd requirement, satisfied by EITHER door (AC-STE-598.1):
  *
- *   1. a `dev-process-toolkit:tdd` Skill tool_use in this session, or
+ *   1. a `dev-process-toolkit:tdd` Skill tool_use in this session, which a
+ *      receipt must vouch for when the target asks for one, or
  *   2. a red-before proof covering every path that raised the requirement.
  *
  * With neither present the commit is refused exactly as before, and the
@@ -1522,16 +1645,16 @@ export function requireTddEvidence(
   requiredPaths: string[],
   target?: EvidenceTarget,
   remedyNote?: string,
+  answered?: DoorOneAnswer,
 ): { found: boolean } {
   // Door one first, and via the NON-emitting check: `requireSkillToolUse`
   // would write its own refusal before door two had been asked.
-  const doorOne = scanSkillCalls(skill, payload, target);
+  const doorOne = answered?.first ?? scanSkillCalls(skill, payload, target);
   // STE-614 AC.5 — door one is session-wide, so a /tdd run in the session's own
   // checkout says nothing about a commit aimed at a second one; the receipt leg
   // is what places it. Door two is NOT graded against it: a red-before proof
   // names the repository it covers (NF-2), so it carries its own scope.
-  const grade = (sc: SkillCallScan): EvidenceMiss | null =>
-    firstReceiptMiss(sc.windows, target, sc.announcements, sc.misreads, sc.incomplete, sc.outcomes, sc.nonPlain);
+  const grade = receiptGrade(target);
   const permitDoorOne = (sc: SkillCallScan): { found: boolean } => {
     // Same permit-path report as `requireSkillToolUse`, for the same reason:
     // the finding belongs to the receipt, not to the door it came through.
@@ -1553,10 +1676,11 @@ export function requireTddEvidence(
     return { found: true };
   }
   // STE-655 — only now does door one wait out transcript lag, through the
-  // shared helper; a receipt with its result on disk never waits.
-  const waited = doorOne.found
+  // shared helper; a receipt with its result on disk never waits. STE-975 — a
+  // caller's `answered` wait is taken as it is, never run a second time.
+  const waited = answered?.waited ?? (doorOne.found
     ? waitOutReceiptLag(doorOne, () => scanSkillCalls(skill, payload, target), grade, target)
-    : null;
+    : null);
   const repoMiss = waited?.miss ?? null;
   if (waited !== null && repoMiss === null) return permitDoorOne(waited.scan);
   if (repoMiss !== null && waited?.lagging === true) {
@@ -1564,8 +1688,31 @@ export function requireTddEvidence(
     emitReceiptLagRefusal(repoMiss, skill, hook);
     return { found: false };
   }
+  // STE-614 NF-2 — the remedy hands back the EXACT form the door now accepts,
+  // repository and all. The `<paths>` placeholder stays literal: it is the one
+  // part the operator has to replace, and it is also what keeps the guard's own
+  // refusal record from satisfying the door it just refused — this claim names
+  // the right repository and covers no path at all (the STE-598 bound,
+  // re-pinned against the new text).
+  const proofForm =
+    target?.proof === undefined
+      ? `${RED_BEFORE_PROOF_MARKER} <paths>`
+      : `${RED_BEFORE_PROOF_MARKER} repo=${target.proof.targetRoot} <paths>`;
+  const lineRoute =
+    `record the red result in this session as a line reading \`${proofForm}\` ` +
+    `naming every staged test path it covers.${remedyNote ? ` ${remedyNote}` : ""}`;
   if (repoMiss !== null) {
-    emitNFR10("Refusing", repoMiss.why, repoMiss.how, skill, hook);
+    // STE-975 — with no run for this checkout the line doors are open, so the
+    // one refusal names them beside the receipt remedy.
+    emitNFR10(
+      "Refusing",
+      repoMiss.why,
+      answered?.linesOpen === false
+        ? repoMiss.how
+        : `${repoMiss.how} Or, for an audit-driven fix with no FR, run the staged tests against the pre-change bytes and ${lineRoute}`,
+      skill,
+      hook,
+    );
     return { found: false };
   }
   // The operator is told to name "every staged test path it covers" — so name
@@ -1584,23 +1731,11 @@ export function requireTddEvidence(
       `denial, and no red-before proof covering ${them} was found`
     : `neither a ${skill} Skill tool_use nor a red-before proof covering ` +
       `${them} was found in this session`;
-  // STE-614 NF-2 — the remedy hands back the EXACT form the door now accepts,
-  // repository and all. The `<paths>` placeholder stays literal: it is the one
-  // part the operator has to replace, and it is also what keeps the guard's own
-  // refusal record from satisfying the door it just refused — this claim names
-  // the right repository and covers no path at all (the STE-598 bound,
-  // re-pinned against the new text).
-  const proofForm =
-    target?.proof === undefined
-      ? `${RED_BEFORE_PROOF_MARKER} <paths>`
-      : `${RED_BEFORE_PROOF_MARKER} repo=${target.proof.targetRoot} <paths>`;
   emitNFR10(
     "Refusing",
     `no TDD evidence for ${subject}: ${doorOneState}.`,
     `run /${skill}; or, for an audit-driven fix with no FR, run those ` +
-      `tests against the pre-change bytes and record the red result in this ` +
-      `session as a line reading \`${proofForm}\` ` +
-      `naming every staged test path it covers.${remedyNote ? ` ${remedyNote}` : ""}` +
+      `tests against the pre-change bytes and ${lineRoute}` +
       chainedCallNote(payload.tool_input?.command),
     skill,
     hook,
