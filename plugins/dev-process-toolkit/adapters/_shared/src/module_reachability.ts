@@ -450,7 +450,8 @@ export const ORDERED_UNREACHABLE_PIN_LEDGER: readonly UnreachablePinMove[] = [
     value: 48,
     commit: "87502dcd",
     rationale:
-      "STE-979: `best_practices_fr.ts` (which has a front door) imports " +
+      "STE-979: the front doors `best_practices_departure.ts` and " +
+      "`best_practices_lens.ts` import `best_practices_fr.ts`, which imports " +
       "`resolve.ts`, so `resolve.ts` became reachable and the four ordered " +
       "references to it (`skills/implement/SKILL.md`, `skills/spec-write/SKILL.md`, " +
       "`skills/spec-archive/SKILL.md` and `docs/skill-anatomy.md`) stopped naming " +
