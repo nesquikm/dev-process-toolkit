@@ -447,6 +447,19 @@ export interface UnreachablePinMove {
  */
 export const ORDERED_UNREACHABLE_PIN_LEDGER: readonly UnreachablePinMove[] = [
   {
+    value: 48,
+    commit: "87502dcd",
+    rationale:
+      "STE-979: `best_practices_fr.ts` (which has a front door) imports " +
+      "`resolve.ts`, so `resolve.ts` became reachable and the four ordered " +
+      "references to it (`skills/implement/SKILL.md`, `skills/spec-write/SKILL.md`, " +
+      "`skills/spec-archive/SKILL.md` and `docs/skill-anatomy.md`) stopped naming " +
+      "a module nothing runnable reaches. Exactly those four left the set and " +
+      "none entered it. Measured by the awaited `runModuleReachabilityProbe` " +
+      "(52 -> 48, compared record by record with the tree before STE-979), not " +
+      "carried from the FR.",
+  },
+  {
     value: 52,
     commit: "65a23e7",
     rationale:

@@ -904,7 +904,8 @@ describe("AC-STE-558.7 — the pin moved at most once, and only downward", () =>
     // Amended by M_d1b4b7/STE-719: the 116 -> 115 lowering names STE-719.
     // Amended by AC-STE-756.10 (M_d1e7b1): the 115 -> 54 lowering names STE-756.
     // Amended by STE-906 (M_ef060c): the 54 -> 52 lowering names STE-906.
-    const LATER_MOVES = ["STE-602", "STE-603", "STE-605", "STE-612", "STE-677", "STE-706", "STE-717", "STE-719", "STE-756", "STE-906"]; // Amended by STE-906 (M_ef060c)
+    // Amended by STE-979 (M_be0bd0): the 52 -> 48 lowering names STE-979.
+    const LATER_MOVES = ["STE-602", "STE-603", "STE-605", "STE-612", "STE-677", "STE-706", "STE-717", "STE-719", "STE-756", "STE-906", "STE-979"]; // Amended by STE-979 (M_be0bd0)
     const laterEntries = ORDERED_UNREACHABLE_PIN_LEDGER.filter((m) =>
       LATER_MOVES.some((fr) => m.rationale.includes(fr)),
     ).length;

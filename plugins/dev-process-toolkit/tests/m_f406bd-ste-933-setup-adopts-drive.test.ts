@@ -249,7 +249,7 @@ describe("AC-STE-933.8 propose_verification command line", () => {
     expect(step).toMatch(re);
   });
 
-  test("module_reachability finds the module reachable and the ordered-unreachable count stays 52", async () => {
+  test("module_reachability finds the module reachable and the ordered-unreachable count is 48", async () => {
     const { runModuleReachabilityProbe } = await import(
       "../adapters/_shared/src/module_reachability"
     );
@@ -258,7 +258,7 @@ describe("AC-STE-933.8 propose_verification command line", () => {
       (r) => r.refClass === "ordered" && r.reachable === false && r.module.includes(MODULE_REL),
     );
     expect(offenders).toEqual([]);
-    expect(report.orderedUnreachable).toBe(52);
+    expect(report.orderedUnreachable).toBe(48); // Amended by STE-979 (M_be0bd0): pin 52 -> 48.
   });
 });
 
