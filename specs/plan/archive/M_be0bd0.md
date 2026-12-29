@@ -1,11 +1,12 @@
 ---
 milestone: M_be0bd0
-status: active
-archived_at: null
+status: archived
+archived_at: 2026-12-29T05:30:14Z
 kickoff_branch: null
 frozen_at: null
 migration: none
 codename: By the Book
+shipped_in: v3.23.0
 ---
 
 # Implementation Plan
@@ -41,31 +42,31 @@ codename: By the Book
 
 ### Tasks
 
-- [ ] The base: `best_practices_base.ts` with the trunk-ref order and the printed base line (STE-977)
+- [x] The base: `best_practices_base.ts` with the trunk-ref order and the printed base line (STE-977)
   verify: the five base cases of AC-STE-977.7 are green, and the unpushed-trunk test is red with today's `resolveTrunkSha`
-- [ ] Departures file and module: `ask`, `approve`, `list`, the quote rule, the receipt (STE-977)
+- [x] Departures file and module: `ask`, `approve`, `list`, the quote rule, the receipt (STE-977)
   verify: every refusal of AC-STE-977.4 to AC-STE-977.6 has a green accepting twin
-- [ ] Gate probe for the departures file, registered at every probe-count-pinned site, and the first part of `docs/best-practices-reference.md` (STE-977)
+- [x] Gate probe for the departures file, registered at every probe-count-pinned site, and the first part of `docs/best-practices-reference.md` (STE-977)
   verify: the probe is silent without a manifest and red on a malformed file; the mutations of AC-STE-977.12 are red
-- [ ] Lens module: `files`, `record`, `verdict`, `finish` (STE-978)
+- [x] Lens module: `files`, `record`, `verdict`, `finish` (STE-978)
   verify: the untracked-file and spec-is-no-defence tests are red before the change and green after
-- [ ] Comparison with the base for weakened documents and manifests, with the `confirmed` question (STE-978)
+- [x] Comparison with the base for weakened documents and manifests, with the `confirmed` question (STE-978)
   verify: the weakened-document test is red with today's `resolveTrunkSha`; one green case per way of AC-STE-978.7
-- [ ] `lensRequired` in the shared renderer, from both callers, and the /deliver sentence (STE-978)
+- [x] `lensRequired` in the shared renderer, from both callers, and the /deliver sentence (STE-978)
   verify: the same project state gives the same reason through both paths
-- [ ] The lens section of the /implement skill, with its line count unchanged (STE-978)
+- [x] The lens section of the /implement skill, with its line count unchanged (STE-978)
   verify: the pins of STE-978 § Amendments are green, and each negative control is red on the wrong text
-- [ ] Commit hook: refuse a recorded open finding (STE-978)
+- [x] Commit hook: refuse a recorded open finding (STE-978)
   verify: the shipped hook refuses an open finding and passes after its file is dropped
-- [ ] `design` verb, the /spec-write sentence and the reference steps (STE-979)
+- [x] `design` verb, the /spec-write sentence and the reference steps (STE-979)
   verify: a missing result and a row that does not count are refused; the pinned line count of the skill is unchanged
-- [ ] One exact `SPEC_PATTERNS` path for the departures file (STE-979)
+- [x] One exact `SPEC_PATTERNS` path for the departures file (STE-979)
   verify: a neighbouring file in `specs/` is not exempted
-- [ ] The `best_practices: on` line of the receipt call, and the line for a broken manifest (STE-980)
+- [x] The `best_practices: on` line of the receipt call, and the line for a broken manifest (STE-980)
   verify: the call's output is byte-identical without a manifest, and a broken file is named while the receipt is still written
-- [ ] `tdd_documents.ts prompt`, and the select step leaves the two child skills and two agents (STE-980)
+- [x] `tdd_documents.ts prompt`, and the select step leaves the two child skills and two agents (STE-980)
   verify: the prompt-block cases of AC-STE-980.2 are green, and the pins of STE-980 § Amendments are green with their negative controls
-- [ ] `tdd_documents.ts report` and the two report surfaces (STE-980)
+- [x] `tdd_documents.ts report` and the two report surfaces (STE-980)
   verify: the transcript fixtures are green, and the mutations of AC-STE-980.10 are red
-- [ ] One live /tdd run on a scratch project with a manifest (STE-980)
+- [x] One live /tdd run on a scratch project with a manifest (STE-980)
   verify: the report lines are in the PR text, without private names
