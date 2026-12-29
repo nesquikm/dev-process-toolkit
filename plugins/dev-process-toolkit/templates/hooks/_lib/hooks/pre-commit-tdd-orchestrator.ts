@@ -14,8 +14,8 @@
 //   - "no-fr"         → exit 0 (no FR-related paths; STE-290 didn't flag)
 //   - "stack-unknown" → exit 1 + an NFR-10 `Reminder:` on stderr (STE-548: no
 //                        stack marker resolved, so the guard could not look).
-//   - "tdd-required"  → require a `dev-process-toolkit:tdd` Skill tool_use in
-//                        the session transcript (exit 2 on miss).
+//   - "tdd-required"  → require a `dev-process-toolkit:tdd` run that a receipt
+//                        vouches for, or claim lines (exit 2 on miss).
 //
 // Spec-only carve-out fires iff the staged set is NON-EMPTY, EVERY path
 // matches one of the SPEC_PATTERNS (shared, archive_only_change.ts), AND NO path matches the
@@ -35,12 +35,12 @@
 import {
   emitNFR10,
   findRedBeforeProof,
-  findSkillToolUse,
   harnessAbsent,
   parseHookPayload,
   relayedAnnouncements,
   requireSkillToolUse,
   requireTddEvidence,
+  answerDoorOne,
   uncoveredByClaim,
   claimTextsForMarkers,
   RED_BEFORE_PROOF_MARKER,
@@ -568,7 +568,6 @@ if (import.meta.main) {
   // refuses a commit that the /tdd run or a red-before proof would let through.
   const doorRoot = checkoutRootOf(repoRoot) ?? repoRoot;
   const doorSessionRoot = payload.cwd ? checkoutRootOf(payload.cwd) : null;
-  const tddRan = findSkillToolUse("dev-process-toolkit:tdd", payload).found;
 
   // STE-942/943/944 — the test-change doors, graded ONCE, before the merge door,
   // so the merge door can count them among the doors that are already open: it
@@ -582,16 +581,36 @@ if (import.meta.main) {
     "; a test that strengthens unchanged code, " + doorLine(MUTATION_MARKER, "<paths> mutated=<source path>") + ".";
   // Read once and shared: the doors grade against it, and the evidence check
   // below uses it to keep a red-before line off a staged deletion even when a
-  // /tdd call in the session leaves the doors shut.
+  // /tdd run for this checkout leaves the doors shut.
   const stagedStatus = graded.length > 0 ? stagedStatusOf(entries, testNamePredicate(entry!.layout)) : null;
   const deletedGraded = graded.filter((p) => stagedStatus?.get(p) === "D");
-  const doors = graded.length > 0 && !tddRan
+  // STE-975 — /tdd counts only when a receipt vouches for this commit's
+  // checkout. Answered once: the line doors, the merge door and the evidence
+  // check below all read it. A run here that failed, is unfinished or was
+  // tampered with does not count, and keeps the lines and the merge door shut.
+  // This commit is PLACED by here, so it grades exactly `repoRoot`, with the
+  // session's own checkout counted as a peer. STE-614 AC.5 — an FE /tdd run is
+  // not evidence about a commit aimed at BE.
+  // STE-614 NF-2 — `proof` is door two's scope: a proof is a line an operator
+  // typed rather than a receipt a gate minted, so nothing else places it. Both
+  // roots are realpath'd through the lookup the receipt store keys on; a target
+  // git cannot place falls back to the resolved root, never `undefined`.
+  const tddTarget = {
+    ...gateEvidenceTarget("dev-process-toolkit:tdd", payload.session_id, {
+      roots: [repoRoot],
+      sessionRoot: doorSessionRoot,
+    }),
+    proof: { targetRoot: doorRoot, sessionRoot: doorSessionRoot, excludePaths: deletedGraded },
+  };
+  const tddAnswer = answerDoorOne("dev-process-toolkit:tdd", payload, tddTarget, graded);
+  const linesShut = !tddAnswer.linesOpen;
+  const doors = graded.length > 0 && !linesShut
     ? await gradeTestChangeDoors(payload, repoRoot, entry!, graded, { targetRoot: doorRoot, sessionRoot: doorSessionRoot }, stagedStatus)
     : null;
   const doorsCoverAll = doors !== null && doors.uncovered.length === 0 && doors.redOnDeleted.length === 0;
 
   const todaysDoorOpen = () =>
-    tddRan ||
+    linesShut ||
     findRedBeforeProof(payload, graded, { targetRoot: doorRoot, sessionRoot: doorSessionRoot, excludePaths: deletedGraded }).found ||
     doorsCoverAll;
   if (graded.length > 0 && payload.session_id && !todaysDoorOpen()) {
@@ -739,19 +758,6 @@ if (import.meta.main) {
   // STE-598 — EITHER door satisfies: the per-FR orchestrator's Skill tool_use,
   // or a red-before proof covering the very paths that raised the requirement.
   // `required` is that set, so a proof for some other file cannot open the door.
-  // STE-614 AC.5 — `repoRoot` is non-null by here (the null leg reminded and
-  // exited above), and it is the checkout the /tdd receipt has to name: an FE
-  // /tdd run is not evidence about a commit aimed at BE.
-  // STE-614 NF-2 — door two carries its own scope, because a proof is a line an
-  // operator typed rather than a receipt a gate minted: nothing else places it.
-  // Both roots are realpath'd through the SAME lookup the receipt store keys on
-  // (`checkoutRootOf`), so a checkout reached through a symlink is one checkout
-  // for the proof exactly as it is for the receipt. A target git cannot place
-  // falls back to the resolved root rather than becoming `undefined` — an
-  // absent scope would silently restore the session-wide reading this closes.
-  const proofRoot = checkoutRootOf(repoRoot) ?? repoRoot;
-  const sessionRoot = payload.cwd ? checkoutRootOf(payload.cwd) : null;
-
   // AC-STE-676.8 — squash, cherry-pick and revert get no waiver; say so, but
   // only while one is in progress, so an ordinary refusal stays byte-identical.
   const uncovered = await uncoveredOperation(repoRoot);
@@ -795,19 +801,9 @@ if (import.meta.main) {
     "pre-commit-tdd-orchestrator",
     payload,
     evidenceFor,
-    {
-      // Door one's repository leg: the same composer the sibling gate-check
-      // hook calls, so "which roots, and which vouching peers" is answered once
-      // for both gates. This commit is PLACED by here — the unresolved leg
-      // reminded and exited above — so it grades exactly `repoRoot`, with the
-      // session's own checkout counted as a peer.
-      ...gateEvidenceTarget("dev-process-toolkit:tdd", payload.session_id, {
-        roots: [repoRoot],
-        sessionRoot,
-      }),
-      proof: { targetRoot: proofRoot, sessionRoot, excludePaths: deletedGraded },
-    },
+    tddTarget,
     [remedyNote ?? "", doors !== null ? doorsNote : ""].filter((x) => x !== "").join(" ") || undefined,
+    tddAnswer,
   );
   if (!found && doors !== null && doors.refusals.length > 0) process.stderr.write(doors.refusals.join("\n") + "\n");
   // The evidence check runs git too.
