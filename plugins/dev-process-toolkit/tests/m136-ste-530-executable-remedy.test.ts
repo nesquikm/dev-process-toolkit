@@ -553,7 +553,11 @@ async function loadEvidenceWithVerdict(
       `export type { SkipVerdict } from ${JSON.stringify(SKIP_BASELINE_FILE)};\n`,
   );
   const file = join(dir, "deliver_stage_evidence.ts");
-  writeFileSync(file, step2);
+  // Every other `./` import points at the shipped module, as in `writeEvidenceCopy`.
+  const wired = step2.replace(/from "\.\/([A-Za-z0-9_.\-/]+)"/g, (whole, name: string) =>
+    name === "stub_skip_baseline" ? whole : `from ${JSON.stringify(join(SHARED_SRC, `${name}.ts`))}`,
+  );
+  writeFileSync(file, wired);
 
   return (await import(file)) as unknown as EvidenceModule;
 }

@@ -30,10 +30,13 @@ describe("AC-STE-977.9 a git that fails", () => {
     const root = branch(repo({ files: { ...BASE_FILES, [FILE_REL]: yamlOf([await row()]) } }));
     const shim = tempDir();
     const real = Bun.which("git")!;
+    const LENS = join(SRC, "best_practices_lens.ts");
     for (const [does, says] of [['echo "fatal: invented trouble" >&2; exit 128', "fatal: invented trouble"], ["kill -9 $$", "it was killed by signal SIGKILL"]] as const) {
       for (const [command, script, args] of [
         ["cat-file", CLI, ["list", root]],
         ["merge-base", CLI, ["list", root]],
+        ["merge-base", LENS, ["files", "--root", root]],
+        ["ls-files", LENS, ["files", "--root", root]],
       ] as const) {
         put(shim, "git", `#!/bin/sh\nfor a in "$@"; do [ "$a" = ${command} ] && { ${does}; }; done\nexec "${real}" "$@"\n`);
         chmodSync(join(shim, "git"), 0o755);
@@ -56,6 +59,7 @@ describe("AC-STE-977.9 a git that fails", () => {
     const consent = ["--document", "api-rules", "--quote", QUOTE, "--reason", "Old client.", "--glob", "src/**", "--fr", "ABC-12"];
     const COMMANDS: [string, string[]][] = [
       [CLI, ["list"]], [CLI, ["ask", ...consent]], [CLI, ["approve", ...consent]],
+      [join(SRC, "best_practices_lens.ts"), ["files"]], [join(SRC, "best_practices_lens.ts"), ["finish"]],
     ];
     for (const [does, says] of [['echo "fatal: invented trouble" >&2; exit 128', "fatal: invented trouble"], [null, "it could not be started ("]] as const) {
       put(shim, "git", `#!/bin/sh\nfor a in "$@"; do [ "$a" = rev-parse ] && { ${does}; }; done\nexec "${real}" "$@"\n`);
@@ -69,7 +73,7 @@ describe("AC-STE-977.9 a git that fails", () => {
       }
     }
     // With `--root` no project is looked for, and git is missing all the same.
-    for (const [script, args] of [[CLI, ["list", root]]] as const) {
+    for (const [script, args] of [[CLI, ["list", root]], [join(SRC, "best_practices_lens.ts"), ["files", "--root", root]]] as const) {
       const r = run(script, [...args], cwd, { PATH: tempDir() });
       expect([r.code, r.out, r.err.split("\n")[0]]).toEqual([1, "", expect.stringMatching(/^Refusing: git [a-z-]+ failed: it could not be started \(/)]);
       expect(r.err).not.toMatch(/^ +at /m);

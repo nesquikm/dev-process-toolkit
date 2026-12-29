@@ -22,6 +22,8 @@ import {
   type EvidenceSection,
   type StageEvidenceInput,
 } from "./deliver_stage_evidence";
+import { projectRootOf } from "./best_practices_base";
+import { lensRequired } from "./best_practices_lens";
 import { requiredEvidenceSectionsForProject } from "./evidence_required_sections";
 
 /** The step-14 section heading these rows live under. */
@@ -37,6 +39,8 @@ export interface ImplementReportEvidence {
   readonly counts: Readonly<Record<EvidenceSection, EvidenceCounts | null>>;
   /** One line per refusal ground; empty iff `ok`. */
   readonly reasons: readonly string[];
+  /** The renderer's notes; present only when there is one. */
+  readonly notes?: readonly string[];
 }
 
 /**
@@ -67,12 +71,17 @@ function resolveRequired(input: StageEvidenceInput): readonly EvidenceSection[] 
 export function renderImplementReportEvidence(
   input: StageEvidenceInput,
 ): ImplementReportEvidence {
-  const rendered = renderStageEvidence({ ...input, required: resolveRequired(input) });
+  // The fallback root serves the lens only: `input.projectRoot` stays as given.
+  const lensRoot = input.projectRoot ?? projectRootOf(process.cwd()); // mutation: lens-cwd
+  const lensOwed = lensRoot !== null && lensRequired(lensRoot); // mutation: lens-implement
+  const rendered = renderStageEvidence({ ...input, required: resolveRequired(input), lensRequired: lensOwed });
+  const noteLines = (rendered.notes ?? []).map((note) => `- ${note}`);
   return {
     ok: rendered.ok,
     rows: rendered.lines,
-    lines: [IMPLEMENT_EVIDENCE_HEADING, ...rendered.lines],
+    lines: [IMPLEMENT_EVIDENCE_HEADING, ...rendered.lines, ...noteLines],
     counts: rendered.counts,
     reasons: rendered.reasons,
+    ...(rendered.notes === undefined ? {} : { notes: rendered.notes }),
   };
 }

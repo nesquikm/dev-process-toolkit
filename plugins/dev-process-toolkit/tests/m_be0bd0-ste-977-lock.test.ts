@@ -5,13 +5,14 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 
 import {
-  answered, BASE_FILES, cleanup, consent, DEPARTURE_CLI, FILE_REL, git, mutatedSrc, put, questionOf,
-  QUOTE, REASON, repo, run, SRC, tempDir, transcriptOf, assign as setTo, loadDeparture, type Values,
+  answered, BASE_FILES, cleanup, consent, DEPARTURE_CLI, FILE_REL, finding, git, lensRepo, mutatedSrc, put, questionOf,
+  QUOTE, REASON, recorded, repo, run, SRC, tempDir, transcriptOf, assign as setTo, loadDeparture, V, APP, type Values,
 } from "./_m_be0bd0_fixture";
 
 cleanup();
 const T = 240_000;
 const ROUNDS = 20;
+const LENS = join(SRC, "best_practices_lens.ts");
 const LOCK = ".dpt/ledger/best-practices-departures.lock";
 
 type Result = { code: number | null; out: string; err: string };
@@ -50,6 +51,24 @@ describe("AC-STE-977.7 two commands at once", () => {
     expect(readdirSync(join(root, "specs")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
     expect(existsSync(join(root, LOCK))).toBe(false);
     expect(git(root, "status", "--porcelain", "--untracked-files=all")).toBe(`?? ${FILE_REL}`);
+  }, T);
+
+  test("AC-STE-978.4: two verdicts are both stored", async () => {
+    const root = lensRepo();
+    const ids = recorded(root, [finding(), finding({ what: "a second one" })]);
+    const record = join(root, ".dpt/ledger/best-practices-lens");
+    const words = () => {
+      const file = readdirSync(record).find((name) => name.endsWith(".json"))!;
+      return JSON.parse(readFileSync(join(record, file), "utf8")).running.findings.map((f: any) => f.verdict?.word ?? f.verdict ?? null);
+    };
+    put(root, APP, V(3));
+    for (let i = 0; i < ROUNDS; i++) {
+      const word = i % 2 === 0 ? "fixed" : "open";
+      const both = await Promise.all(ids.map((id) => start(root, [LENS, "verdict", id, word, "--root", root])));
+      expect(both.map((r) => [r.code, r.err])).toEqual([[0, ""], [0, ""]]);
+      expect(new Set(words().map((w: unknown) => JSON.stringify(w))).size).toBe(1);
+    }
+    expect(readdirSync(record)).toHaveLength(1);
   }, T);
 });
 
@@ -127,6 +146,15 @@ describe("AC-STE-977.7 the lock", () => {
     expect(consent("approve", root, {}, records, src).code).toBe(0);
     expect(git(root, "status", "--porcelain", "--untracked-files=all")).toBe(`?? ${FILE_REL}`);
     expect(readdirSync(join(root, ".dpt/ledger")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  }, T);
+
+  test("the lens refuses the same way", () => {
+    const root = lensRepo();
+    const [id] = recorded(root);
+    const dir = join(root, ".dpt/ledger/best-practices-lens");
+    put(dir, `${readdirSync(dir)[0]}.lock`, `${process.pid} held\n`);
+    const r = run(LENS, ["verdict", id!, "open", "--root", root], root);
+    expect([r.code, r.err]).toEqual([1, expect.stringMatching(/^Refusing: the lock `[^`]+` was held for 5 seconds by process \d+, so no verdict is stored\.\n/)]);
   }, T);
 
   test("a refusal inside the lock lets go of it", () => {

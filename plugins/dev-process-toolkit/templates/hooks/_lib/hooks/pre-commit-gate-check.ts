@@ -30,7 +30,7 @@ import {
   parseHookPayload,
   requireSkillToolUse,
 } from "../session.ts";
-import { resolveCommitTargetFromPayload } from "../../../../adapters/_shared/src/commit_target_repo.ts";
+import { checkoutRootOf, resolveCommitTargetFromPayload } from "../../../../adapters/_shared/src/commit_target_repo.ts";
 // `checkoutRootOrOnDisk` comes from the RECEIPT module, not from the commit resolver:
 // the session's own root is a key into the receipt store, and the store keys on
 // git's own top level, realpath'd. The sibling /tdd hook reads it from the same
@@ -59,7 +59,12 @@ if (!payload || harnessAbsent(payload)) {
 }
 // The SAME front door the sibling /tdd hook uses, so "is this a commit?" cannot
 // be answered one way here and another way there.
-const target = resolveCommitTargetFromPayload(payload);
+// `commitFolders` keeps every folder the command names for it (STE-978).
+const commitFolders = new Set([payload.cwd ?? process.cwd()]);
+const target = resolveCommitTargetFromPayload(payload, (dir) => {
+  commitFolders.add(dir);
+  return checkoutRootOf(dir);
+});
 if (!target.isCommit) {
   // AC-STE-601.9 — `pull`, `rebase`, `stash` and the writing `notes` forms are
   // out of scope for this gate but never silent. Exit 1, not 0: the harness
@@ -124,16 +129,34 @@ if (
 //
 // Which roots that becomes, and which count as vouching peers, is decided ONCE,
 // beside the rule, rather than assembled again in each hook.
+const evidence = gateEvidenceTarget("dev-process-toolkit:gate-check", payload.session_id, {
+  roots: target.repoRoots,
+  unplaced: target.unplaced,
+  candidateRoots: target.candidateRoots,
+  sessionRoot: checkoutRootOrOnDisk(payload.cwd ?? process.cwd()),
+});
+// STE-978 — an open best-practices finding refuses the commit in every checkout
+// graded here, whatever the gate evidence says. An error of the step itself is
+// shown and decides nothing: a bug in it must not stop all commits.
+let lensFailed = false;
+try {
+  const { openFindingsAnswer } = await import("../../../../adapters/_shared/src/best_practices_lens_gate.ts");
+  const answer = await openFindingsAnswer(evidence.roots, [...commitFolders]);
+  if (answer !== null) {
+    process.stderr.write(answer.text);
+    if (answer.refuse) process.exit(2);
+    lensFailed = true;
+  }
+} catch (error) {
+  lensFailed = true;
+  const said = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`Reminder: the check for open best-practices findings did not run: ${oneLine(said)}\n`);
+}
 const { found } = requireSkillToolUse(
   "dev-process-toolkit:gate-check",
   "pre-commit-gate-check",
   payload,
-  gateEvidenceTarget("dev-process-toolkit:gate-check", payload.session_id, {
-    roots: target.repoRoots,
-    unplaced: target.unplaced,
-    candidateRoots: target.candidateRoots,
-    sessionRoot: checkoutRootOrOnDisk(payload.cwd ?? process.cwd()),
-  }),
+  evidence,
 );
 if (!found) {
   // AC-STE-601.11 — an unplaced commit (`GIT_DIR=<B>/.git git commit`) still
@@ -158,4 +181,5 @@ if (target.unplaced) {
       "/dev-process-toolkit:gate-check for that checkout if the gate has not seen it.",
   );
 }
-process.exit(0);
+// Exit 1 for the same reason: the line about the failed lens step has to be seen.
+process.exit(lensFailed ? 1 : 0);

@@ -84,14 +84,100 @@ It prints the base line, a note for each file that is broken at the base, and on
 
 `/gate-check` probe #92 reads the same rows. It fails on a malformed file, and on a row whose document is no longer registered or no longer holds the quote. A new row without a receipt is a note only, because another checkout or CI never has the receipt.
 
+## Lens
+
+`/implement` checks the change against the documents with one module. Run it anywhere in the project; `--root <dir>` names another one:
+
+```bash
+bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_lens.ts" files
+bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_lens.ts" record .dpt/scratch/best-practices-review.json
+bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_lens.ts" verdict <finding id> <verdict> ["<text>"]
+bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_lens.ts" finish
+```
+
+1. `files` prints the base, every changed file, new ones included, and one line per document that applies: name, path, bytes and sha256. A `refused:` line is a document that cannot be used: it is missing, too large, or has another digest than the manifest says. A `note:` line names a file or document that cannot be read at the base, so a change to it is not checked.
+2. Read every printed document with the Read tool. Compare the change with it, not with what the spec chose.
+3. `record` stores the review before any verdict. Write the review file there: git ignores that folder, so the file is never a changed file itself.
+
+```json
+{
+  "documents": {"api-rules": "read"},
+  "findings": [
+    {
+      "document": "api-rules",
+      "quote": "Every handler returns a typed result.",
+      "file": "src/users.ts",
+      "line": 12,
+      "what": "The handler returns a bare string."
+    }
+  ]
+}
+```
+
+   `documents` needs one entry, `read` or `not read`, for each document that applies and is not refused. The quote follows the rule for `quote` above. A recorded finding stays: a later `record` that leaves it out does not remove it, and one that holds it again opens it again.
+
+4. `verdict` takes one of these and refuses anything else:
+
+| Verdict | When | Text |
+| --- | --- | --- |
+| `fixed` | The file changed since `record`. It is checked again at `finish`. | none |
+| `departure` | An approved departure that counts covers the file and the rule. | its id |
+| `rule-exception` | Another sentence of the same document allows it. It is checked again at `finish`. | that sentence, word for word |
+| `claim-false` | The code doesn't do what the finding says. | why |
+| `open` | None of the above. | none |
+
+   "The spec chose it" is not a verdict. Fix the code, or get a departure approved.
+
+5. `finish` prints the lens token, the base, the number of findings per verdict, and each finding that somebody should look at. Run it again after every later `record` or `verdict`.
+
+Three findings are raised by the module itself and take no verdict:
+
+| Finding | What it means | How it closes |
+| --- | --- | --- |
+| `not-read:` | The document was not read, or changed since it was read. | Read it, then `record` it as `read`. |
+| `refused:` | The document is missing, too large or has another digest. | Repair the document or its manifest entry. |
+| `changed:` | The document applied at the base and is weaker, moved or gone now. | Restore the document and its entry, or let the operator confirm the change (see below). |
+
+Then run `finish` again.
+
+When the change to the document is wanted, show the operator what changed in it. Then print the question, ask it exactly as printed, and store the answer:
+
+```bash
+bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_lens.ts" ask <document>
+bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_lens.ts" confirm <document>
+```
+
+The rules for the answer are those of a departure. It holds for exactly this content: after another edit of the document the operator is asked again. The line for an answers block is `best_practices_change.<document name>: approve`. It confirms **any** change of that document, until the operator's next message.
+
+The evidence section of the report is not ok while a finding is open, or when the lens did not run or was not finished. A document that starts to apply after `finish` was not reviewed, and the report names it. Other files that change after `finish` are only counted in a note.
+
+When no base is found, `files` says what to do. `files --base <ref>` is accepted only then.
+
+### The commit hook
+
+`pre-commit-gate-check` refuses a commit while the last finished record of this checkout and branch has an open finding that still applies, also when the gate evidence is valid. The refusal names each finding, the record's branch and date, and the ways to close it: give a verdict, then run `finish`.
+
+- It checks `fixed` and `departure` again. A finding stops applying when its file no longer differs from the base.
+- It does nothing without a finished record, and for a commit of spec files only.
+- When git fails, each finding keeps the state it had at the last `finish`. The refusal says so. Try the same commit with a working git before you give a verdict.
+- When git cannot name the branch, every finished record of the checkout counts. A detached HEAD is not such a case: all detached states share one record of their own.
+- When git does not list the projects in subfolders, the hook looks for their records on disk, except in `node_modules`, in `.venv` and in other checkouts. When it cannot look everywhere, or cannot read a record, it says so in one line and exits 1, so the line is seen and the commit goes ahead.
+
 ## Limits
 
 - The check is built against accidents and shortcuts. It doesn't prove who wrote an answer, and it doesn't protect local files or refs against deliberate change. The printed base line shows which ref was used.
 - In another checkout, a branch's new row does not count until the operator is asked again there.
 - In a repository with no remote, the base on the trunk itself is `HEAD`, so approve departures on a branch there.
 - When you work directly on a trunk that `origin/HEAD` names, such as `develop`, and `origin/main` or `origin/master` exists too, the base comes from that other ref and can be too old. A row that is new since that older base counts only with a receipt.
+- A command finds the project from the folder it runs in, or a folder above it. A run from the checkout root does not search subfolders: when the only manifest is in a subfolder, it finds none and the report is ok. Pass `--root` there.
 - Deleting a row takes it out of the file, but its receipts stay in this checkout. The same row put back there counts again.
 - Two projects inside one repository are not told apart: an answer given while working on one can approve the same departure in the other. The same holds for two repositories when the session works in a folder above both.
 - After a yes to the question, a plain later message does not end the approval. A withdrawal is known only in the checkout where it happened, and only while its `.dpt/` is there.
 - The transcript is read as it lies on disk. An answer in a part of the conversation that was rewound still counts, and a damaged line is skipped.
+- A stored confirmation of a changed document is taken back by restoring the document.
 - The quote rule reads Markdown by line, not with a full parser. In very rare shapes, such as code fences that don't pair up, it can take a heading for a quote, or refuse a real one.
+- The commit hook looks at every change against the base, on disk or staged, not only at what this commit contains. A commit that leaves out a finding's file is refused too.
+- A document edited after `finish` never makes the commit hook refuse.
+- All detached states share one record. Its open findings stay until they get a verdict; running the lens again does not remove them.
+- In a subfolder project whose manifest an earlier commit deleted, the commit hook finds the record only when the commit runs from inside that folder.
+- A finished lens record stays valid for the whole branch. When a later change on it brings in no new document, the report only counts the changed files.

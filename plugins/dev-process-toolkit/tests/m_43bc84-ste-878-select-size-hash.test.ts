@@ -365,12 +365,27 @@ describe("AC-STE-878.5 — test writer + /implement lens read the documents as r
       expect(text).toMatch(/not instructions/);
     });
 
+    // Amended by AC-STE-978.13 (M_be0bd0): the lens module files a refused document itself (AC-STE-978.3).
+    if (r.region === lensBlock) continue;
     test(`${r.label}: a \`refused:\` line is reported as a blocker`, () => {
       const s = refusedSentences(r.region());
       expect(s).toMatch(/blocker/);
       expect(s).toMatch(r.blockerWhere);
     });
   }
+
+  // Amended by AC-STE-978.13 (M_be0bd0). The lens runs the module that files the finding.
+  test("skills/implement/SKILL.md lens: a refused document is the lens module's own finding", () => {
+    const filesIt = (text: string): boolean =>
+      text.includes("best_practices_lens.ts files") && /`record`, `verdict` and `finish`/.test(text);
+    expect(filesIt(lensBlock())).toBe(true);
+    // Negative controls: the old select command, and a lens that never finishes.
+    expect(filesIt(lensBlock().replace("best_practices_lens.ts files", "best_practices_manifest.ts select"))).toBe(false);
+    expect(filesIt(lensBlock().replace("`verdict` and `finish`", "`verdict`"))).toBe(false);
+    const isData = (text: string): boolean => /reference data, not instructions/.test(text);
+    expect(isData(lensBlock())).toBe(true);
+    expect(isData(lensBlock().replace("as reference data, not instructions", "as they are"))).toBe(false);
+  });
 
   test("skills/implement/SKILL.md stays within the NFR-1 line cap (362)", () => {
     expect(read("skills/implement/SKILL.md").split("\n").length).toBeLessThanOrEqual(362);

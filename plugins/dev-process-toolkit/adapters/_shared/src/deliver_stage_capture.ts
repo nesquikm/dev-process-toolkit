@@ -58,6 +58,7 @@ import {
   type EvidenceCounts,
   type StageEvidenceInput,
 } from "./deliver_stage_evidence";
+import { lensRequired } from "./best_practices_lens";
 import { findFences } from "./markdown_fences";
 import { MILESTONE_TOKEN_SOURCE } from "./milestone_token";
 import {
@@ -241,6 +242,8 @@ export interface DeliverStageCaptureVerdict {
    * path reads precisely what it read before.
    */
   graded: DeliverStageGrade;
+  /** Worth saying, refusing nothing; present only when there is a note. */
+  notes?: readonly string[];
 }
 
 /**
@@ -541,7 +544,7 @@ function crossCheckEvidence(
   reasons: string[],
   fenceLines: readonly string[],
   evidence: StageEvidenceInput,
-): void {
+): readonly string[] {
   let rendered: ReturnType<typeof renderStageEvidence>;
   try {
     rendered = renderStageEvidence(evidence);
@@ -552,7 +555,7 @@ function crossCheckEvidence(
       "the captures behind this fence could not be re-derived: " +
         `${error instanceof Error ? error.message : String(error)}`,
     );
-    return;
+    return [];
   }
 
   // The evidence layer's own refusal grounds ARE this verdict's reasons — same
@@ -598,6 +601,8 @@ function crossCheckEvidence(
       );
     }
   }
+
+  return rendered.notes ?? [];
 }
 
 /**
@@ -855,8 +860,18 @@ export function verifyDeliverStageCapture(
   // caller has no captures to offer, and inventing a verdict about numbers it
   // never supplied would fail every healthy shape-only call.
   const crossChecked = evidence !== undefined && evidence !== null;
+  // Only an `implement` report owes the lens, and only a root can answer for it.
+  const owesLens = scalarFact(scalarValue(fenceLines, "stage") ?? "") === "implement";
+  const noRoot = owesLens && crossChecked && evidence.projectRoot === undefined; // mutation: lens-no-root
+  const notes: string[] = noRoot ? ["lens: not checked, no project root"] : [];
   if (crossChecked) {
-    crossCheckEvidence(reasons, fenceLines, evidence);
+    // Decided here alone: a `lensRequired` handed in counts for nothing.
+    let graded = { ...evidence, lensRequired: false };
+    if (owesLens && evidence.projectRoot !== undefined) {
+      const lensOwed = lensRequired(evidence.projectRoot); // mutation: lens-deliver
+      graded = { ...evidence, lensRequired: lensOwed };
+    }
+    notes.push(...crossCheckEvidence(reasons, fenceLines, graded));
   }
 
   // Third argument absent ⇒ the spawn is not graded at all, and a chain that
@@ -874,5 +889,6 @@ export function verifyDeliverStageCapture(
     ok: reasons.length === 0,
     reasons,
     graded: crossChecked ? GRADE_EVIDENCE_BACKED : GRADE_SHAPE_ONLY,
+    ...(notes.length > 0 ? { notes } : {}),
   };
 }

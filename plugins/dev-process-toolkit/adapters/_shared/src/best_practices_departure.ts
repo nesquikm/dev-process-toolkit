@@ -467,6 +467,11 @@ class Refusal extends Error {
   }
 }
 
+/** True when the row's globs cover the file. The lens asks the same. */
+export function departureCovers(row: DepartureRow, file: string): boolean {
+  return row.files.some((glob) => globToRegExp(glob).test(file));
+}
+
 /** The FR that `--fr` names, as its file is named. Refused when there is none. */
 function frOf(root: string, typed: string, mode: string): string {
   if (!FR_ID.test(typed)) throw new Refusal(`${JSON.stringify(typed)} is not an FR id.`, "pass the FR's id to `--fr`.", mode);
