@@ -3130,7 +3130,19 @@ async function reviewFindingsSwitchOn(root: string): Promise<boolean> {
   }
 }
 
-/** The receipt order every gate skill names: one announcement, then `outcome: on` when keyed, then `review_findings: on`. */
+/** For /tdd: whether the manifest has documents for the forks (STE-980). A dynamic import, like the switches above; nothing without a manifest. */
+async function printBestPracticesLine(root: string): Promise<void> {
+  try {
+    const { readManifest } = await import("./best_practices_manifest");
+    const on = readManifest(join(root, "specs")).best_practices.length > 0; // mutation: switch-empty
+    if (on) console.log("best_practices: on");
+  } catch {
+    const line = "best_practices: specs/best-practices.yaml is broken, no documents were given to the forks"; // mutation: switch-broken
+    if (line) console.log(line);
+  }
+}
+
+/** The receipt order every gate skill names: one announcement, then `outcome: on` when keyed, then `review_findings: on`; for /tdd last the best-practices line. */
 async function runReceiptFrontDoor(argv: readonly string[]): Promise<void> {
   const [skill, target] = argv;
   try {
@@ -3149,6 +3161,7 @@ async function runReceiptFrontDoor(argv: readonly string[]): Promise<void> {
     // runs only behind it; a load or read error reads as off.
     const root = checkoutRootOf(target);
     if (root !== null && (await reviewFindingsSwitchOn(root))) console.log("review_findings: on");
+    if (skill === "tdd" && root !== null) await printBestPracticesLine(root);
   } catch (error) {
     // stderr, never stdout — the fail-closed invariant in this file's header.
     console.error(error instanceof Error ? error.message : String(error));

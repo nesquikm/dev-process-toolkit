@@ -545,7 +545,7 @@ export type SelectedDocument =
   | { entry: BestPracticesEntry; bytes: number; sha256: string }
   | { entry: BestPracticesEntry; refused: string };
 
-function readDocument(entry: BestPracticesEntry, repoRoot: string): SelectedDocument {
+export function readDocument(entry: BestPracticesEntry, repoRoot: string): SelectedDocument {
   const docAbs = join(repoRoot, entry.path);
   // AC-STE-878.4: a missing document is a per-entry refusal, never exit 2.
   // A directory is no document either: it refuses the same way.

@@ -125,6 +125,37 @@ It prints the base line, a note for each file that is broken at the base, and on
 
 **When nobody can be asked** and there is no answers line, the design follows the document. A general answer, such as "follow the repository's conventions", approves nothing. Only when following the document makes a requested criterion impossible, stop with `RequiresInputRefusedError`, and name the document and the criterion.
 
+## What the /tdd forks read
+
+`/tdd` finds the documents once and names them in the prompt of each writing fork; the forks don't search for them. It does so only when the receipt call at its start printed `best_practices: on`.
+
+```bash
+bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/tdd_documents.ts" prompt --file <test file>
+```
+
+This prints one block per writing fork, for `tdd-write-test`, `tdd-implement` and `tdd-refactor`:
+
+- The test-writer reads every document.
+- The other two read the documents whose scope matches the named files. A document for other files is named with its globs, to be read before such a file is written. Documents without a scope are listed with their topics, to be read when they apply.
+- A document that cannot be used is a blocker, which the fork reports in `notes`.
+
+At the end of the run, `report` looks into the transcripts of the forks since the last `prompt` call. It judges a fork by what its block said: a document applies when the block said plain `read`, or when the fork itself changed a file in the scope. When the transcript doesn't show the block, the fork is `not verified`. The block's title may be left out of the prompt. A fork whose prompt changed the lines of its block is `not verified`; one whose prompt names none of the documents, not even by a file name, a folder or a manifest name, has its own line and count, and a pure format retry is left out.
+
+```bash
+bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/tdd_documents.ts" report
+```
+
+It prints one line per writing fork, and then how many forks have documents not opened:
+
+| Word | Meaning |
+|---|---|
+| `opened` | A Read call or a shell command that prints the file succeeded. `read in part` and `opened by shell, may be partial` say when it may not have been the whole document. |
+| `not opened` | The document applies to the fork, and nothing in the transcript names it. |
+| `its prompt did not name the documents` | `/tdd` forgot the block. The fork is not blamed, so this is not `not opened`. |
+| `not verified` | There is some sign of the document, or the transcript cannot be used. It does not mean opened. |
+
+The report never stops a run, and opened does not mean followed: the lens judges the code.
+
 ## Lens
 
 `/implement` checks the change against the documents with one module. Run it anywhere in the project; `--root <dir>` names another one:

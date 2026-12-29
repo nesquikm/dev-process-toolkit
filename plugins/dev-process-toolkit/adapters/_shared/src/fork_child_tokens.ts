@@ -36,15 +36,15 @@ export function jsonLines(file: string): Record<string, unknown>[] {
   return out;
 }
 
-/** The parent's `status: "forked"` Skill results, in order: agent id + the result line's timestamp. */
-function forkedAgents(transcriptPath: string): { id: string; ts: unknown }[] {
-  const out: { id: string; ts: unknown }[] = [];
-  for (const line of jsonLines(transcriptPath)) {
+/** The parent's `status: "forked"` Skill results, in order: agent id, the result line and its timestamp. */
+export function forkedAgents(lines: Record<string, unknown>[]): { id: string; ts: unknown; line: Record<string, unknown> }[] {
+  const out: { id: string; ts: unknown; line: Record<string, unknown> }[] = [];
+  for (const line of lines) {
     const result = line.toolUseResult;
     if (typeof result !== "object" || result === null) continue;
     const { status, agentId } = result as Record<string, unknown>;
     if (status !== "forked" || typeof agentId !== "string" || !AGENT_ID.test(agentId)) continue;
-    if (!out.some((a) => a.id === agentId)) out.push({ id: agentId, ts: line.timestamp });
+    if (!out.some((a) => a.id === agentId)) out.push({ id: agentId, ts: line.timestamp, line });
   }
   return out;
 }
@@ -100,7 +100,7 @@ export function forkChildRows(transcriptPath: string, sessionId: string, attribu
   // One row per (skill, model, FR) across every child of the session (AC-STE-812.2), so
   // two children of one skill run for one FR fold together, as the ledger's carry expects.
   const folded = new Map<string, TokenLedgerRow>();
-  for (const { id, ts } of forkedAgents(transcriptPath)) {
+  for (const { id, ts } of forkedAgents(jsonLines(transcriptPath))) {
     try {
       const skill = markerSkill(join(subagents, `agent-${id}.forked-skill.json`));
       const child = join(subagents, `agent-${id}.jsonl`);

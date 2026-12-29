@@ -356,6 +356,9 @@ describe("AC-STE-717.13 hooks.json and modelled tool calls", () => {
     { module: "gate_reuse.ts", verb: "run", condition: "reuse: on" },
     // Amended by AC-STE-774.4 (M_4daa6e): the review-findings record call is guarded by review_findings: on.
     { module: "review_findings_receipt.ts", verb: "record", condition: "review_findings: on" },
+    // Amended by STE-980 (M_be0bd0): the two calls about the best-practices documents are guarded by best_practices: on.
+    { module: "tdd_documents.ts", verb: "prompt", condition: "best_practices: on" },
+    { module: "tdd_documents.ts", verb: "report", condition: "best_practices: on" },
   ];
   const SWITCH_LINE_RE = /`([a-z_]+: on)`/g;
   const BUN_RUN_RE = /bun run\s+"?([^\s"`]+?\.ts)"?(?:[ \t]+([a-z][a-z0-9-]*)(?=[\s"`]|$))?/gm;

@@ -47,6 +47,11 @@
 // decided by the release orchestrator, 2026-12-26. A test shows the file with exactly that sentence taken out has the
 // prior digest, so nothing else changed. Negative control: the prior pin must now reject the file (test "the prior pin
 // of AC-STE-953.12 no longer matches"); every other control is unchanged.
+//
+// Amended by AC-STE-738.3's amendment in STE-980 (M_be0bd0): the pin moves once more, to the digest after its
+// texts on the best-practices documents. A test shows the file with exactly those taken out has the prior
+// digest, so nothing else changed. Negative control: the prior pin must now reject the file (test "the prior pin
+// before STE-980 no longer matches"); every other control is unchanged.
 
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -121,7 +126,10 @@ const TDD_REBASE = {
   // Amended by AC-STE-972.5 (M_498ac7): re-based to the digest after one sentence appended to each of the
   // (A) false-RED and provided-tests-pass bullets of § Failure modes.
   // Prior pin (AC-STE-953.12): 549611cddecf5d2eea749d0441685f6ad3979ddbfc1151070266e47643d91114.
-  sha256: "3a408107b3eac9b72f7c06fe0729a88829497d7b94fefbcebe23c84647dadc1d",
+  // Amended by STE-980 (M_be0bd0): re-based to the digest after its texts (the prompt blocks in § 1, the lines of
+  // the success report, and a few words where a fork is dispatched or retried).
+  // Prior pin (AC-STE-972.5): 3a408107b3eac9b72f7c06fe0729a88829497d7b94fefbcebe23c84647dadc1d.
+  sha256: "a6ad86786d6efef0075338ab5cc0a4fbedb8dfbd47b4716a83aa58d13a84c498",
 } as const;
 
 /** AC-STE-953.10's one sentence, appended to the paragraph that ends "that check is unverified too.". */
@@ -133,6 +141,26 @@ const TDD_PRIOR_PIN_STE953 = "4f4704672929e7b2d92b04d852164c25d8bc31b11576ebeb4b
 const TDD_STE972_SENTENCE = " A re-run halts again, since /tdd has no path for an FR the code already satisfies.";
 const TDD_STE972_SENTENCE_A = " If the code already does what the FR asks, a re-run halts again, since /tdd has no path for that.";
 const TDD_PRIOR_PIN_STE972 = "549611cddecf5d2eea749d0441685f6ad3979ddbfc1151070266e47643d91114";
+
+/** STE-980's texts, each after the words that stand before it: two paragraphs, and a few words where a fork is dispatched or retried. */
+const TDD_STE980_TEXTS: [string, string][] = [
+  ["", "\nOnly if the receipt call also printed `best_practices: on`, print the best-practices blocks of the writing forks once, before the first fork is dispatched, with `bun run \"${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/tdd_documents.ts\" prompt --root \"<that checkout root>\" --file <path>`, one `--file` per test file known by then, or none. Put each block unchanged into every prompt of the fork it names, a retry's too. A pure format retry (\"re-emit your last message\") doesn't need it, and the audit fork gets none. Details: `docs/best-practices-reference.md` § What the /tdd forks read."],
+  ["", "Only if the § 1 receipt call also printed `best_practices: on`, run `bun run \"${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/tdd_documents.ts\" report --root \"<that checkout root>\"`, and put the lines it prints, unchanged, under the heading **Best-practices documents**. `not verified` is never told as opened. When the receipt call said instead that the manifest is broken, repeat that line there. These lines halt and fail nothing; `/implement` states in its step-14 closing summary how many forks have documents not opened.\n\n"],
+  ["test command (the failing-test command target)", ", and its § 1 best-practices block when there is one"],
+  ["that AC's text + the failing-test command target", ", and its § 1 best-practices block when there is one"],
+  ["Also pass the refactorer ", "its § 1 best-practices block when there is one, "],
+  ["injects only raw failing-test output**", ", below the fork's § 1 best-practices block when there is one (it is no analysis)"],
+  ["retry prompt injects only raw failing-test output", ", below the § 1 block"],
+];
+const TDD_PRIOR_PIN_STE980 = "3a408107b3eac9b72f7c06fe0729a88829497d7b94fefbcebe23c84647dadc1d";
+/** The file before STE-980; each text must be there exactly once. */
+function beforeSte980(text: string): string {
+  return TDD_STE980_TEXTS.reduce((rest, [before, own]) => {
+    const parts = rest.split(before + own);
+    if (parts.length !== 2) throw new Error(`an STE-980 text is there ${parts.length - 1} times, not once`);
+    return parts.join(before);
+  }, text);
+}
 
 /** The guard after the re-base: drift is any byte that moves the digest. */
 function driftFromRebase(text: string): string[] {
@@ -310,7 +338,7 @@ describe("AC-STE-738.3 amends AC-STE-715.18 — skills/tdd/SKILL.md is re-based 
   test("skills/tdd/SKILL.md with the AC-STE-953.10 sentence taken out has the prior digest (AC-STE-953.12)", () => {
     // Amended by AC-STE-972.5 (M_498ac7): AC-STE-972.5's two sentences are taken out first, so this
     // control still measures AC-STE-953.10's sentence alone.
-    const base = now("tdd").split(TDD_STE774_SENTENCE).join("").split(TDD_STE972_SENTENCE).join("").split(TDD_STE972_SENTENCE_A).join("");
+    const base = beforeSte980(now("tdd")).split(TDD_STE774_SENTENCE).join("").split(TDD_STE972_SENTENCE).join("").split(TDD_STE972_SENTENCE_A).join(""); // STE-980 taken out first
     expect(base.split(TDD_STE953_SENTENCE).length - 1).toBe(1);
     expect(sha(base.split(TDD_STE953_SENTENCE).join(""))).toBe(TDD_PRIOR_PIN_STE953);
   });
@@ -323,7 +351,7 @@ describe("AC-STE-738.3 amends AC-STE-715.18 — skills/tdd/SKILL.md is re-based 
 
   // Amended by AC-STE-972.5 (M_498ac7). Kills: a re-base that changes more than AC-STE-972.5's two sentences.
   test("skills/tdd/SKILL.md with the AC-STE-972.5 sentences taken out has the prior digest (AC-STE-972.5)", () => {
-    const base = now("tdd").split(TDD_STE774_SENTENCE).join("");
+    const base = beforeSte980(now("tdd")).split(TDD_STE774_SENTENCE).join(""); // STE-980 taken out first
     expect(base.split(TDD_STE972_SENTENCE).length - 1).toBe(1);
     expect(base.split(TDD_STE972_SENTENCE_A).length - 1).toBe(1);
     expect(sha(base.split(TDD_STE972_SENTENCE).join("").split(TDD_STE972_SENTENCE_A).join(""))).toBe(TDD_PRIOR_PIN_STE972);
@@ -333,6 +361,17 @@ describe("AC-STE-738.3 amends AC-STE-715.18 — skills/tdd/SKILL.md is re-based 
   test("the prior pin of AC-STE-972.5 no longer matches", () => {
     expect(TDD_REBASE.sha256).not.toBe(TDD_PRIOR_PIN_STE972);
     expect(sha(now("tdd").split(TDD_STE774_SENTENCE).join(""))).not.toBe(TDD_PRIOR_PIN_STE972);
+  });
+
+  // Amended by STE-980 (M_be0bd0). Kills: a re-base that changes more than STE-980's texts.
+  test("skills/tdd/SKILL.md with the STE-980 texts taken out has the prior digest", () => {
+    expect(sha(beforeSte980(now("tdd")).split(TDD_STE774_SENTENCE).join(""))).toBe(TDD_PRIOR_PIN_STE980);
+  });
+
+  // Amended by STE-980 (M_be0bd0). Kills: a re-base that leaves the prior pin in place.
+  test("the prior pin before STE-980 no longer matches", () => {
+    expect(TDD_REBASE.sha256).not.toBe(TDD_PRIOR_PIN_STE980);
+    expect(sha(now("tdd").split(TDD_STE774_SENTENCE).join(""))).not.toBe(TDD_PRIOR_PIN_STE980);
   });
 
   // Amended by AC-STE-774.4 (M_4daa6e). Kills: the STE-774 sentence admitted loosely, or more than once.
