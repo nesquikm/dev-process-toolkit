@@ -231,7 +231,7 @@ When no base is found, `files` says what to do. `files --base <ref>` is accepted
 
 - It checks `fixed` and `departure` again. A `rule-exception` stays as the last `finish` left it. When `finish` reopened a finding and its sentence or row is back, run `finish` again. A finding stops applying when its file no longer differs from the base.
 - It does nothing without a finished record, and for a commit of spec files only.
-- When git fails, each finding keeps the state it had at the last `finish`. The refusal says so. Try the same commit with a working git before you give a verdict.
+- When git fails, each finding keeps the state it had at the last `finish`, except that `fixed` is still compared, and a `departure` is still checked while git can read its row. The refusal says so. Try the same commit with a working git before you give a verdict.
 - When git cannot name the branch, every finished record of the checkout counts. A detached HEAD is not such a case: all detached states share one record of their own.
 - When git does not list the projects in subfolders, the hook looks for their records on disk, except in `node_modules`, in `.venv` and in other checkouts. When it cannot look everywhere, or cannot read a record, it says so in one line and exits 1, so the line is seen and the commit goes ahead.
 

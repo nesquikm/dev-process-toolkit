@@ -233,21 +233,46 @@ describe("what the hook re-checks", () => {
     expect(refused(commit(root), id)).toEqual([2, true]);
   }, T);
 
-  test("a record of an older version does not say what `finish` reopened, and is still read; a damaged one is skipped", async () => {
-    const { root } = await reopened("rule-exception");
+  test("a record of an older version does not say what `finish` reopened, and is still read", () => {
+    const root = newDocRepo();
+    put(root, ".gitignore", ".dpt/\n");
+    const [excused, open] = recorded(root, [finding(), finding({ what: "has no type" })]) as [string, string];
+    ok(root, ["verdict", excused, "rule-exception", OTHER_QUOTE]);
+    put(root, DOC_REL, NO_EXCEPTION);
+    recorded(root, []);
+    ok(root, ["finish"]);
+    const named = () => { const r = commit(root); return [r.code, r.err.includes(excused), r.err.includes(open)]; };
+    expect(named()).toEqual([2, true, true]);
     stored(root, (finished) => delete finished.reopened);
-    expect(commit(root)).toEqual(PASSES);
-    stored(root, (finished) => (finished.reopened = [1]));
-    expect(commit(root)).toEqual(PASSES);
-    expect(run(join(SRC, "best_practices_lens.ts"), ["finish"], root).err).toContain("does not have the shape of a record");
+    expect(named()).toEqual([2, false, true]);
   }, T);
 
-  test("a verdict with a blank text is a damaged record: `finish` refuses, the hook skips it", () => {
+  test.each([
+    ["a list of reopened findings that holds a number", (finished: any) => (finished.reopened = [1])],
+    ["a verdict with a blank text", (finished: any) => (finished.findings.find((f: any) => f.verdict).verdict.text = " ")],
+  ])("%s is a damaged record: `finish` refuses, and the hook skips it with its open finding", (_name, damage) => {
     const root = lensRepo();
-    finishedWith(root, ["claim-false", "No."]);
-    stored(root, (finished) => (finished.findings[0].verdict.text = " "));
-    expect(run(join(SRC, "best_practices_lens.ts"), ["finish"], root).code).toBe(1);
+    const [closed, open] = recorded(root, [finding(), finding({ what: "has no type" })]) as [string, string];
+    ok(root, ["verdict", closed, "claim-false", "No."]);
+    ok(root, ["finish"]);
+    expect(refused(commit(root), open)).toEqual([2, true]);
+    stored(root, damage);
     expect(commit(root)).toEqual(PASSES);
+    const again = run(join(SRC, "best_practices_lens.ts"), ["finish"], root);
+    expect([again.code, again.err.includes("does not have the shape of a record")]).toEqual([1, true]);
+  }, T);
+
+  test("a departure is still checked while git can read its row", async () => {
+    const root = newDocRepo();
+    put(root, ".gitignore", ".dpt/\n");
+    const id = finishedWith(root, ["departure", await departed(root)]);
+    const rows = readFileSync(join(root, FILE_REL), "utf8");
+    const answers = () => ["diff --name-only", "ls-files --others", "cat-file"].map((command) => refused(commit(root, broken("killed", command).env), id));
+    put(root, FILE_REL, "departures: []\n");
+    expect(answers()).toEqual([[2, true], [2, true], [0, false]]);
+    expect(ok(root, ["finish"])).toContain(`${id} open`);
+    put(root, FILE_REL, rows);
+    expect(answers()).toEqual([[0, false], [0, false], [2, true]]);
   }, T);
 
   test.each([["rule-exception", "exception-at-commit", undefined], ["departure", "departure-at-commit", "cat-file"]] as const)("mutation: the hook does not ask what `finish` reopened, %s", async (kind, mark, broke) => {
