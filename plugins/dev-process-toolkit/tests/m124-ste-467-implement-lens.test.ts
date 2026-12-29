@@ -82,6 +82,8 @@ const MODULE_ABS = join(
 );
 const MODULE_PATH_LITERAL = "adapters/_shared/src/best_practices_manifest.ts";
 
+const LENS_MODULE_LITERAL = "adapters/_shared/src/best_practices_lens.ts"; // Amended by AC-STE-978.13 (M_be0bd0)
+
 const TOKEN_APPLIED = "best_practices_lens_applied";
 const TOKEN_SKIPPED = "best_practices_lens_skipped_no_manifest";
 const TOKENS = [TOKEN_APPLIED, TOKEN_SKIPPED] as const;
@@ -361,12 +363,23 @@ describe("AC-STE-467.1 — /implement Phase 3 lens prose block", () => {
     expect(block.length).toBeGreaterThan(0);
   });
 
-  test("selection is module-run, not prose-derived: names the manifest, the module path, bun, and the select leg", () => {
+  // Amended by AC-STE-978.13 (M_be0bd0): the lens module's `files` command replaces the `select` leg.
+  const moduleRun = (block: string): boolean =>
+    block.includes("specs/best-practices.yaml") &&
+    block.includes(`bun run \${CLAUDE_PLUGIN_ROOT}/${LENS_MODULE_LITERAL} files`) &&
+    !block.includes(MODULE_PATH_LITERAL) &&
+    !/git diff --name-only/.test(block);
+
+  test("selection is module-run, not prose-derived: names the manifest, the lens module, bun, and its files command", () => {
+    expect(moduleRun(lensBlock())).toBe(true);
+  });
+
+  test("control: the old select command, no module command, or a hand-built file list is rejected", () => {
     const block = lensBlock();
-    expect(block).toContain("specs/best-practices.yaml");
-    expect(block).toContain(MODULE_PATH_LITERAL);
-    expect(block).toMatch(/\bbun\b/);
-    expect(block).toMatch(/\bselect\b/);
+    const command = `bun run \${CLAUDE_PLUGIN_ROOT}/${LENS_MODULE_LITERAL} files`;
+    expect(moduleRun(block.replace(command, `bun run \${CLAUDE_PLUGIN_ROOT}/${MODULE_PATH_LITERAL} select`))).toBe(false);
+    expect(moduleRun(block.replace(command, "the lens"))).toBe(false);
+    expect(moduleRun(`${block}\nDerive the list with \`git diff --name-only <base-ref>\`.`)).toBe(false);
   });
 
   test("the applied condition (manifest has at least one entry) and the changed-file input are stated", () => {
@@ -431,6 +444,19 @@ describe("AC-STE-467.2 — tokens registered in the canonical capability map", (
     expect(ours.map((v) => v.note)).toEqual([]);
   });
 
+  // Amended by AC-STE-978.13 (M_be0bd0): the skip token is for a manifest that is empty at the base too.
+  const SKIP_WHEN_IMPLEMENT = /manifest absent or empty, at the base too \u21d2 \*\*MUST emit `best_practices_lens_skipped_no_manifest`/;
+  const SKIP_WHEN_MAP = "best-practices lens skipped \u2014 specs/best-practices.yaml absent or empty, at the base too; no docs selected";
+
+  test("both files tie the skip token to a manifest that is absent or empty, at the base too", () => {
+    expect(lensBlock()).toMatch(SKIP_WHEN_IMPLEMENT);
+    expect(specWriteStep7Map(specWrite())).toContain(SKIP_WHEN_MAP);
+    expect(specWriteStep7Map(specWrite())).toContain("carried at least one entry, now or at the base;");
+    // Negative controls: either text without "at the base too".
+    expect(lensBlock().replace(", at the base too \u21d2", " \u21d2")).not.toMatch(SKIP_WHEN_IMPLEMENT);
+    expect(specWrite().replace(", at the base too; no docs", "; no docs")).not.toContain(SKIP_WHEN_MAP);
+  });
+
   test("the lens block carries both literal backticked tokens and the XOR framing — no silent skip", () => {
     const block = lensBlock();
     expect(backticked(block, TOKEN_APPLIED)).toBe(true);
@@ -450,8 +476,19 @@ describe("AC-STE-467.3 — bounded 2-round resolve-or-escalate, no new gate", ()
     expect(block).toMatch(/bounded/i);
   });
 
-  test("never a new blocking gate", () => {
-    expect(lensBlock()).toMatch(/never a new blocking gate/);
+  // Amended by AC-STE-978.13 (M_be0bd0): there is one blocking rule now, the commit hook's (AC-STE-978.12).
+  const REFUSAL = "The commit hook refuses a commit while a recorded finding is open.";
+  const AUTO_FIX = "never an auto-fix outside the loop";
+  const states = (block: string): boolean => block.split(REFUSAL).length === 2 && block.includes(AUTO_FIX);
+
+  test("the one blocking rule is stated: the commit hook refuses while a recorded finding is open", () => {
+    expect(states(lensBlock())).toBe(true);
+    expect(lensBlock()).not.toMatch(/never a new blocking gate/);
+  });
+
+  test("control: a lens text without the refusal sentence, or without the auto-fix sentence, is rejected", () => {
+    expect(states(lensBlock().replace(REFUSAL, ""))).toBe(false);
+    expect(states(lensBlock().replace(AUTO_FIX, "fixed in place"))).toBe(false);
   });
 
   test("never an auto-fix outside the loop", () => {

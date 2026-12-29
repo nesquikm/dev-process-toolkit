@@ -1218,7 +1218,7 @@ describe("AC-STE-756.5 (fix round 1) the call shape, wherever it appears", () =>
   });
 
   // Amended by AC-STE-879.4 (M_43bc84): probe count 74 -> 75.
-  test("the runner's summary on this checkout reads `conformance-probes pass: 75/75`", async () => {
+  test("the runner's summary on this checkout reads `conformance-probes pass: 76/76`", async () => { // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
     expect(await gradeLiveCheckout(REPO_ROOT)).toEqual([]); // Amended by AC-STE-847.2 (M_e8850b)
   }, 300_000);
 });

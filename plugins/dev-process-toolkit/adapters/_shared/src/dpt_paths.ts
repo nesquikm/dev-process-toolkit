@@ -22,6 +22,7 @@
 // (The retired folder names are recorded in the M104 FRs + CHANGELOG; naming
 // them here would resurrect the literals STE-384's drift meta-test retires.)
 
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 /** The toolkit-owned root: `<projectRoot>/.dpt`. */
@@ -70,6 +71,16 @@ export function scratchDir(projectRoot: string, ulid: string): string {
  */
 export function advisoryNotesPath(projectRoot: string): string {
   return join(dptRoot(projectRoot), "ledger", "advisory-notes.md");
+}
+
+/** The lock on the departures file of this checkout (STE-977); `ledger/` is ignored by git. */
+export function departuresLockPath(projectRoot: string): string {
+  return join(dptRoot(projectRoot), "ledger", "best-practices-departures.lock");
+}
+
+/** Design-check record of one FR: `<projectRoot>/.dpt/ledger/best-practices-design/<FR id>.json` (STE-979). */
+export function designRecordPath(projectRoot: string, frId: string): string {
+  return join(dptRoot(projectRoot), "ledger", "best-practices-design", `${frId}.json`);
 }
 
 /**
@@ -218,6 +229,18 @@ export function retroReportsDir(projectRoot: string): string {
  */
 export function docReviewPagesDir(projectRoot: string): string {
   return join(dptRoot(projectRoot), "ledger", "doc-review");
+}
+
+/**
+ * Best-practices lens record, one per branch:
+ * `<projectRoot>/.dpt/ledger/best-practices-lens/<sha256 of the branch>.json` (STE-978).
+ *
+ * The only composer of the path. The branch is hashed, so any branch name
+ * yields one plain file name.
+ */
+export function lensRecordPath(projectRoot: string, branch: string): string {
+  const name = createHash("sha256").update(branch).digest("hex");
+  return join(dptRoot(projectRoot), "ledger", "best-practices-lens", `${name}.json`);
 }
 
 /**

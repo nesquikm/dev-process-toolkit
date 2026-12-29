@@ -20,7 +20,7 @@ import { join } from "node:path";
 // Amended by AC-STE-788.1 (M_870603): line 102's step-11 gate-check line is undone by undoSte788.
 // Amended by AC-STE-878.5 (M_43bc84): line 125's lens-read bullet is undone by undoSte878.
 // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): lines 270 and 282's matrix wording is undone by undoSte884 first.
-import { ADMITTED_INDEXES, LENS_READ_INDEX, LENS_READ_OLD, STEP_11_INDEX, STEP_11_OLD, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, undoSte920, undoSte957, STE_969_IMPLEMENT_EDITS, undoSte969, undoSte921, STE_884_PROCEDURE_INDEX, STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD, STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD } from "./_m_5f3c43_ste738_implement_admissions";
+import { ADMITTED_INDEXES, LENS_READ_INDEX, LENS_READ_OLD, STEP_11_INDEX, STEP_11_OLD, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, undoSte920, undoSte957, STE_969_IMPLEMENT_EDITS, undoSte969, undoSte978, STE_978_LENS_LINES, undoSte921, STE_884_PROCEDURE_INDEX, STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD, STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD } from "./_m_5f3c43_ste738_implement_admissions";
 import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 // Amended by AC-STE-774.4 (M_4daa6e): line 213 (index 212), Phase 3 step i, carries one exact append — the
@@ -69,7 +69,10 @@ describe("AC-STE-738.4 — /implement SKILL.md is main's bytes", () => {
     // Amended by STE-921 (M_c11bba): the commit-message hook check is undone before everything.
     // Amended by AC-STE-929.3 (M_29ab3f): the STE-929 clause sentence (line 282) is undone before everything.
     // Amended by AC-STE-969.11 (M_498ac7): lines 51 and 345's renamed Linear tool names are undone before everything.
-    const s969 = undoSte969(undoSte929(body).split("\n"));
+    // Amended by AC-STE-978.13 (M_be0bd0): the lens section's five lines are undone before everything.
+    const s978 = undoSte978(undoSte929(body).split("\n"));
+    if ("error" in s978) return `REFUSED: ${s978.error}`;
+    const s969 = undoSte969(s978.lines);
     if ("error" in s969) return `REFUSED: ${s969.error}`;
     const s921 = undoSte921(s969.lines);
     if ("error" in s921) return `REFUSED: ${s921.error}`;
@@ -174,8 +177,15 @@ describe("AC-STE-788.1 / AC-STE-788.2 — the step-11 admission is exact", () =>
 // Amended by AC-STE-878.5 (M_43bc84). Kills: the lens-read admission widened to any edit of line 125,
 // reverted to the old bytes, or used to carry a second, unadmitted edit elsewhere in the file.
 describe("AC-STE-878.5 — the lens-read admission is exact", () => {
+  // Amended by AC-STE-978.13 (M_be0bd0): the admission now sits under STE-978's, so it is graded on the lines with those undone.
+  const before978 = (): string[] => {
+    const r = undoSte978(readFileSync(join(PLUGIN, SKILL_REL), "utf8").split("\n"));
+    expect(r).not.toHaveProperty("error");
+    return (r as { lines: string[] }).lines;
+  };
+
   test("control: line 125 without the reference-data clause, without the refused: clause, or reverted is rejected", () => {
-    const lines = readFileSync(join(PLUGIN, SKILL_REL), "utf8").split("\n");
+    const lines = before978();
     expect(undoSte878(lines)).not.toHaveProperty("error");
     const line = lines[LENS_READ_INDEX]!;
     const variants: Array<[string, string]> = [
@@ -192,7 +202,7 @@ describe("AC-STE-878.5 — the lens-read admission is exact", () => {
   });
 
   test("falsifier: a second, unadmitted edit to another line still fails the main's-bytes freeze", () => {
-    const lines = readFileSync(join(PLUGIN, SKILL_REL), "utf8").split("\n");
+    const lines = before978();
     const then = atMain(SKILL_REL);
     // Line 126 (index 125), the lens's next bullet, is not admitted by any FR.
     const edited = [...lines];
@@ -209,6 +219,32 @@ describe("AC-STE-878.5 — the lens-read admission is exact", () => {
     const r = undoAdmissions((r878 as { lines: string[] }).lines);
     expect(r).not.toHaveProperty("error");
     expect((r as { lines: string[] }).lines.join("\n") === then).toBe(false);
+  });
+});
+
+// AC-STE-978.13 (M_be0bd0). Kills: the lens admission widened past its exact bytes, not required on
+// every one of its five lines, or used to carry an edit to a neighbouring line.
+describe("AC-STE-978.13 — the lens section's admission is exact", () => {
+  const lines = (): string[] => readFileSync(join(PLUGIN, SKILL_REL), "utf8").split("\n");
+  const at = (n: number, v: string): string[] => lines().map((l, i) => (i === n ? v : l));
+
+  test("control: one changed byte, a line put back to its old text, or a doubled text is rejected on each line", () => {
+    expect(undoSte978(lines())).not.toHaveProperty("error");
+    for (const { index, before, after } of STE_978_LENS_LINES) {
+      expect(before).not.toBe(after);
+      const mid = Math.floor(after.length / 2);
+      for (const v of [`${after.slice(0, mid)}\u0000${after.slice(mid + 1)}`, before, `${after} ${after}`]) {
+        expect({ index, r: undoSte978(at(index, v)) }).toHaveProperty("r.error");
+      }
+    }
+  });
+
+  test("control: an edit to a neighbouring line survives the undo, so the freeze still sees it", () => {
+    const clean = (undoSte978(lines()) as { lines: string[] }).lines;
+    for (const n of [120, 122, 127, 128]) {
+      const r = undoSte978(at(n, `x${lines()[n]}`)) as { lines: string[] };
+      expect(r.lines.map((l, i) => (l === clean[i] ? -1 : i)).filter((i) => i >= 0)).toEqual([n]);
+    }
   });
 });
 

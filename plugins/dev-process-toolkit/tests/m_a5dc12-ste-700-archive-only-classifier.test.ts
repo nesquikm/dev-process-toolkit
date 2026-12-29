@@ -547,7 +547,7 @@ describe("AC-STE-700.8 — the spec-path rule lives in the shared module, import
   test("the shared module exports SPEC_PATTERNS and isSpecPath with the shipped rule", async () => {
     const m = await mod();
     expect(Array.isArray(m.SPEC_PATTERNS)).toBe(true);
-    expect(m.SPEC_PATTERNS.length).toBe(7);
+    expect(m.SPEC_PATTERNS.length).toBe(8); // Amended by AC-STE-979.9 (M_be0bd0): the departures file joins the rule
     const yes = [
       "specs/frs/STE-1.md",
       "specs/frs/archive/STE-1.md",
@@ -556,8 +556,13 @@ describe("AC-STE-700.8 — the spec-path rule lives in the shared module, import
       "specs/requirements.md",
       "specs/technical-spec.md",
       "specs/testing-spec.md",
+      "specs/best-practices-departures.yaml", // Amended by AC-STE-979.9 (M_be0bd0)
     ];
     const no = [
+      "specs/best-practices.yaml",
+      "specs/best-practices-departures.yml",
+      "specs/sub/best-practices-departures.yaml",
+      "web/specs/best-practices-departures.yaml",
       "specs/frs/archive/sub/STE-1.md",
       "specs/plan/notes.md",
       "specs/other.md",

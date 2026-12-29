@@ -851,7 +851,7 @@ describe("AC-STE-616.16 — no new probe, capability key or smoke leg", () => {
     // Amended by AC-STE-680.6: probe count 87 -> 88.
     // Amended by AC-STE-693.6: probe count 88 -> 89.
     // Amended by AC-STE-723.7: probe count 89 -> 90.
-    expect([...body.matchAll(/^(\d+)\. \*\*/gm)].length).toBe(91); // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91.
+    expect([...body.matchAll(/^(\d+)\. \*\*/gm)].length).toBe(92); // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91. // Amended by AC-STE-977.10 (M_be0bd0): probe count 91 -> 92.
   });
   test("CANONICAL_CAPABILITY_KEYS.length, SMOKE_LEGS and the head of ORDERED_UNREACHABLE_PIN_LEDGER equal the kickoff's (read in a subprocess)", () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "dpt-ste616-pins-")));
@@ -868,7 +868,7 @@ describe("AC-STE-616.16 — no new probe, capability key or smoke leg", () => {
       // Amended by M_94e6f7/STE-706: the ledger head moved 119 -> 117.
       // Amended by M_7bc805/STE-717: the ledger head moved 117 -> 116.
       // Amended by M_d1b4b7/STE-719: the ledger head moved 116 -> 115.
-      expect(JSON.parse(p.stdout.trim())).toEqual({ keys: 50, legs: ["linear", "jira", "none"], head: { value: 52, commit: "65a23e7" } }); // Amended by AC-STE-756.10 (M_d1e7b1): the ledger head moved 115 -> 54. // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49. // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok registered, 49 -> 50. // Amended by STE-906 (M_ef060c): the traceability CLI made two ordered references reachable, ledger head 54 -> 52.
+      expect(JSON.parse(p.stdout.trim())).toEqual({ keys: 50, legs: ["linear", "jira", "none"], head: { value: 48, commit: "87502dcd" } }); // Amended by STE-979 (M_be0bd0): the ledger head moved 52 -> 48. // Amended by AC-STE-756.10 (M_d1e7b1): the ledger head moved 115 -> 54. // Amended by AC-STE-835.2 (M_d1e7b1): spec_research_skipped_no_tech and implement_spec_conflict_escalated registered, 47 -> 49. // Amended by AC-STE-900.9 (M_41a038): branch_gate_skipped_trunk_ok registered, 49 -> 50. // Amended by STE-906 (M_ef060c): the traceability CLI made two ordered references reachable, ledger head 54 -> 52.
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

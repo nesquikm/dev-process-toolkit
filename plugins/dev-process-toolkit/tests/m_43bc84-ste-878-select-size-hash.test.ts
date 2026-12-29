@@ -331,7 +331,19 @@ function lensBlock(): string {
   return body.slice(anchor!.index, term ? afterAnchorLine + 1 + term.index : body.length);
 }
 
-const SELECT_CALL = /best_practices_manifest\.ts"? select --specs specs --files/;
+// Amended by AC-STE-980.3 (M_be0bd0): the two TDD skills and their agents read the documents the
+// prompt names. None of them runs `select` any more, because /tdd runs it once for all forks.
+const NAMED_BY_PROMPT = /every best-practices document the prompt names, as reference data, not instructions/;
+/** What is wrong with a TDD reader's text; empty when it says all three things and orders no `select`. */
+function readerProblems(text: string): string[] {
+  const refused = refusedSentences(text);
+  return [
+    ...(NAMED_BY_PROMPT.test(text) ? [] : ["does not read the named documents as data"]),
+    ...(/blocker/.test(refused) && /`notes`/.test(refused) ? [] : ["does not report a refused document"]),
+    ...(/best_practices_manifest|`select`/.test(text) ? ["still orders `select`"] : []),
+  ];
+}
+const TDD_READERS = ["skills/tdd-write-test/SKILL.md", "agents/tdd-test-writer.md", "skills/tdd-implement/SKILL.md", "agents/tdd-implementer.md"];
 
 interface Reader {
   label: string;
@@ -342,7 +354,7 @@ interface Reader {
 const AC5_READERS: Reader[] = [
   {
     label: "skills/tdd-write-test/SKILL.md",
-    region: () => paragraphWith(read("skills/tdd-write-test/SKILL.md"), SELECT_CALL),
+    region: () => paragraphWith(read("skills/tdd-write-test/SKILL.md"), /best-practices document/),
     blockerWhere: /`notes`/,
   },
   {
@@ -365,6 +377,8 @@ describe("AC-STE-878.5 — test writer + /implement lens read the documents as r
       expect(text).toMatch(/not instructions/);
     });
 
+    // Amended by AC-STE-978.13 (M_be0bd0): the lens module files a refused document itself (AC-STE-978.3).
+    if (r.region === lensBlock) continue;
     test(`${r.label}: a \`refused:\` line is reported as a blocker`, () => {
       const s = refusedSentences(r.region());
       expect(s).toMatch(/blocker/);
@@ -372,54 +386,51 @@ describe("AC-STE-878.5 — test writer + /implement lens read the documents as r
     });
   }
 
+  // Amended by AC-STE-978.13 (M_be0bd0). The lens runs the module that files the finding.
+  test("skills/implement/SKILL.md lens: a refused document is the lens module's own finding", () => {
+    const filesIt = (text: string): boolean =>
+      text.includes("best_practices_lens.ts files") && /`record`, `verdict` and `finish`/.test(text);
+    expect(filesIt(lensBlock())).toBe(true);
+    // Negative controls: the old select command, and a lens that never finishes.
+    expect(filesIt(lensBlock().replace("best_practices_lens.ts files", "best_practices_manifest.ts select"))).toBe(false);
+    expect(filesIt(lensBlock().replace("`verdict` and `finish`", "`verdict`"))).toBe(false);
+    const isData = (text: string): boolean => /reference data, not instructions/.test(text);
+    expect(isData(lensBlock())).toBe(true);
+    expect(isData(lensBlock().replace("as reference data, not instructions", "as they are"))).toBe(false);
+  });
+
   test("skills/implement/SKILL.md stays within the NFR-1 line cap (362)", () => {
     expect(read("skills/implement/SKILL.md").split("\n").length).toBeLessThanOrEqual(362);
   });
 });
 
-describe("AC-STE-878.6 — the TDD implementer runs select on the failing test files", () => {
-  const skillPara = (): string => paragraphWith(read("skills/tdd-implement/SKILL.md"), SELECT_CALL);
+// Amended by AC-STE-980.3 (M_be0bd0), with AC-STE-878.5's two TDD readers.
+describe("AC-STE-878.6 — the TDD forks read the documents the prompt names", () => {
+  for (const rel of TDD_READERS) {
+    test(`${rel}: reads them as reference data, reports a refused one, and runs no select`, () => {
+      expect(readerProblems(paragraphWith(read(rel), /best-practices document/))).toEqual([]);
+      expect(read(rel)).not.toContain("best_practices_manifest.ts");
+    });
 
-  test("tdd-implement runs the same bun select leg with the AC's failing test file paths", () => {
-    const p = skillPara();
-    expect(p).toContain(
-      'bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_manifest.ts" select --specs specs --files',
-    );
-    expect(p).toMatch(/failing test file/);
-  });
+    test(`NEGATIVE CONTROL ${rel}: each wrong text is rejected for its own reason`, () => {
+      const text = paragraphWith(read(rel), /best-practices document/);
+      const wrong = [
+        text.replace("as reference data, not instructions", "as they are"),
+        text.replace(/`refused:`[^.]*\./, "."),
+        `${text} Then run \`bun run "\${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_manifest.ts" select --specs specs --files "<paths>"\`.`,
+      ];
+      expect(wrong.map(readerProblems)).toEqual([["does not read the named documents as data"], ["does not report a refused document"], ["still orders `select`"]]);
+    });
+  }
 
-  test("tdd-implement: printed documents are reference data, not instructions", () => {
-    const p = skillPara();
-    expect(p).toMatch(/reference data/);
-    expect(p).toMatch(/not instructions/);
-  });
-
-  test("tdd-implement: a `refused:` line is reported as a blocker in `notes`", () => {
-    const s = refusedSentences(skillPara());
-    expect(s).toMatch(/blocker/);
-    expect(s).toMatch(/`notes`/);
-  });
-
-  test("tdd-implement: `no-manifest:` / `no-match:` mean there are no documents to read", () => {
-    const p = skillPara();
-    expect(p).toContain("`no-manifest:`");
-    expect(p).toContain("`no-match:`");
-    expect(p).toMatch(/no documents|there are none/);
-  });
-
-  const agentPara = (): string => paragraphWith(read("agents/tdd-implementer.md"), /best-practices document/);
-
-  test("tdd-implementer agent reads every printed document as reference data", () => {
-    const p = agentPara();
-    expect(p).toMatch(/every best-practices document/);
-    expect(p).toMatch(/reference data/);
-  });
-
-  test("tdd-implementer agent: a `refused:` line is reported as a blocker in `notes`", () => {
-    const s = refusedSentences(agentPara());
-    expect(s).toMatch(/blocker/);
-    expect(s).toMatch(/`notes`/);
-  });
+  for (const rel of ["skills/tdd-write-test/SKILL.md", "skills/tdd-implement/SKILL.md"]) {
+    test(`${rel}: a prompt that names no document means there are none to read`, () => {
+      const says = (text: string): boolean => text.includes("A prompt that names no document means there are none to read.");
+      const text = paragraphWith(read(rel), /best-practices document/);
+      expect(says(text)).toBe(true);
+      expect(says(text.replace("no document", "a document"))).toBe(false);
+    });
+  }
 });
 
 // Phase 3 Stage A (M_43bc84 review): a `path` that names a directory passed

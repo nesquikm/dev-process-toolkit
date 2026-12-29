@@ -1156,10 +1156,10 @@ describe("AC-STE-410.6 — gate-check SKILL #69 documents the carve-out; M111 sp
     // Amended by AC-STE-680.6: probe count 87 -> 88.
     // Amended by AC-STE-693.6: probe count 88 -> 89.
     // Amended by AC-STE-723.7: probe count 89 -> 90.
-    expect(Math.max(...numbers)).toBe(91); // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91.
+    expect(Math.max(...numbers)).toBe(92); // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91. // Amended by AC-STE-977.10 (M_be0bd0): probe count 91 -> 92.
     // Amended by AC-STE-680.6: probe count 87 -> 88.
     // Amended by AC-STE-693.6: probe count 88 -> 89.
     // Amended by AC-STE-723.7: probe count 89 -> 90.
-    expect(numbers.length).toBe(91); // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91.
+    expect(numbers.length).toBe(92); // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91. // Amended by AC-STE-977.10 (M_be0bd0): probe count 91 -> 92.
   });
 });

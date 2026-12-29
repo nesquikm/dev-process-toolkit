@@ -28,8 +28,8 @@
 // PURE AND IN-FENCE BY CONSTRUCTION. This module never touches the filesystem
 // itself: the evidence lives INSIDE the fence, never in a companion artifact —
 // a split source of truth is the shape M129 recorded three times in one
-// milestone. (`evaluateSkipDelta` owns the one baseline read; nothing here
-// writes anything.)
+// milestone. (`evaluateSkipDelta` owns the one baseline read, and the lens
+// module owns what it reads when the lens is owed; nothing here writes anything.)
 
 // BY NAME, deliberately. This module reads three things from its verdict source
 // — the classification, the line carrying the remedy, and the count-only label
@@ -51,6 +51,8 @@ import {
   renderSkipVerdict,
   type SkipVerdict,
 } from "./skip_baseline";
+import { projectRootOf } from "./best_practices_base";
+import { lensNotes, lensReasons } from "./best_practices_lens";
 import { parseTestOutput, type Stack } from "./test_count_parser";
 
 // Local on purpose: the AC-STE-530.4 harness grafts a stub over the
@@ -131,6 +133,11 @@ export interface StageEvidenceInput {
    * through to the no-root arm and reporting a REAL baseline as unmeasured.
    */
   readonly branch?: string;
+  /**
+   * True when the best-practices lens is owed. The caller takes it from
+   * `lensRequired` in the lens module (STE-978); omitted means not asked.
+   */
+  readonly lensRequired?: boolean;
 }
 
 export interface RenderedStageEvidence {
@@ -141,6 +148,8 @@ export interface RenderedStageEvidence {
   readonly counts: Readonly<Record<EvidenceSection, EvidenceCounts | null>>;
   /** One line per refusal ground; empty iff `ok`. */
   readonly reasons: readonly string[];
+  /** Worth saying, refusing nothing; present only when there is a note. */
+  readonly notes?: readonly string[];
 }
 
 /** The literal an evidenced-but-absent section carries. Sections never vanish. */
@@ -368,7 +377,14 @@ export function renderStageEvidence(input: StageEvidenceInput): RenderedStageEvi
     );
   }
 
-  return { ok: reasons.length === 0, lines, counts, reasons };
+  let notes: readonly string[] = [];
+  if (input.lensRequired === true) {
+    const root = input.projectRoot ?? projectRootOf(process.cwd());
+    reasons.push(...lensReasons(root));
+    notes = lensNotes(root);
+  }
+
+  return { ok: reasons.length === 0, lines, counts, reasons, ...(notes.length > 0 ? { notes } : {}) };
 }
 
 /** `gate:` / `drive:` / `e2e:` — a section heading and nothing else. */

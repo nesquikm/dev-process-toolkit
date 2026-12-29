@@ -94,7 +94,8 @@ const TRUNK_PROBE_STEP: Readonly<Record<string, string>> = {
 const TRUNK_CALL_TARGETS: Readonly<Record<string, readonly string[]>> = {
   "setup": ["repoint_tracker_binding.ts"],
   "spec-write": ["attach_project_milestone.ts", "bug_tracker_type.ts", "check_marker_runtime.ts", "milestone_codename.ts", "mint_milestone_epic.ts", "mint_milestone_linear.ts", "next_free_milestone_number.ts", "resolve_milestone_identity.ts"],
-  "implement": ["active_plan_ship_ready.ts", "best_practices_manifest.ts select", "capture_skip_baseline.ts", "design_reference_block.ts", "gate_capture.ts", "sibling_release.ts", "ticket_ownership.ts decide"],
+  // Amended by AC-STE-978.13 (M_be0bd0): `best_practices_manifest.ts select` leaves this list; the lens command is a conditional target.
+  "implement": ["active_plan_ship_ready.ts", "capture_skip_baseline.ts", "design_reference_block.ts", "gate_capture.ts", "sibling_release.ts", "ticket_ownership.ts decide"],
   "pr": ["sibling_release.ts"],
   "spec-review": ["gate_receipt.ts spec-review"],
   "spec-archive": ["sibling_release.ts"],
@@ -670,6 +671,8 @@ const BUN_RUN_RE = /bun run\s+"?([^\s"`]+?\.ts)"?(?:[ \t]+([a-z][a-z0-9-]*)(?=[\
 
 /** Targets this milestone may add, each only in a sentence that names its condition. */
 const CONDITIONAL_TARGETS: { module: string; verb?: string; condition: string }[] = [
+  // Amended by AC-STE-978.13 (M_be0bd0): only in a sentence that names a manifest with at least one entry.
+  { module: "best_practices_lens.ts", verb: "files", condition: "the manifest has at least one entry" },
   { module: "project_settings.ts", verb: "set", condition: "## Project Settings" }, // STE-710
   { module: "upgrade_offer.ts", condition: "upgrade_offer: on" }, // STE-712
   // Amended by AC-STE-715.19 (M_7bc805)
@@ -803,6 +806,24 @@ describe("AC-STE-708.13 zero extra tool calls", () => {
     expect(
       plant("Fetch the pages (Jira: run `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/tracker_listing_query.ts jira <projectRoot> <projectKey>` and use the JQL it prints, verbatim)."),
     ).toEqual([]);
+  });
+
+  // Amended by AC-STE-978.13 (M_be0bd0)
+  test("AC-.13 control: the lens command passes only as `files`, beside a manifest with at least one entry", () => {
+    const LENS = "`bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_lens.ts";
+    const WHEN = "When the manifest has at least one entry, run";
+    expect(plant(`${WHEN} ${LENS} files\`.`)).toEqual([]);
+    expect(plant(`Run ${LENS} files\`.`)).toEqual([
+      "added without its condition (the manifest has at least one entry): best_practices_lens.ts files",
+    ]);
+    expect(plant(`${WHEN} ${LENS} finish\`.`)).not.toEqual([]);
+    expect(plant(`${WHEN} ${LENS}\`.`)).not.toEqual([]);
+    // Any other target that leaves /implement is still reported, and so is the old select command.
+    const body = readFileSync(skillPath("implement"), "utf8");
+    const gone = body.replace(/bun run [^\n`]*active_plan_ship_ready\.ts[^\n`]*/g, "");
+    expect(callListViolations(gone, TRUNK_CALL_TARGETS["implement"]!)).toEqual(["removed: active_plan_ship_ready.ts"]);
+    const back = `${body}\nRun \`bun run \${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_manifest.ts select --specs specs\`.\n`;
+    expect(callListViolations(back, TRUNK_CALL_TARGETS["implement"]!)).toEqual(["added unconditionally: best_practices_manifest.ts select"]);
   });
 
   test("AC-.13 control: a removed trunk target turns the pin red", () => {

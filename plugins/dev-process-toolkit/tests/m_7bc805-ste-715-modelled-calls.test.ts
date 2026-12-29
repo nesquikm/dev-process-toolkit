@@ -56,6 +56,9 @@ const GUARDED_TARGETS: readonly GuardedTarget[] = [
   { module: "gate_reuse.ts", verb: "run", condition: "reuse: on" },
   // Amended by AC-STE-774.4 (M_4daa6e): the review-findings record call is guarded by review_findings: on.
   { module: "review_findings_receipt.ts", verb: "record", condition: "review_findings: on" },
+  // Amended by STE-980 (M_be0bd0): the two calls about the best-practices documents are guarded by best_practices: on.
+  { module: "tdd_documents.ts", verb: "prompt", condition: "best_practices: on" },
+  { module: "tdd_documents.ts", verb: "report", condition: "best_practices: on" },
 ];
 
 const SWITCH_LINE_RE = /`([a-z_]+: on)`/g;
@@ -207,6 +210,24 @@ describe("AC-STE-715.15 modelled tool calls", () => {
     }, T);
   }
 
+  // Amended by STE-980 (M_be0bd0): the line adds exactly these two calls to /tdd, and nothing to the other two.
+  test("tdd: with `best_practices: on` printed, the modelled list adds exactly the two document calls", () => {
+    const documents = (calls: Call[]): string[] => calls.map((c) => c.key).filter((key) => key.startsWith("tdd_documents.ts"));
+    const both = ["tdd_documents.ts prompt", "tdd_documents.ts report"];
+    for (const skill of GATE_SKILLS) {
+      const calls = modelRun(skillText(skill), "dpt-receipt: /x sha256:0\nbest_practices: on\n");
+      expect({ skill, documents: documents(calls) }).toEqual({ skill, documents: skill === "tdd" ? both : [] });
+      expect(calls.map((c) => c.key).filter((key) => !both.includes(key))).toEqual([...NOW_CALLS[skill]!]);
+    }
+  });
+
+  test("NEGATIVE CONTROL: either document call in a sentence that does not name `best_practices: on` is issued anyway", () => {
+    for (const verb of ["prompt", "report"]) {
+      const plain = `${skillText("tdd")}\nThen run \`bun run "\${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/tdd_documents.ts" ${verb}\`.\n`;
+      expect(modelRun(plain, "").map((c) => c.key)).toEqual([...NOW_CALLS.tdd!, `tdd_documents.ts ${verb}`]);
+    }
+  });
+
   const PROBE_SENTENCE =
     'When the run printed `probe_x: on`, run `bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/probe_x.ts" check "<that checkout root>"`.';
   const planted = (): string => `${skillText("spec-review")}\n${PROBE_SENTENCE}\n`;
@@ -233,6 +254,9 @@ describe("AC-STE-715.15 modelled tool calls", () => {
       { module: "gate_receipt.ts", verb: "outcome", condition: "outcome: on" },
       { module: "gate_reuse.ts", verb: "run", condition: "reuse: on" },
       { module: "review_findings_receipt.ts", verb: "record", condition: "review_findings: on" },
+      // Amended by STE-980 (M_be0bd0): the two calls about the best-practices documents are guarded by best_practices: on.
+      { module: "tdd_documents.ts", verb: "prompt", condition: "best_practices: on" },
+      { module: "tdd_documents.ts", verb: "report", condition: "best_practices: on" },
     ]);
   });
 

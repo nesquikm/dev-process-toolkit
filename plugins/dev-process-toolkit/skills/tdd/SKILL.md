@@ -38,6 +38,7 @@ On a `--tests-provided` run, check every path first: one that does not exist, or
 
 Once that FR file is resolved, its checkout is the one this cycle runs for. Record the run against it, before any stage is dispatched, with `bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/gate_receipt.ts" tdd "<that checkout root>"`. If it refuses, stop and report its block verbatim — the commit gate reads that receipt in the repository the commit targets, so without it the commit is refused later with no explanation.
 Only if that call also printed `outcome: on`, record the cycle's verdict with `bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/gate_receipt.ts" outcome tdd "<that checkout root>" <pass|fail>`: `pass` after § 5 AUDIT returns `status: ok`, or `fail` on the Halt path.
+Only if the receipt call also printed `best_practices: on`, print the best-practices blocks of the writing forks once, before the first fork is dispatched, with `bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/tdd_documents.ts" prompt --root "<that checkout root>" --file <path>`, one `--file` per test file known by then, or none. Put each block unchanged into every prompt of the fork it names, a retry's too. A pure format retry ("re-emit your last message") doesn't need it, and the audit fork gets none. Details: `docs/best-practices-reference.md` § What the /tdd forks read.
 
 Then, before any stage, run the stranded-plant check (§ Stage GREEN) through `defect_check.ts sweep`, as `bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/defect_check.ts" sweep` (no AC id: it covers every AC directory already under `<git-dir>/dpt-defect-check/`, whichever FR it came from), reading its exit code as § Stage GREEN names: a run that died during a defect check left its plant in the source and its backup there. Since then the operator may have found the plant and kept working, so this sweep restores only what the rule below proves is a plant, and asks about the rest.
 
@@ -51,7 +52,7 @@ Pass the test-writer:
 
 - The FR file path.
 - The full AC list (batched — every AC, in order).
-- The project test command (the failing-test command target).
+- The project test command (the failing-test command target), and its § 1 best-practices block when there is one.
 
 The child fork runs in isolation with `tools: Read, Grep, Glob, Write, Edit, Bash` (allowlist; no `Agent`, no Web tools). It writes failing tests for every AC, runs them once to confirm RED, and ends with a single `tdd-result` fenced block.
 
@@ -59,7 +60,7 @@ The child fork runs in isolation with `tools: Read, Grep, Glob, Write, Edit, Bas
 
 For each AC in order:
 
-- Pass the implementer **only** that AC's text + the failing-test command target. On a `--tests-provided` run that failing-test command is the project's test command run on the named files, the same for every AC.
+- Pass the implementer **only** that AC's text + the failing-test command target, and its § 1 best-practices block when there is one. On a `--tests-provided` run that failing-test command is the project's test command run on the named files, the same for every AC.
 - The child fork runs in isolation, writes the minimum code to turn the failing test GREEN, re-runs the command, runs the **defect check**, and ends with a single `tdd-result` fenced block.
 
 The defect check is what makes RED load-bearing. A test that failed before the code existed may have failed only because a symbol was missing; the check plants the smallest bug in the end state the AC's test reads and requires that test to go RED **at its assertion**, then restores the source. The implementer reads the AC's test file to place the plant, which narrows the per-AC isolation for this check: the file may hold other ACs' tests, so it reads the file only to place the plant and never implements toward them. It proves each plant changed the file (`cmp`), and a test that stays GREEN gets a second, different plant before any verdict — one plant can be an equivalent mutant or sit in a branch the test never takes. It records the check in `notes`, which this stage always fills: `defect check: <plant> → red at <test>`; `defect check: n/a — <reason>` when there was no source line to plant in; `defect check: not run — <reason>` when no turn was left, no plant reached the assertion (it changed nothing, or went RED before it — a compile error, setup), or one plant left the test GREEN and no second valid plant ran — that line names the plant. Two plants that leave the test GREEN are never `not run`. A `status: failed` whose `notes` reads `defect check: <plant 1>; <plant 2> → still GREEN` is a test that does not guard its AC: failure mode **not-load-bearing**. `recordTddFailure(…, "not-load-bearing")` halts on the first attempt and spends no budget, because the implementer may not edit tests and two plants already failed to turn it RED; `formatHaltReport` renders it with its own header and a remedy naming the AC: fix the test by hand so it fails at its assertion when the behavior breaks, then resume at that AC — through `/implement` when `/implement` started the run.
@@ -81,7 +82,7 @@ The orchestrator dispatches **N forks for N ACs** — each implementer invocatio
 
 After every AC is GREEN, run the refactorer **once** with the full list of source files modified across the per-AC implementer runs — on a resume, the implementer runs belong partly or wholly to the halted run, so pass every source file the working tree changes (`git status --porcelain`, tests excluded). The refactorer cleans up cross-AC duplication while keeping every test GREEN — empty refactor is a valid outcome (`files: []`).
 
-Also pass the refactorer the FR file path and its AC list, so it can tell what an AC names, and a read-only list of other files: those the branch changed since its merge base with trunk (`git diff --name-only $(git merge-base HEAD <trunk>)`) plus the working tree's changes, minus the FR's own files, at most 30. The refactorer may read them and never edits them, and reports a match as a `cross-FR duplication: <file>:<symbol> ~ <file>:<symbol>` line in `notes`; the success report lists each such line as a follow-up.
+Also pass the refactorer its § 1 best-practices block when there is one, the FR file path and its AC list, so it can tell what an AC names, and a read-only list of other files: those the branch changed since its merge base with trunk (`git diff --name-only $(git merge-base HEAD <trunk>)`) plus the working tree's changes, minus the FR's own files, at most 30. The refactorer may read them and never edits them, and reports a match as a `cross-FR duplication: <file>:<symbol> ~ <file>:<symbol>` line in `notes`; the success report lists each such line as a follow-up.
 
 The single-once-at-end batching is by design. Per-AC isolation matters most for the test-writer-cannot-see-implementation guarantee; refactor isolation matters less because by then all tests are GREEN and the refactorer's correctness gate is "tests still pass." A single global pass costs less and sees cross-AC duplication that per-AC refactor wouldn't catch.
 
@@ -154,7 +155,7 @@ Format and semantic budgets are independent — a format violation does not cons
 
 ### Retry prompt — isolation rule (load-bearing)
 
-When retrying a child after a semantic failure, the orchestrator's retry prompt **injects only raw failing-test output** — no orchestrator-side analysis, no "the test fails because X — fix Y." Anything more leaks information that defeats the test-writer-cannot-see-implementation guarantee. The retry prompt template is:
+When retrying a child after a semantic failure, the orchestrator's retry prompt **injects only raw failing-test output**, below the fork's § 1 best-practices block when there is one (it is no analysis) — no orchestrator-side analysis, no "the test fails because X — fix Y." Anything more leaks information that defeats the test-writer-cannot-see-implementation guarantee. The retry prompt template is:
 
 ```
 The previous attempt did not satisfy the success criterion. Below is the
@@ -175,6 +176,8 @@ On a `--tests-provided` run the report says the tests were provided, not written
 A last list, **Backups**, names every restore and every kept backup the stranded-plant check produced in this run, the start-of-run sweep included — whichever AC or FR it belongs to — or reads `none`.
 
 Each `cross-FR duplication:` line a refactorer reported in `notes` is listed as a follow-up.
+
+Only if the § 1 receipt call also printed `best_practices: on`, run `bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/tdd_documents.ts" report --root "<that checkout root>"`, and put the lines it prints, unchanged, under the heading **Best-practices documents**. `not verified` is never told as opened. When the receipt call said instead that the manifest is broken, repeat that line there. These lines halt and fail nothing; `/implement` states in its step-14 closing summary how many forks have documents not opened.
 
 Unverified tests do not halt or fail the run — a test that stayed GREEN under two plants already halted it, so it never reaches this list. They are reported so the check cannot vanish unseen: `/implement` states in its step-14 AC checklist how many ACs carry an unverified defect check.
 
@@ -218,7 +221,7 @@ The halt path **does** pause for the operator. This is intentional — the bound
 
 - "I'll write the implementation alongside the tests for speed" → no — write tests in the test-writer fork only.
 - "I'll skip the format-violation retry, just re-spawn the child" → no — single targeted retry, halt after that.
-- "I'll feed the child my analysis of why its last attempt failed" → no — retry prompt injects only raw failing-test output.
+- "I'll feed the child my analysis of why its last attempt failed" → no — retry prompt injects only raw failing-test output, below the § 1 block.
 - "The test was RED before the code existed, so it guards the behavior" → no — RED from a missing symbol proves the code was absent; only the defect check proves the assertion.
 - "The defect check failed, retry the implementer" → no — a test that stays GREEN with the behavior broken is a test problem; halt and let the operator decide.
 - "The operator fixed the test, re-run `/tdd` on the FR" → no — that restarts at Stage RED; resume with `--resume-at <AC-id>`, or `refactor` / `audit` after GREEN.

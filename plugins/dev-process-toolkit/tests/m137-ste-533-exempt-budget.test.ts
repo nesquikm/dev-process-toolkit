@@ -207,6 +207,9 @@ const ADVISORY_EMPTY_LITERAL: string = (() => {
   return m[1]!;
 })();
 
+/** Rendered once: each rendering asks git which documents apply (STE-978). */
+let emptyEvidence: readonly string[] | undefined;
+
 /**
  * ONE cap-exempt section, rendered EXACTLY as its own shipped renderer emits
  * it. An entry with no renderer known here THROWS rather than being quietly
@@ -218,7 +221,7 @@ const ADVISORY_EMPTY_LITERAL: string = (() => {
  */
 function renderedExemptSection(entry: CapExemptSection): readonly string[] {
   if (entry.heading === IMPLEMENT_EVIDENCE_HEADING) {
-    return renderImplementReportEvidence({}).lines;
+    return (emptyEvidence ??= renderImplementReportEvidence({}).lines);
   }
   if (entry.stage === "implement" && /advisory/i.test(entry.heading)) {
     return [entry.heading, ADVISORY_EMPTY_LITERAL];

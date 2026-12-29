@@ -442,12 +442,12 @@ describe("AC-STE-558.3 — both scanners are numbered registrations", () => {
     // Amended by AC-STE-680.6: probe count 87 -> 88.
     // Amended by AC-STE-693.6: probe count 88 -> 89.
     // Amended by AC-STE-723.7: probe count 89 -> 90.
-    expect(liveProbeCount()).toBe(91); // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91.
+    expect(liveProbeCount()).toBe(92); // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91. // Amended by AC-STE-977.10 (M_be0bd0): probe count 91 -> 92.
     expect(registrations.map((r) => r.number)).toEqual(
       // Amended by AC-STE-680.6: probe count 87 -> 88.
       // Amended by AC-STE-693.6: probe count 88 -> 89.
       // Amended by AC-STE-723.7: probe count 89 -> 90.
-      Array.from({ length: 91 }, (_, i) => i + 1), // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91.
+      Array.from({ length: 92 }, (_, i) => i + 1), // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91. // Amended by AC-STE-977.10 (M_be0bd0): probe count 91 -> 92.
     );
   });
 
@@ -605,14 +605,14 @@ describe("AC-STE-558.4 — each registration is an order a reader can carry out"
 // Amended by AC-STE-680.6: the previous count is now 87 (probe #88 landed), so the staleness half stays live.
 // Amended by AC-STE-693.6: probe count 88 -> 89.
 // Amended by AC-STE-723.7: probe count 89 -> 90.
-const STALE_PROBE_COUNT = 90; // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91.
+const STALE_PROBE_COUNT = 91; // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91. // Amended by AC-STE-977.10 (M_be0bd0): probe count 91 -> 92.
 /** The count after this FR registers both scanners. */
 // Amended by AC-STE-659.3: probe count 85 -> 86.
 // Amended by AC-STE-673.6: probe count 86 -> 87.
 // Amended by AC-STE-680.6: probe count 87 -> 88.
 // Amended by AC-STE-693.6: probe count 88 -> 89.
 // Amended by AC-STE-723.7: probe count 89 -> 90.
-const NEW_PROBE_COUNT = 91; // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91.
+const NEW_PROBE_COUNT = 92; // Amended by AC-STE-879.4 (M_43bc84): probe count 90 -> 91. // Amended by AC-STE-977.10 (M_be0bd0): probe count 91 -> 92.
 
 /**
  * Every surface carrying the probe count, as `[plugin-relative-or-README path,
@@ -904,7 +904,8 @@ describe("AC-STE-558.7 — the pin moved at most once, and only downward", () =>
     // Amended by M_d1b4b7/STE-719: the 116 -> 115 lowering names STE-719.
     // Amended by AC-STE-756.10 (M_d1e7b1): the 115 -> 54 lowering names STE-756.
     // Amended by STE-906 (M_ef060c): the 54 -> 52 lowering names STE-906.
-    const LATER_MOVES = ["STE-602", "STE-603", "STE-605", "STE-612", "STE-677", "STE-706", "STE-717", "STE-719", "STE-756", "STE-906"]; // Amended by STE-906 (M_ef060c)
+    // Amended by STE-979 (M_be0bd0): the 52 -> 48 lowering names STE-979.
+    const LATER_MOVES = ["STE-602", "STE-603", "STE-605", "STE-612", "STE-677", "STE-706", "STE-717", "STE-719", "STE-756", "STE-906", "STE-979"]; // Amended by STE-979 (M_be0bd0)
     const laterEntries = ORDERED_UNREACHABLE_PIN_LEDGER.filter((m) =>
       LATER_MOVES.some((fr) => m.rationale.includes(fr)),
     ).length;

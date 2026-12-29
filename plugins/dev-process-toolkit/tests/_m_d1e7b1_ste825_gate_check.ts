@@ -278,9 +278,38 @@ export function undoSte969(text: string): string {
   return lines.join("\n");
 }
 
-/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35); Amended by AC-STE-923.4 (M_c11bba); Amended by AC-STE-924.4 (M_29ab3f); Amended by AC-STE-925.6 (M_29ab3f); Amended by AC-STE-929.3 (M_29ab3f); Amended by AC-STE-969.11 (M_498ac7) */
+/**
+ * STE-977 (M_be0bd0) — probe #92's registration, net zero: row 92 directly after row 91, paid for
+ * by joining the two probe-authoring-contract lines that open "integration test can drift", and the
+ * next-probe sentence moved #92 -> #93. All three as exact bytes, at their place in the shipped
+ * file. Amended by AC-STE-977.10 (M_be0bd0)
+ */
+export const STE_977_ROW_LINE = 180;
+export const STE_977_ROW = "92. **`best_practices_departures`** — call `runBestPracticesDeparturesProbe(projectRoot)` from `adapters/_shared/src/best_practices_departures_probe.ts`. **Severity: error.** Every row of `specs/best-practices-departures.yaml`, the file of approved departures from a registered best-practices document, must parse, name a registered document and quote a sentence or line that document still holds; a malformed file is one **GATE FAILED** violation, and each row that names an unregistered document or a quote that is gone is one more, naming the row's id. A new row with no receipt in this checkout is a **GATE PASSED WITH NOTES** row, never a failure, because another checkout or CI never has the receipt. Violation shape follows probe #16/#63: `note` is `<repo-relative-file>:<line> — <reason>`, `message` is the NFR-10 canonical shape with `Remedy:` and `Context:` sub-lines. Vacuous when the manifest is absent or empty, or when the departures file is absent; a malformed manifest is probe #76's to report. The module carries the `if (import.meta.main)` front door probe #81 requires, so this registration is ordered AND reachable. Test coverage: `tests/m_be0bd0-ste-977-probe.test.ts`. (M_be0bd0)";
+/** The joined line in the shipped file, and the two lines it was. */
+export const STE_977_JOIN_LINE = 210;
+export const STE_977_JOIN_BEFORE: readonly [string, string] = ["integration test can drift from the implementation without detection. The", "test must cover both a positive fixture (probe passes clean) and a"];
+export const STE_977_NEXT_LINE = 253;
+export const STE_977_NEXT_BEFORE = "registering probe #92 will turn probe #81 red";
+export const STE_977_NEXT_AFTER = "registering probe #93 will turn probe #81 red";
+
+/** The file with the STE-977 registration taken out, or the input unchanged if any part is not byte-for-byte in place. Amended by AC-STE-977.10 (M_be0bd0) */
+export function undoSte977(text: string): string {
+  const lines = text.split("\n");
+  if (lines[STE_977_ROW_LINE - 1] !== STE_977_ROW) return text;
+  if (!lines[STE_977_ROW_LINE - 2]?.startsWith("91. ")) return text;
+  if (lines[STE_977_JOIN_LINE - 1] !== STE_977_JOIN_BEFORE.join(" ")) return text;
+  const next = lines[STE_977_NEXT_LINE - 1];
+  if (next === undefined || !next.startsWith("**Registering a probe now costs one line probe #81 counts.**") || next.split(STE_977_NEXT_AFTER).length !== 2 || next.includes(STE_977_NEXT_BEFORE)) return text;
+  lines[STE_977_NEXT_LINE - 1] = next.replace(STE_977_NEXT_AFTER, STE_977_NEXT_BEFORE);
+  lines.splice(STE_977_JOIN_LINE - 1, 1, ...STE_977_JOIN_BEFORE);
+  lines.splice(STE_977_ROW_LINE - 1, 1);
+  return lines.join("\n");
+}
+
+/** Every admission to gate-check/SKILL.md undone, later edits first. Amended by AC-STE-756.6 (M_d1e7b1); Amended by AC-STE-869.3 (M_b054b1); Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35); Amended by AC-STE-923.4 (M_c11bba); Amended by AC-STE-924.4 (M_29ab3f); Amended by AC-STE-925.6 (M_29ab3f); Amended by AC-STE-929.3 (M_29ab3f); Amended by AC-STE-969.11 (M_498ac7); Amended by AC-STE-977.10 (M_be0bd0) */
 export function undoGateCheckM_d1e7b1(text: string): string {
-  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(undoSte898(undoSte923(undoSte924(undoSte925(undoSte929(undoSte969(text)))))))))));
+  return undoSte825(undoSte756(undoSte869(undoSte879(undoSte894(undoSte898(undoSte923(undoSte924(undoSte925(undoSte929(undoSte969(undoSte977(text))))))))))));
 }
 
 /** Where a pre-M_d1e7b1 1-based line of gate-check/SKILL.md sits now (both insertions). */

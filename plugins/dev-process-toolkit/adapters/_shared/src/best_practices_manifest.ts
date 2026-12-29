@@ -489,7 +489,7 @@ export function findEntry(
  * Everything else is literal. Matching is against repo-relative paths,
  * full-string anchored — never a substring/`includes` shortcut.
  */
-function globToRegExp(glob: string): RegExp {
+export function globToRegExp(glob: string): RegExp {
   // Collapse redundant `**` runs (`****`, `**/**`, `**/**/**`, …) to a single
   // `**` so adjacent (?:[^/]+/)* groups never stack — the stacked form is the
   // classic catastrophic-backtracking shape on long non-matching paths.
@@ -539,6 +539,52 @@ export function selectEntriesForChangedFiles(
     const patterns = entry.scope.map(globToRegExp);
     return changedFiles.some((file) => patterns.some((re) => re.test(file)));
   });
+}
+
+export type SelectedDocument =
+  | { entry: BestPracticesEntry; bytes: number; sha256: string }
+  | { entry: BestPracticesEntry; refused: string };
+
+export function readDocument(entry: BestPracticesEntry, repoRoot: string): SelectedDocument {
+  const docAbs = join(repoRoot, entry.path);
+  // AC-STE-878.4: a missing document is a per-entry refusal, never exit 2.
+  // A directory is no document either: it refuses the same way.
+  if (!isRegularDocument(docAbs)) return { entry, refused: "missing" };
+  // AC-STE-878.3: size check before the read — a refused document is never read.
+  const statBytes = statSync(docAbs).size;
+  if (entry.max_bytes !== undefined && statBytes > entry.max_bytes) {
+    return { entry, refused: `${statBytes}` };
+  }
+  // One read feeds both the printed size and the digest, so they always
+  // describe the same bytes even if the file changed after the stat.
+  let content: Buffer;
+  try {
+    content = readFileSync(docAbs);
+  } catch {
+    return { entry, refused: "missing" };
+  }
+  const bytes = content.length;
+  if (entry.max_bytes !== undefined && bytes > entry.max_bytes) return { entry, refused: `${bytes}` };
+  const sha256 = sha256Hex(content);
+  // AC-STE-879.5: a declared digest that no longer matches refuses the entry.
+  if (entry.sha256 !== undefined && entry.sha256 !== sha256) return { entry, refused: `sha256 ${sha256}` };
+  return { entry, bytes, sha256 };
+}
+
+/** The entries scoped to `changedFiles`, each with its document read or refused. */
+export function selectDocuments(
+  manifest: BestPracticesManifest,
+  changedFiles: readonly string[],
+  repoRoot: string,
+): SelectedDocument[] {
+  return selectEntriesForChangedFiles(manifest, changedFiles).map((entry) => readDocument(entry, repoRoot));
+}
+
+/** One selected document as the `select` leg prints it. */
+export function formatSelectedDocument(doc: SelectedDocument): string {
+  return "refused" in doc
+    ? `refused: ${doc.entry.name} ${doc.refused}`
+    : `${doc.entry.name}\t${doc.entry.path}\t${doc.bytes}\t${doc.sha256}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -668,7 +714,9 @@ if (import.meta.main) {
     process.exit(0);
   }
   const changed = filesRaw.split(/\s+/).filter(Boolean);
-  const selected = selectEntriesForChangedFiles(manifest, changed);
+  // Documents resolve against the specs directory's parent — the same base the
+  // `add` leg and probe #91 use — never the process cwd.
+  const selected = selectDocuments(manifest, changed, dirname(resolve(specsDir)));
   if (selected.length === 0) {
     // Distinct from the no-manifest disposition above: entries exist, none
     // scoped to these files. Never silent — an empty stdout would collapse
@@ -676,44 +724,6 @@ if (import.meta.main) {
     console.log("no-match: entries exist but none scoped to the changed files");
     process.exit(0);
   }
-  // Documents resolve against the specs directory's parent — the same base the
-  // `add` leg and probe #91 use — never the process cwd.
-  const repoRoot = dirname(resolve(specsDir));
-  for (const entry of selected) {
-    const docAbs = join(repoRoot, entry.path);
-    // AC-STE-878.4: a missing document is a per-entry refusal, never exit 2.
-    // A directory is no document either: it refuses the same way.
-    if (!isRegularDocument(docAbs)) {
-      console.log(`refused: ${entry.name} missing`);
-      continue;
-    }
-    // AC-STE-878.3: size check before the read — a refused document is never read.
-    const statBytes = statSync(docAbs).size;
-    if (entry.max_bytes !== undefined && statBytes > entry.max_bytes) {
-      console.log(`refused: ${entry.name} ${statBytes}`);
-      continue;
-    }
-    // One read feeds both the printed size and the digest, so they always
-    // describe the same bytes even if the file changed after the stat.
-    let content: Buffer;
-    try {
-      content = readFileSync(docAbs);
-    } catch {
-      console.log(`refused: ${entry.name} missing`);
-      continue;
-    }
-    const bytes = content.length;
-    if (entry.max_bytes !== undefined && bytes > entry.max_bytes) {
-      console.log(`refused: ${entry.name} ${bytes}`);
-      continue;
-    }
-    const sha256 = sha256Hex(content);
-    // AC-STE-879.5: a declared digest that no longer matches refuses the entry.
-    if (entry.sha256 !== undefined && entry.sha256 !== sha256) {
-      console.log(`refused: ${entry.name} sha256 ${sha256}`);
-      continue;
-    }
-    console.log(`${entry.name}\t${entry.path}\t${bytes}\t${sha256}`);
-  }
+  for (const doc of selected) console.log(formatSelectedDocument(doc));
   process.exit(0);
 }
