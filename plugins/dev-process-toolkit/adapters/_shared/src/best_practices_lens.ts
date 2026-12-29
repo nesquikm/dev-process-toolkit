@@ -19,6 +19,7 @@ import { operatorApproval, receiptsOfKind, storeReceipt } from "./best_practices
 import { runLocalGit } from "./local_git_limit";
 import { withLock } from "./process_lock";
 import { findFrName } from "./best_practices_fr";
+import { oneLine } from "./best_practices_lens_gate";
 import { BestPracticesDeparturesShapeError, departureCovers, designNote, FR_ID, listDepartures, quoteProblem, type DepartureRow } from "./best_practices_departure";
 import {
   BestPracticesManifestShapeError,
@@ -94,6 +95,8 @@ interface FinishedRecord extends LensRecord {
   documentFindings: DocumentFinding[];
   /** The digests of the changed files and of the documents at `finish`, by path. */
   digests: Record<string, string | null>;
+  /** The ids of the findings whose verdict no longer held at `finish`. Absent in a record of an older version. */
+  reopened?: string[];
 }
 
 interface LensFile {
@@ -484,7 +487,8 @@ const hasStrings = (value: Record<string, unknown>, keys: readonly string[]): bo
 function isStoredVerdict(value: unknown): boolean {
   if (value === undefined) return true;
   if (!isObject(value) || !VERDICT_WORDS.includes(value.word as string)) return false;
-  return typeof value.text === (value.word === "open" || value.word === "fixed" ? "undefined" : "string");
+  if (value.word === "open" || value.word === "fixed") return value.text === undefined;
+  return typeof value.text === "string" && value.text.trim() !== "";
 }
 
 function isStoredFinding(value: unknown): boolean {
@@ -509,6 +513,8 @@ function isLensFile(value: unknown): value is LensFile {
   if (givenBase !== undefined && !(isObject(givenBase) && hasStrings(givenBase, ["sha", "ref"]))) return false;
   if (finished === null) return true;
   if (!isLensRecord(finished) || !Array.isArray(finished.documentFindings) || !isObject(finished.digests)) return false;
+  const { reopened } = finished;
+  if (reopened !== undefined && !(Array.isArray(reopened) && reopened.every((id) => typeof id === "string"))) return false;
   return finished.documentFindings.every((d) => isObject(d) && hasStrings(d, ["id", "document", "path", "what"]));
 }
 
@@ -721,10 +727,10 @@ function givenVerdict(finding: StoredFinding): string {
  * The verdict of each finding as it holds now, with what `finish` shows after
  * it: a `fixed`, `departure` or `rule-exception` verdict whose ground is gone is `open`.
  * At a commit a `rule-exception` is not checked again, because no edit of a document
- * after `finish` may refuse one, and rows that git kept from being read (null) close
- * what they closed at `finish`.
+ * after `finish` may refuse one, and git may keep the rows from being read (null):
+ * both verdicts are then as `finish` left them.
  */
-function standing(root: string, findings: readonly StoredFinding[], commit?: { rows: () => DepartureRow[] | null }) {
+function standing(root: string, findings: readonly StoredFinding[], commit?: { rows: () => DepartureRow[] | null; reopened: readonly string[] }) {
   let rows: DepartureRow[] | null | undefined;
   return findings.map((finding) => {
     const word = givenVerdict(finding);
@@ -735,9 +741,16 @@ function standing(root: string, findings: readonly StoredFinding[], commit?: { r
       const gone = exceptionProblem(root, finding, finding.verdict?.text ?? ""); // mutation: exception-at-finish
       if (gone !== null) return open;
     }
+    if (word === "rule-exception" && commit !== undefined) {
+      const reopened = commit.reopened.includes(finding.id); // mutation: exception-at-commit
+      if (reopened) return open;
+    }
     if (word !== "departure") return { ...open, word, shown: finding.verdict?.text };
     if (rows === undefined) rows = commit === undefined ? countingRows(root) : commit.rows();
-    if (rows === null) return { ...open, word };
+    if (rows === null) {
+      const reopened = commit?.reopened.includes(finding.id) === true; // mutation: departure-at-commit
+      return reopened ? open : { ...open, word };
+    }
     const row = rows.find((r) => r.id === finding.verdict?.text);
     if (row === undefined) return open;
     return { ...open, word, shown: howApproved(row.approved) };
@@ -783,7 +796,7 @@ async function finish(root: string, frId?: string): Promise<string[]> {
       const text = shown === undefined ? "" : ` — ${shown}`;
       return [`${formatFinding(f, word)} — ${f.what}${text}`];
     }),
-  ];
+  ].map(oneLine);
 }
 
 /** Grades the running record and stores the finished copy of it. */
@@ -796,7 +809,10 @@ function storeFinished(
   const running = stored?.running ?? { documents: {}, findings: [] };
   const documents: (DocumentFinding & { confirmed?: string | null })[] = [...documentFindings(running.documents, selected), ...weakened];
   const open = documents.filter((d) => !d.confirmed);
-  const applying = standing(root, running.findings.filter((finding) => changed.includes(finding.file)));
+  const inChange = (finding: StoredFinding) => changed.includes(finding.file);
+  // A `rule-exception` is judged for every file: the hook does not check it again when the file changes later.
+  const judged = standing(root, running.findings.filter((finding) => inChange(finding) || givenVerdict(finding) === "rule-exception"));
+  const applying = judged.filter(({ finding }) => inChange(finding));
   const verdicts = [...documents.map((d) => (d.confirmed ? "confirmed" : "open")), ...applying.map((a) => a.word)];
   const counts = countsLine(verdicts);
 
@@ -804,7 +820,8 @@ function storeFinished(
     const digests: FinishedRecord["digests"] = {};
     for (const file of changed) digests[file] = fileDigest(join(root, file));
     for (const doc of selected) if (!("refused" in doc)) digests[doc.entry.path] = doc.sha256;
-    writeLensFile(root, place, { ...stored, running, finished: { ...running, documentFindings: open.map(({ id, document, path, what }) => ({ id, document, path, what })), digests } });
+    const reopened = judged.filter(({ finding, word }) => word === "open" && givenVerdict(finding) !== "open").map(({ finding }) => finding.id);
+    writeLensFile(root, place, { ...stored, running, finished: { ...running, documentFindings: open.map(({ id, document, path, what }) => ({ id, document, path, what })), digests, reopened } });
   }
   return { documents, applying, counts };
 }
@@ -911,6 +928,8 @@ export interface OpenRecord {
   /** True when the running record says something the finished one does not. */
   stale: boolean;
   open: OpenFinding[];
+  /** True when the last `finish` itself reopened one of them. */
+  reopened: boolean;
   /** Departure rows that would close one of them, but have no FR yet. */
   waiting: string[];
   /** Why the departures file cannot be read; null when it can, or was not needed. */
@@ -983,7 +1002,7 @@ export function recordsAtCommit(root: string): { branchUnknown: string | null; r
     broken = reasonLine(root, read.error);
     return (listed = []);
   };
-  const commit = { rows: () => departures()?.filter((r) => r.counts).map((r) => r.row) ?? null };
+  const rows = () => departures()?.filter((r) => r.counts).map((r) => r.row) ?? null;
 
   let unreadable = 0;
   const records = places.flatMap(({ path, branch }): OpenRecord[] => {
@@ -992,6 +1011,7 @@ export function recordsAtCommit(root: string): { branchUnknown: string | null; r
     const stored = "value" in read ? read.value : null;
     const finished = stored?.finished;
     if (!stored || !finished) return [];
+    const commit = { rows, reopened: finished.reopened ?? [] };
     const { found, failure: error } = lookFrom(stored.givenBase);
     // Neither today nor at the base has the manifest an entry.
     if (found === null && error === undefined) return [];
@@ -1006,6 +1026,7 @@ export function recordsAtCommit(root: string): { branchUnknown: string | null; r
       written: dayOf(statSync(path)),
       stale: recordedContent(stored.running) !== recordedContent(finished),
       open,
+      reopened: open.some((o) => commit.reopened.includes(o.id)),
       waiting: waiting.map(({ row }) => row.id),
       departuresBroken: broken,
       unchecked: error === undefined ? null : failureText(root, error),
@@ -1045,7 +1066,7 @@ export function lensReasons(root: string): string[] {
       ...reasons,
       ...lateDocuments(finished, found).map((name) => `lens: ${name} applies now and was not reviewed, run \`record\` and \`finish\``),
       ...openFindings(root, finished, found).map((f) => `lens: open finding ${f.id} ${f.document} ${f.where} — ${f.what}`),
-    ];
+    ].map(oneLine);
   } catch (err) {
     return [`lens: ${reasonLine(root, err)}`];
   }

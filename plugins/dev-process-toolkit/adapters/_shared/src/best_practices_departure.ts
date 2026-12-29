@@ -785,8 +785,11 @@ function checkReadable(name: string, given: string, most: number): void {
   if (tooLong) refuseValue(`the ${name} is longer than ${most} characters.`);
 }
 
-/** Paths no project has. A glob that matches one of them says nothing about which files it means. */
-const MADE_UP_PATHS = ["zq7kx", "zq7kx.w9vjq", "zq7/kx2", "zq7/kx2.w9vjq", "zq7/kx2/pj4", "zq7/kx2/pj4.w9vjq"];
+/** Paths no project has, as deep as the glob. A glob that matches one of them says nothing about which files it means. */
+function madeUpPaths(glob: string): string[] {
+  const deep = `${"zq7/".repeat(Math.max(2, glob.split("/").length - 1))}pj4`;
+  return ["zq7kx", "zq7/kx2", deep].flatMap((path) => [path, `${path}.w9vjq`]);
+}
 
 function checkDeparture(root: string, manifest: BestPracticesManifest, v: Departure): void {
   checkReadable("reason", v.reason, 300);
@@ -804,7 +807,7 @@ function checkDeparture(root: string, manifest: BestPracticesManifest, v: Depart
     // Such characters stand for themselves, so they are fine only in the path of a real file.
     const syntax = /[{[]|^!/.test(plain) && ![...(files ??= projectFiles(root, resolveBestPracticesBase(root)))].some((path) => pattern.test(path)); // mutation: glob-syntax
     if (syntax) refuseValue(`the glob \`${glob}\` matches no file: \`{\`, \`[\` and a leading \`!\` have no special meaning here. Pass several \`--glob\`.`);
-    const coversAll = MADE_UP_PATHS.some((path) => pattern.test(path)); // mutation: covers-all
+    const coversAll = madeUpPaths(plain).some((path) => pattern.test(path)); // mutation: covers-all
     if (coversAll) refuseValue(`the glob \`${glob}\` covers every file, or every file of a folder level.`);
   }
   checkReadable("list of globs", v.files.join(" "), 600);

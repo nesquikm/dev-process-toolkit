@@ -229,7 +229,7 @@ When no base is found, `files` says what to do. `files --base <ref>` is accepted
 
 `pre-commit-gate-check` refuses a commit while the last finished record of this checkout and branch has an open finding that still applies, also when the gate evidence is valid. The refusal names each finding, the record's branch and date, and the ways to close it: give a verdict, then run `finish`.
 
-- It checks `fixed` and `departure` again. A finding stops applying when its file no longer differs from the base.
+- It checks `fixed` and `departure` again. A `rule-exception` stays as the last `finish` left it. When `finish` reopened a finding and its sentence or row is back, run `finish` again. A finding stops applying when its file no longer differs from the base.
 - It does nothing without a finished record, and for a commit of spec files only.
 - When git fails, each finding keeps the state it had at the last `finish`. The refusal says so. Try the same commit with a working git before you give a verdict.
 - When git cannot name the branch, every finished record of the checkout counts. A detached HEAD is not such a case: all detached states share one record of their own.
@@ -251,7 +251,7 @@ When no base is found, `files` says what to do. `files --base <ref>` is accepted
 - The record of the design check is in this checkout only.
 - A document that this branch removed from the manifest is not in the design check. The lens raises it.
 - The commit hook looks at every change against the base, on disk or staged, not only at what this commit contains. A commit that leaves out a finding's file is refused too.
-- A document edited after `finish` never makes the commit hook refuse.
+- A document edited after `finish` makes the commit hook refuse in one case only: it no longer holds the rule that an approved departure refers to. That departure then no longer counts, so its finding is open again.
 - All detached states share one record. Its open findings stay until they get a verdict; running the lens again does not remove them.
 - In a subfolder project whose manifest an earlier commit deleted, the commit hook finds the record only when the commit runs from inside that folder.
 - A finished lens record stays valid for the whole branch. When a later change on it brings in no new document, the report only counts the changed files.

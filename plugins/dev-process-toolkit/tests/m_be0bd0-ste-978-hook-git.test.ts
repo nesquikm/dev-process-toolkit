@@ -1,11 +1,11 @@
 // AC-STE-978.12 — the lens step of the commit hook when git fails, and what it re-checks of each verdict.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   APP, DOC_REL, DOCUMENT, FILE_REL, LENS_BASE, OTHER_QUOTE, QUOTE, SRC, V,
-  cleanup, commit as commitFiles, finding, git, lensRepo, loadDeparture, mutatedSrc, newDocRepo, ok, put, recorded, repo, row, run, withSession, yamlOf,
+  assign, cleanup, commit as commitFiles, finding, git, lensRepo, loadDeparture, mutatedSrc, newDocRepo, ok, put, recorded, repo, row, run, withSession, yamlOf,
 } from "./_m_be0bd0_fixture";
 import { GATE, hook, transcript } from "./_m_be0bd0_hook_fixture";
 import { ALL_FAILURES, CRASH, HUNG_BOUND_MS, broken, cleanup as cleanupGit, gitSays } from "./_m_24ce48_ste974_fixture";
@@ -175,6 +175,88 @@ describe("what the hook re-checks", () => {
     expect(commit(root).code).toBe(0);
     put(root, DOC_REL, `# API rules\n\n${QUOTE}\n`);
     expect(commit(root)).toEqual({ code: 0, out: "", err: "" });
+  }, T);
+
+  const NO_EXCEPTION = `# API rules\n\n${QUOTE}\n`;
+  const PASSES = { code: 0, out: "", err: "" };
+  const refused = (r: { code: number; err: string }, id: string) => [r.code, r.err.includes(id)];
+  /** `finish` for a finding whose verdict lost its ground: the sentence of a `rule-exception`, or the row of a departure. */
+  async function reopened(kind: "rule-exception" | "departure", src: string = SRC): Promise<{ root: string; id: string }> {
+    const root = newDocRepo();
+    put(root, ".gitignore", ".dpt/\n");
+    const id = finishedWith(root, kind === "departure" ? [kind, await departed(root)] : [kind, OTHER_QUOTE]);
+    if (kind === "departure") put(root, FILE_REL, "departures: []\n");
+    else {
+      put(root, DOC_REL, NO_EXCEPTION);
+      recorded(root, []); // else the finding `not-read:` refuses and hides this one
+    }
+    expect(ok(root, ["finish"], src)).toContain(`${id} open`);
+    return { root, id };
+  }
+  /** Changes what `finish` stored, as an older version or a person would have left it. */
+  function stored(root: string, change: (finished: any) => void): void {
+    const folder = join(root, ".dpt");
+    const path = (readdirSync(folder, { recursive: true }) as string[]).map((name) => join(folder, name)).find((name) => name.endsWith(".json") && readFileSync(name, "utf8").includes('"finished"'))!;
+    const file = JSON.parse(readFileSync(path, "utf8"));
+    change(file.finished);
+    writeFileSync(path, JSON.stringify(file));
+  }
+
+  test.each(["rule-exception", "departure"] as const)("a `%s` that `finish` reopened is refused, also when git fails", async (kind) => {
+    const { root, id } = await reopened(kind);
+    expect(refused(commit(root), id)).toEqual([2, true]);
+    for (const failure of ALL_FAILURES) expect(refused(commit(root, broken(failure).env), id)).toEqual([2, true]);
+    expect(refused(commit(root, broken("killed", "cat-file").env), id)).toEqual([2, true]);
+  }, T);
+
+  test("the sentence is back: the refusal says to run `finish`, and then the commit passes", async () => {
+    const { root, id } = await reopened("rule-exception");
+    put(root, DOC_REL, DOCUMENT);
+    recorded(root, []);
+    const r = commit(root);
+    expect(refused(r, id)).toEqual([2, true]);
+    expect(r.err).toContain("when what its verdict relied on is back, run `finish` again");
+    ok(root, ["finish"]);
+    expect(commit(root)).toEqual(PASSES);
+  }, T);
+
+  test("a `rule-exception` that is gone counts for a file that was as at the base at `finish`", () => {
+    const root = newDocRepo();
+    put(root, ".gitignore", ".dpt/\n");
+    const id = finishedWith(root, ["rule-exception", OTHER_QUOTE]);
+    put(root, DOC_REL, NO_EXCEPTION);
+    recorded(root, []);
+    put(root, APP, V(1));
+    expect(ok(root, ["finish"])).not.toContain(id);
+    expect(commit(root)).toEqual(PASSES);
+    put(root, APP, V(7));
+    expect(refused(commit(root), id)).toEqual([2, true]);
+  }, T);
+
+  test("a record of an older version does not say what `finish` reopened, and is still read; a damaged one is skipped", async () => {
+    const { root } = await reopened("rule-exception");
+    stored(root, (finished) => delete finished.reopened);
+    expect(commit(root)).toEqual(PASSES);
+    stored(root, (finished) => (finished.reopened = [1]));
+    expect(commit(root)).toEqual(PASSES);
+    expect(run(join(SRC, "best_practices_lens.ts"), ["finish"], root).err).toContain("does not have the shape of a record");
+  }, T);
+
+  test("a verdict with a blank text is a damaged record: `finish` refuses, the hook skips it", () => {
+    const root = lensRepo();
+    finishedWith(root, ["claim-false", "No."]);
+    stored(root, (finished) => (finished.findings[0].verdict.text = " "));
+    expect(run(join(SRC, "best_practices_lens.ts"), ["finish"], root).code).toBe(1);
+    expect(commit(root)).toEqual(PASSES);
+  }, T);
+
+  test.each([["rule-exception", "exception-at-commit", undefined], ["departure", "departure-at-commit", "cat-file"]] as const)("mutation: the hook does not ask what `finish` reopened, %s", async (kind, mark, broke) => {
+    const { root, id } = await reopened(kind);
+    const env = broke === undefined ? {} : broken("killed", broke).env;
+    const through = (change: ((line: string) => string) | null) =>
+      refused(commit(root, env, dirname(dirname(dirname(mutatedSrc("best_practices_lens.ts", (l) => l.trimEnd().endsWith(`// mutation: ${mark}`), change))))), id);
+    expect(through(null)).toEqual([2, true]);
+    expect(through(assign("false"))).toEqual([0, false]);
   }, T);
 
   test("the printed command works when pasted from the commit's folder", () => {

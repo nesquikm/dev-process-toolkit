@@ -302,7 +302,7 @@ describe("AC-STE-977.6 what ask and approve refuse", () => {
     ["a short quote", { quote: "Never log secrets." }, "four words"],
     ["a quote that is not in the document", { quote: "Every handler returns a plain result." }, "word for word"],
     ["no glob", { files: [] }, "--glob"],
-    ...["*", "**", "**/*", "**/**", "***", "./**", "**/*.*", "*/**", "*.*", "?*", "*/*"].map((g): [string, any, string] => [`the glob ${g}`, { files: ["src/a.ts", g] }, "every file"]),
+    ...["*", "**", "**/*", "**/**", "***", "./**", "**/*.*", "*/**", "*.*", "?*", "*/*", "*/*/*/*", "*/*/*/*.*", "**/*/*/*/*", "./*/*/*/*/*"].map((g): [string, any, string] => [`the glob ${g}`, { files: ["src/a.ts", g] }, "every file"]),
     ["an absolute glob", { files: ["/srv/app/**"] }, "absolute"],
     ["a glob that leaves the project", { files: ["../other/**"] }, "outside"],
     ["an empty glob", { files: [" "] }, "glob"],
@@ -321,6 +321,10 @@ describe("AC-STE-977.6 what ask and approve refuse", () => {
     ]),
     ["an FR that is no id", { fr: "ABC 12" }, "FR id"],
   ];
+  test.each(["src/**", "src/*/*/*", "**/*.ts", "*/*/*/*.ts"])("a deep glob that names something is accepted: %s", (glob) => {
+    expect(consent("ask", refusalRoot(), { files: [glob] }).code).toBe(0);
+  }, T);
+
   test.each(cases)("%s", (_name, over, says) => {
     const root = refusalRoot();
     for (const verb of ["ask", "approve"] as const) {

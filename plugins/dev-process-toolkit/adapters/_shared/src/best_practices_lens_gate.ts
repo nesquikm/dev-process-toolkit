@@ -13,7 +13,7 @@ const MANIFESTS = ":(glob)**/specs/best-practices.yaml";
 /** Words for a shell, so that a printed command works when pasted. */
 const quoted = (word: string): string => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
 
-const oneLine = (text: string): string => text.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ").trim();
+export const oneLine = (text: string): string => text.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ").trim();
 
 function realOr(path: string): string {
   try {
@@ -108,6 +108,7 @@ function recordLines(project: string, record: OpenRecord, branchUnknown: string 
     `Best-practices record of ${recordName(record)}, written ${record.written}, project ${project}:`,
     ...record.open.map((f) => `- ${oneLine(`${f.id} ${f.document} ${f.where} — ${f.what}`)}`),
     ...(record.stale ? ["- the last record is not finished, run `finish` again"] : []),
+    ...(record.reopened ? ["- the last `finish` reopened a finding: when what its verdict relied on is back, run `finish` again"] : []),
     ...record.waiting.map((id) => `- ${id} is approved, but no FR is assigned to it: run \`assign --id ${id} --fr <FR>\``),
     ...(record.departuresBroken === null ? [] : [`- no departure counts: ${oneLine(record.departuresBroken)}`]),
     ...(record.unchecked === null ? [] : [`- could not be checked again, so each finding has the state it had at the last \`finish\`${record.unchecked === branchUnknown ? "" : `: ${oneLine(record.unchecked)}`}`]),

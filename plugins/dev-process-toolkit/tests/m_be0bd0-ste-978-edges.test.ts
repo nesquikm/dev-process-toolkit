@@ -194,6 +194,7 @@ describe("AC-STE-978.6 a damaged record closes nothing", () => {
   const DAMAGE: [string, Damage][] = [
     ["an unknown verdict word", (f) => (f.verdict = { word: "banana" })],
     ["a verdict without its text", (f) => (f.verdict = { word: "claim-false" })],
+    ...["claim-false", "rule-exception", "departure"].map((word): [string, Damage] => [`the verdict ${word} and a blank text`, (f) => (f.verdict = { word, text: " \n" })]),
     ["a verdict that is no object", (f) => (f.verdict = "fixed")],
     ["no file", (f) => delete f.file],
     ["no digest", (f) => delete f.digest],
@@ -223,6 +224,17 @@ describe("AC-STE-978.6 a damaged record closes nothing", () => {
     stored.running.documents["api-rules"].state = "skimmed";
     writeFileSync(path, JSON.stringify(stored));
     expect(lens(root, ["finish"]).code).toBe(1);
+  }, T);
+
+  test("a finding or a verdict in two lines, or a file name with a line break, is one line in `finish` and in the report", () => {
+    const root = lensRepo();
+    put(root, "src/x\ny.ts", V(3));
+    const [first, second] = recorded(root, [finding({ file: "src/x\ny.ts", what: "bare\r\u2028string" }), finding({ what: "no\r\ntype" })]);
+    ok(root, ["verdict", second!, "claim-false", "It has\none."]);
+    const lines = ok(root, ["finish"]).split("\n");
+    expect(lines).toContain(`${first} open api-rules src/x y.ts:1 — bare string`);
+    expect(lines).toContain(`${second} claim-false api-rules src/a.ts:1 — no type — It has one.`);
+    expect(report(root).reasons).toEqual([`lens: open finding ${first} api-rules src/x y.ts:1 — bare string`]);
   }, T);
 
   test("every reason is one line without the project's path", () => {
