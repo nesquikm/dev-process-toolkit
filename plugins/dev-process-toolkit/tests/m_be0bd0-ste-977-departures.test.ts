@@ -58,7 +58,7 @@ describe("AC-STE-977.9 a git that fails", () => {
     const real = Bun.which("git")!;
     const consent = ["--document", "api-rules", "--quote", QUOTE, "--reason", "Old client.", "--glob", "src/**", "--fr", "ABC-12"];
     const COMMANDS: [string, string[]][] = [
-      [CLI, ["list"]], [CLI, ["ask", ...consent]], [CLI, ["approve", ...consent]],
+      [CLI, ["list"]], [CLI, ["design", "--file", "src/a.ts"]], [CLI, ["ask", ...consent]], [CLI, ["approve", ...consent]], [CLI, ["assign", "--id", "dep-000000000000", "--fr", "ABC-12"]],
       [join(SRC, "best_practices_lens.ts"), ["files"]], [join(SRC, "best_practices_lens.ts"), ["finish"]],
     ];
     for (const [does, says] of [['echo "fatal: invented trouble" >&2; exit 128', "fatal: invented trouble"], [null, "it could not be started ("]] as const) {

@@ -15,23 +15,29 @@
 // and `reason` are JSON strings, `files` is a JSON array of strings, the rest
 // are bare scalars. `fr: ""` is a departure approved before its FR has an id.
 
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { type BestPracticesBase, formatBaseLine, GitFailure, projectFiles, projectRootOf, readFileAtBase, resolveBestPracticesBase } from "./best_practices_base";
 import {
   BestPracticesManifestShapeError,
+  formatSelectedDocument,
   globToRegExp,
   isRegularDocument,
   parseManifestText,
   readManifest,
+  selectDocuments,
+  selectEntriesForChangedFiles,
   sha256Hex,
   type BestPracticesManifest,
+  type SelectedDocument,
 } from "./best_practices_manifest";
-import { departuresLockPath } from "./dpt_paths";
+import { departuresLockPath, designRecordPath } from "./dpt_paths";
+import { findFrName } from "./best_practices_fr";
 import { operatorApproval, receiptsOfKind, storeReceipt } from "./best_practices_consent";
 import { LockRefusal, withLock } from "./process_lock";
 import type { AskedQuestion } from "./operator_answer";
+import { ensureDptGitignore } from "./setup/dpt_gitignore";
 import { type Receipt, type ReceiptInput, writeReceipt } from "./tracker_receipts";
 
 export const DEPARTURES_REL = "specs/best-practices-departures.yaml";
@@ -39,6 +45,7 @@ export const DEPARTURES_REL = "specs/best-practices-departures.yaml";
 const MANIFEST_REL = "specs/best-practices.yaml";
 const RECEIPT_KIND = "best-practices-departure";
 const RECEIPT_DECISION = "approved";
+const ASSIGN_DECISION = "assigned";
 const NO_MANIFEST = `no-manifest: ${MANIFEST_REL} has no entries`;
 
 export interface DepartureRow {
@@ -221,6 +228,31 @@ function approvalReceipts(root: string): Receipt[] {
 
 const digestOf = (receipt: Receipt): unknown => (receipt.evidence as { digest?: unknown } | null)?.digest;
 
+/** What an assign receipt calls the approval it belongs to. */
+const approvalName = (receipt: Receipt): string => `${receipt.sessionId} ${receipt.createdAt}`;
+
+interface Assignment {
+  digest: unknown;
+  approval: unknown;
+  fr: unknown;
+}
+
+/** The FRs given to rows that were approved without one, in this checkout. */
+function assignments(root: string): Assignment[] {
+  return receiptsOfKind(root, RECEIPT_KIND)
+    .filter((receipt) => receipt.decision === ASSIGN_DECISION)
+    .map((receipt) => (receipt.evidence ?? {}) as unknown as Assignment);
+}
+
+/** True when `assign` gave this row its FR and nothing else changed since the approval. */
+function isAssigned(row: DepartureRow, approvals: Receipt[], assigned: Assignment[]): boolean {
+  const digest = departureDigest(row);
+  const emptied = departureDigest({ ...row, fr: "" });
+  const own = assigned.filter((a) => a.digest === digest); // mutation: assign-receipt
+  const same = own.some((a) => approvals.some((r) => approvalName(r) === a.approval && digestOf(r) === emptied)); // mutation: assign-compare
+  return same;
+}
+
 /** An error whose message is a refusal already: a file that does not follow its schema, a git that failed, a lock. */
 function isShapeError(e: unknown): e is BestPracticesDeparturesShapeError | BestPracticesManifestShapeError | GitFailure | LockRefusal {
   return e instanceof BestPracticesDeparturesShapeError || e instanceof BestPracticesManifestShapeError || e instanceof GitFailure || e instanceof LockRefusal;
@@ -259,7 +291,8 @@ function readDocument(root: string, relPath: string | undefined): string {
 /**
  * Today's rows, each with whether it counts: its document is registered and
  * holds its quote, and the same row is in the file at the base or a receipt in
- * this checkout holds its digest. A row is `stopped` when its document is no longer registered or no
+ * this checkout holds its digest, or an FR was assigned to it after its
+ * approval. A row is `stopped` when its document is no longer registered or no
  * longer holds its quote: no approval helps it. A row without an FR never
  * counts; it is `waiting` when it is approved and lacks only that.
  */
@@ -277,6 +310,7 @@ export function listDepartures(root: string): {
   const atBase = new Set(old.map(departureDigest));
   const approvals = approvalReceipts(root);
   const receipts = new Set(approvals.map(digestOf));
+  const assigned = assignments(root);
   const documents = new Map(readManifest(join(root, "specs")).best_practices.map((e) => [e.name, e.path]));
   const rows = today.map((row) => {
     const digest = departureDigest(row);
@@ -286,7 +320,7 @@ export function listDepartures(root: string): {
     // No approval helps a stopped row.
     const stop = path === undefined ? `The document \`${row.document}\` is not registered in ${MANIFEST_REL}.` : quote;
     const missing = base === null ? "No base was found" : "The row is not in the departures file at the base";
-    const approved = atBase.has(digest) || receipted;
+    const approved = atBase.has(digest) || receipted || isAssigned(row, approvals, assigned);
     const noFr = row.fr === ""; // mutation: empty-fr
     const waiting = noFr && receipted && stop === null;
     const unapproved = approved ? null : `${missing}, and no receipt in this checkout holds its digest.`;
@@ -460,11 +494,103 @@ export function quoteProblem(documentText: string, quote: string): string | null
   return "The quote is not in the document word for word.";
 }
 
+// STE-979 — the design check: one result per document selected for the files a
+// design names, stored per FR.
+
+const PLAIN_RESULTS = ["follows", "not relevant"];
+
+interface DesignResult {
+  document: string;
+  sha256: string;
+  result: "follows" | "not relevant" | "departs";
+  departure?: string;
+}
+
 class Refusal extends Error {
-  constructor(reason: string, remedy: string, mode: string) {
+  constructor(reason: string, remedy: string, mode = "best-practices-design") {
     super(`Refusing: ${reason}\nRemedy: ${remedy}\nContext: mode=${mode}`);
     this.name = "Refusal";
   }
+}
+
+function refuseResult(reason: string): never {
+  throw new Refusal(reason, "pass one `--result \"<document>=<result>\"` per selected document and re-run.");
+}
+
+function refuseDeparture(reason: string): never {
+  throw new Refusal(reason, "name a departure row that counts for this document, or let the design follow it.");
+}
+
+/** The named files relative to the root, as scopes are matched. Any other form would select no document. */
+function designFiles(root: string, names: string[]): string[] {
+  const refuse = (name: string, what: string): never => {
+    throw new Refusal(`\`${name}\` ${what}.`, "pass each file the design names as `--file <path>`, relative to the project root.");
+  };
+  return names.map((name) => {
+    if (name.trim() === "") refuse(name, "names no file");
+    const path = relative(resolve(root), resolve(root, name));
+    if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) refuse(name, "is outside the project");
+    const kind = path === "" || name.endsWith("/") ? "folder" : kindOf(join(root, path));
+    if (kind === "folder") refuse(name, "is a folder, there already or still to be made: name the files in it");
+    if (kind === "below a file") refuse(name, "is below a file");
+    if (kind === "absent" && /[`,*]/.test(path)) refuse(name, "is no file, and holds a backtick, a comma or a `*`");
+    return path.split(sep).join("/");
+  });
+}
+
+function kindOf(path: string): "file" | "folder" | "absent" | "below a file" {
+  try {
+    const found = statSync(path, { throwIfNoEntry: false });
+    return found === undefined ? "absent" : found.isDirectory() ? "folder" : "file";
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOTDIR") return "below a file";
+    throw e;
+  }
+}
+
+function readDesign(root: string, frId: string): { files: string[]; results: DesignResult[] } | null {
+  if (!FR_ID.test(frId)) return null;
+  try {
+    const record = JSON.parse(readFileSync(designRecordPath(root, frId), "utf8"));
+    const strings = (values: unknown[]) => values.every((v) => typeof v === "string");
+    const whole =
+      record.fr === frId &&
+      Array.isArray(record.files) &&
+      strings(record.files) &&
+      Array.isArray(record.results) &&
+      record.results.every(
+        (r: DesignResult) => strings([r.document, r.sha256]) && [...PLAIN_RESULTS, "departs"].includes(r.result),
+      );
+    return whole ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What is recorded for that FR's design, and what of it no longer holds;
+ * `applying` are the documents that apply to the change. Never throws.
+ */
+export function designNote(root: string, frId: string, applying: readonly SelectedDocument[]): string {
+  const record = readDesign(root, frId);
+  if (record === null) return "not recorded in this checkout";
+  const { results } = record;
+  let counting: Set<string>;
+  try {
+    const rows = results.some((r) => r.result === "departs") ? listDepartures(root).rows : [];
+    counting = new Set(rows.filter((r) => r.counts).map((r) => r.row.id));
+  } catch {
+    counting = new Set();
+  }
+  const now = new Map(applying.map((doc) => [doc.entry.name, "refused" in doc ? null : doc.sha256]));
+  const without = [...now.keys()].filter((name) => !results.some((r) => r.document === name));
+  const parts = [
+    ...(results.length === 0 ? ["no document applied to the named files"] : []),
+    ...(without.length === 0 ? [] : [`without ${without.join(", ")}`]),
+    ...results.filter((r) => now.has(r.document) && now.get(r.document) !== r.sha256).map((r) => `${r.document} changed since`),
+    ...results.filter((r) => r.result === "departs" && !counting.has(r.departure ?? "")).map((r) => `${r.departure} no longer counts`),
+  ];
+  return parts.length === 0 ? "recorded" : `recorded, ${parts.join("; ")}`;
 }
 
 /** True when the row's globs cover the file. The lens asks the same. */
@@ -472,13 +598,157 @@ export function departureCovers(row: DepartureRow, file: string): boolean {
   return row.files.some((glob) => globToRegExp(glob).test(file));
 }
 
+function noneSelected(root: string, files: string[]): string {
+  const absent = files.filter((file) => !existsSync(join(root, file)));
+  const line = "no-match: entries exist but none scoped to the files the design names";
+  return absent.length === 0 ? line : `${line}; not there yet: ${absent.join(", ")}`;
+}
+
 /** The FR that `--fr` names, as its file is named. Refused when there is none. */
-function frOf(root: string, typed: string, mode: string): string {
+async function frOf(root: string, typed: string, mode?: string): Promise<string> {
   if (!FR_ID.test(typed)) throw new Refusal(`${JSON.stringify(typed)} is not an FR id.`, "pass the FR's id to `--fr`.", mode);
-  if (!existsSync(join(root, "specs", "frs", `${typed}.md`))) {
-    throw new Refusal(`no FR \`${typed}\` in specs/frs.`, "pass the id of an FR that is not archived, or leave `--fr` out while the FR has no file.", mode);
+  let name: string | null;
+  try {
+    name = await findFrName(root, typed);
+  } catch (e) {
+    throw new Refusal(`the FR \`${typed}\` cannot be looked up: ${e instanceof Error ? e.message : String(e)}`, "fix that and re-run.", mode);
   }
-  return typed;
+  if (name === null) {
+    throw new Refusal(
+      `no FR \`${typed}\` in specs/frs. It is looked up by the tracker id, or by the \`id:\` line in a project without a tracker.`,
+      "pass the id of an FR that is not archived, or leave `--fr` out while the FR has no file.",
+      mode,
+    );
+  }
+  if (!FR_ID.test(name)) {
+    throw new Refusal(`the FR file \`specs/frs/${name}.md\` is not named by an FR id: a letter or digit first, then letters, digits, \`_\` or \`-\`.`, "rename the file and re-run.", mode);
+  }
+  return name;
+}
+
+function departureRows(root: string) {
+  try {
+    return listDepartures(root).rows;
+  } catch (e) {
+    if (isShapeError(e)) throw e;
+    const why = e instanceof Error ? e.message : String(e);
+    throw new Refusal(`cannot list the departures in ${DEPARTURES_REL}: ${why}`, "fix the file and re-run.");
+  }
+}
+
+/** Checks every result, then stores them for the FR, if one is named; a refusal stores nothing. */
+function checkDesign(root: string, manifest: BestPracticesManifest, frId: string | undefined, files: string[], given: string[]): string[] {
+  const documents = selectDocuments(manifest, files, root).map((doc) => {
+    if ("refused" in doc) {
+      throw new Refusal(
+        `the selected document \`${doc.entry.name}\` cannot be read: ${doc.refused}.`,
+        "fix the document or its manifest entry and re-run.",
+      );
+    }
+    return doc;
+  });
+  const wanted = `selected documents: ${documents.map((doc) => doc.entry.name).join(", ") || "none"}`;
+
+  const answers = new Map<string, string>();
+  for (const value of given) {
+    const at = value.lastIndexOf("=");
+    if (at === -1) refuseResult(`\`--result\` needs \`<document>=<result>\`, not \`${value}\`; ${wanted}.`);
+    const name = value.slice(0, at);
+    if (!documents.some((doc) => doc.entry.name === name)) refuseResult(`\`${name}\` is not a selected document; ${wanted}.`);
+    if (answers.has(name)) refuseResult(`two results for \`${name}\`.`);
+    answers.set(name, value.slice(at + 1));
+  }
+  const missing = documents.filter((doc) => !answers.has(doc.entry.name)); // mutation: design-missing
+  if (missing.length > 0) {
+    refuseResult(`no result for ${missing.map((doc) => `\`${doc.entry.name}\``).join(", ")}.`);
+  }
+
+  let rows: ReturnType<typeof departureRows> | undefined;
+  const results: DesignResult[] = [];
+  const table = ["| Document | Path | Result |", "| --- | --- | --- |"];
+  const uncovered: string[] = [];
+  for (const { entry, sha256 } of documents) {
+    const answer = answers.get(entry.name);
+    if (answer === undefined) continue;
+    let cell = answer;
+    if (PLAIN_RESULTS.includes(answer)) {
+      results.push({ document: entry.name, sha256, result: answer as DesignResult["result"] });
+    } else {
+      const id = /^departs (\S+)$/.exec(answer)?.[1];
+      if (id === undefined) {
+        refuseResult(`the result for \`${entry.name}\` must be \`follows\`, \`not relevant\` or \`departs <id>\`.`);
+      }
+      rows ??= departureRows(root);
+      const found = rows.find(({ row }) => row.id === id);
+      const counts = found?.counts === true; // mutation: design-counts
+      // A draft without an id has only rows that wait for one.
+      if (!counts && !(frId === undefined && found?.waiting)) {
+        const why = found?.reason ?? `It is not in ${DEPARTURES_REL}.`;
+        refuseDeparture(`\`${id}\` for \`${entry.name}\` is no departure row that counts. ${why}`);
+      }
+      const row = found!.row;
+      if (row.document !== entry.name) refuseDeparture(`\`${id}\` is a row for \`${row.document}\`, not \`${entry.name}\`.`);
+      const own = files.filter((file) => selectEntriesForChangedFiles({ best_practices: [entry] }, [file]).length > 0);
+      const open = own.filter((file) => !departureCovers(row, file)); // mutation: design-globs
+      if (open.length === own.length) {
+        refuseDeparture(`\`${id}\` covers ${row.files.join(", ")}, and the design names ${own.join(", ")}.`);
+      }
+      if (open.length > 0) uncovered.push(`\`${id}\` does not cover: ${open.join(", ")}`);
+      cell = `departs ${id} (${row.fr || "no FR yet"}): "${collapse(row.quote).replaceAll("|", "\\|")}"`;
+      results.push({ document: entry.name, sha256, result: "departs", departure: id });
+    }
+    table.push(`| ${entry.name} | ${entry.path} | ${cell} |`);
+  }
+
+  const lines = [...(documents.length === 0 ? [noneSelected(root, files)] : table), ...(uncovered.length === 0 ? [] : ["", ...uncovered])];
+  if (frId === undefined) return [...lines, "not stored: run this again with `--fr` once the FR has an id"];
+  ensureDptGitignore(root);
+  const path = designRecordPath(root, frId);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify({ fr: frId, files, results }, null, 2)}\n`);
+  return lines;
+}
+
+const DESIGN_USAGE =
+  'usage: bun best_practices_departure.ts design --file <path>... [--result "<document>=<result>"...] [--fr <FR id>] [--root <dir>]';
+
+/** Null on a usage error. */
+function parseDesignArgs(args: string[]) {
+  const single = new Map<string, string>();
+  const names: string[] = [];
+  const results: string[] = [];
+  for (let i = 0; i < args.length; i += 2) {
+    const option = args[i]!;
+    const value = args[i + 1];
+    if (value === undefined || value.startsWith("--")) return null;
+    if (option === "--result") results.push(value);
+    else if (option === "--file") names.push(value);
+    else if (["--fr", "--root"].includes(option) && !single.has(option)) single.set(option, value);
+    else return null;
+  }
+  if (names.length === 0) return null;
+  return { names, fr: single.get("--fr"), results, root: single.get("--root") };
+}
+
+async function design(args: string[]): Promise<void> {
+  const parsed = parseDesignArgs(args);
+  if (parsed === null) {
+    console.error(DESIGN_USAGE);
+    process.exit(2);
+  }
+  const { fr, results } = parsed;
+  await printed(async () => {
+    const root = parsed.root ?? projectRootOf(process.cwd());
+    // With no manifest, nothing else is read or checked.
+    const manifest = readManifest(join(root, "specs"));
+    if (manifest.best_practices.length === 0) return [NO_MANIFEST];
+    const files = designFiles(root, parsed.names);
+    if (fr === undefined && results.length === 0) {
+      const selected = selectDocuments(manifest, files, root).map(formatSelectedDocument);
+      return selected.length === 0 ? [noneSelected(root, files)] : selected;
+    }
+    return checkDesign(root, manifest, fr === undefined ? undefined : await frOf(root, fr), files, results);
+  });
 }
 
 // The consent: `ask` prints the question about one departure, and `approve`
@@ -623,7 +893,7 @@ function holdingRows(root: string, means: string, work: () => string[]): Promise
 async function consent(verb: "ask" | "approve", root: string, values: Omit<Departure, "fr">, typed: string | undefined): Promise<string[]> {
   const manifest = readManifest(join(root, "specs"));
   if (manifest.best_practices.length === 0) return [NO_MANIFEST];
-  const given: Departure = { ...values, fr: typed === undefined ? "" : frOf(root, typed, CONSENT) };
+  const given: Departure = { ...values, fr: typed === undefined ? "" : await frOf(root, typed, CONSENT) };
   checkDeparture(root, manifest, given);
   const decide = () => decideDeparture(verb, root, given);
   return verb === "ask" ? decide() : holdingRows(root, "nothing is approved", decide);
@@ -653,8 +923,59 @@ function decideDeparture(verb: "ask" | "approve", root: string, given: Departure
   return [`approved: ${id} (${approved})`, ...notes];
 }
 
+function refuseAssign(reason: string, remedy = "delete the row, then ask and approve again."): never {
+  throw new Refusal(reason, remedy, CONSENT);
+}
+
+/** Gives an approved row without an FR its FR, once per approval. */
+async function assign(root: string, id: string, typed: string): Promise<string[]> {
+  if (readManifest(join(root, "specs")).best_practices.length === 0) return [NO_MANIFEST];
+  const fr = await frOf(root, typed, CONSENT);
+  return holdingRows(root, "no FR is assigned", () => assignRow(root, id, fr));
+}
+
+function assignRow(root: string, id: string, fr: string): string[] {
+  const { rows } = listDepartures(root);
+  const known = rows.find(({ row }) => row.id === id);
+  if (known === undefined) refuseAssign(`\`${id}\` is not in ${DEPARTURES_REL}.`, "run `ask` and `approve` for the departure.");
+  if (known.counts) {
+    const theirs = known.row.fr;
+    return [theirs === fr ? `already assigned: ${id} to ${fr}` : `nothing to assign: \`${id}\` counts for \`${theirs}\`, and it covers other FRs too`];
+  }
+  if (!known.waiting) refuseAssign(`\`${id}\` has no valid approval in this checkout that waits for an FR. ${known.reason}`);
+
+  const digest = departureDigest(known.row);
+  const approval = approvalName(approvalReceipts(root).filter((r) => digestOf(r) === digest).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)!);
+  const taken = assignments(root).find((a) => a.approval === approval && a.fr !== fr); // mutation: assign-once
+  if (taken !== undefined) {
+    refuseAssign(`the approval of \`${id}\` was already used for \`${taken.fr}\`.`, `run \`assign\` with \`${taken.fr}\`. If that FR is wrong, delete the row, then ask and approve again.`);
+  }
+  const row: DepartureRow = { ...known.row, fr };
+  // The receipt first: a run that stops here is finished by the same command.
+  const evidence = { digest: departureDigest(row), approval, fr };
+  storeReceipt(root, { ...approvalOf(row), decision: ASSIGN_DECISION, evidence }, "no FR is assigned", refuseReceipt);
+  writeRow(root, rows.map((r) => r.row), row);
+  return [`assigned: ${id} to ${fr}`];
+}
+
 const CONSENT_USAGE =
   "usage: bun best_practices_departure.ts ask|approve --document <name> --quote <sentence> --reason <text> --glob <glob>... [--fr <FR id>] [--root <dir>]";
+const ASSIGN_USAGE = "usage: bun best_practices_departure.ts assign --id <departure id> --fr <FR id> [--root <dir>]";
+
+function runAssign(args: string[]): Promise<void> {
+  const given = new Map<string, string>();
+  let usable = args.length % 2 === 0;
+  for (let i = 0; i + 1 < args.length; i += 2) {
+    if (["--id", "--fr", "--root"].includes(args[i]!) && !given.has(args[i]!)) given.set(args[i]!, args[i + 1]!);
+    else usable = false;
+  }
+  const [id, fr] = [given.get("--id"), given.get("--fr")];
+  if (!usable || id === undefined || fr === undefined) {
+    console.error(ASSIGN_USAGE);
+    process.exit(2);
+  }
+  return printed(() => assign(given.get("--root") ?? projectRootOf(process.cwd()), id, fr));
+}
 
 /** Prints the lines of a command, or its refusal with exit 1. */
 async function printed(command: () => Promise<string[]>): Promise<void> {
@@ -685,12 +1006,16 @@ function runConsent(verb: "ask" | "approve", args: string[]): Promise<void> {
   return printed(() => consent(verb, single.get("--root") ?? projectRootOf(process.cwd()), { document, quote, reason, files }, fr));
 }
 
-// CLI: `list [<root>]`, `ask` and `approve`. Only `approve`
+// CLI: `list [<root>]`, `design`, `ask`, `approve` and `assign`. Only `approve`
 // writes an approval, and only for a yes of the operator that the transcript
-// holds.
+// holds. `assign` adds the FR to such an approval.
 const verb = import.meta.main ? process.argv[2] : undefined;
-if (verb === "ask" || verb === "approve") {
+if (verb === "design") {
+  void design(process.argv.slice(3));
+} else if (verb === "ask" || verb === "approve") {
   void runConsent(verb, process.argv.slice(3));
+} else if (verb === "assign") {
+  void runAssign(process.argv.slice(3));
 } else if (import.meta.main) {
   const [, given, ...extra] = process.argv.slice(2);
   if (verb !== "list" || extra.length > 0) {

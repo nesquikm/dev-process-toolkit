@@ -37,6 +37,7 @@ export const SPEC_PATTERNS: readonly RegExp[] = [
   /^specs\/requirements\.md$/,
   /^specs\/technical-spec\.md$/,
   /^specs\/testing-spec\.md$/,
+  /^specs\/best-practices-departures\.yaml$/, // approved departures, written while the FR is drafted
 ];
 
 export const isSpecPath = (p: string): boolean =>

@@ -5,8 +5,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 
 import {
-  answered, BASE_FILES, cleanup, consent, DEPARTURE_CLI, FILE_REL, finding, git, lensRepo, mutatedSrc, put, questionOf,
-  QUOTE, REASON, recorded, repo, run, SRC, tempDir, transcriptOf, assign as setTo, loadDeparture, V, APP, type Values,
+  answered, BASE_FILES, cleanup, consent, DEPARTURE_CLI, FILE_REL, finding, frFile, git, lensRepo, mutatedSrc, OTHER_QUOTE, put, questionOf,
+  QUOTE, REASON, recorded, repo, run, SRC, tempDir, transcriptOf, assign as setTo, loadDeparture, ok, V, APP, type Values,
 } from "./_m_be0bd0_fixture";
 
 cleanup();
@@ -51,6 +51,24 @@ describe("AC-STE-977.7 two commands at once", () => {
     expect(readdirSync(join(root, "specs")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
     expect(existsSync(join(root, LOCK))).toBe(false);
     expect(git(root, "status", "--porcelain", "--untracked-files=all")).toBe(`?? ${FILE_REL}`);
+  }, T);
+
+  test("an approval and an `assign`: neither loses the other's change", async () => {
+    const root = project();
+    const drafts: Values[] = Array.from({ length: ROUNDS }, (_, i) => ({ fr: null, files: [`src/draft${i}/**`] }));
+    const others: Values[] = Array.from({ length: ROUNDS }, (_, i) => ({ quote: OTHER_QUOTE, files: [`src/other${i}/**`] }));
+    const CLAUDE_CONFIG_DIR = transcriptOf([...drafts, ...others].flatMap((v) => answered(root, questionOf(root, v))));
+    for (let i = 0; i < ROUNDS; i++) {
+      const draft = await start(root, approveArgs(root, drafts[i]!), { CLAUDE_CONFIG_DIR });
+      const id = /^approved: (dep-\w+) /.exec(draft.out)![1]!;
+      const both = await Promise.all([
+        start(root, [DEPARTURE_CLI, "assign", "--id", id, "--fr", "ABC-13", "--root", root]),
+        start(root, approveArgs(root, others[i]!), { CLAUDE_CONFIG_DIR }),
+      ]);
+      expect(both.map((r) => [r.code, r.err])).toEqual([[0, ""], [0, ""]]);
+      const rows = await rowsOf(root);
+      expect([rows.length, rows.every((r) => r.counts)]).toEqual([2 * (i + 1), true]);
+    }
   }, T);
 
   test("AC-STE-978.4: two verdicts are both stored", async () => {
@@ -219,10 +237,30 @@ describe("AC-STE-977.7 a damaged receipt stops nothing", () => {
     const dir = join(root, ".dpt/ledger/receipts/session-cli");
     const good = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8"));
     const damage: Record<string, unknown>[] = [{ evidence: null }, { evidence: 7 }, { evidence: undefined }, { subject: null }, { createdAt: null }, { createdAt: "soon" }];
-    damage.forEach((over, i) => put(dir, `damaged-${i}.json`, JSON.stringify({ ...good, ...over })));
+    const decisions = [good.decision, ...new Set(readFileSync(DEPARTURE_CLI, "utf8").match(/(?<=const ASSIGN_DECISION = ")[^"]+/)!)];
+    damage.forEach((over, i) => decisions.forEach((decision) => put(dir, `damaged-${i}-${decision}.json`, JSON.stringify({ ...good, decision, ...over }))));
     put(root, ".dpt/ledger/receipts/no session/x.json", "{}");
     const r = run(DEPARTURE_CLI, ["list", root], root);
     expect([r.code, r.err]).toEqual([0, ""]);
     expect(r.out).toContain(": counts");
+  }, T);
+});
+
+describe("AC-STE-979.12 FR files with odd names", () => {
+  test("a file whose name is no FR id is named before the operator is asked", () => {
+    const root = project();
+    put(root, "specs/frs/my feature.md", frFile("ABC-77"));
+    for (const verb of ["ask", "approve"] as const) {
+      const r = consent(verb, root, { fr: "ABC-77" }, []);
+      expect([r.code, r.out, r.err.split("\n")[0]]).toEqual([1, "", expect.stringContaining("`specs/frs/my feature.md` is not named by an FR id")]);
+    }
+    expect(existsSync(join(root, ".dpt"))).toBe(false);
+  }, T);
+
+  test("a folder named like an FR file is skipped", () => {
+    const root = project();
+    mkdirSync(join(root, "specs/frs/AAA-1.md"), { recursive: true });
+    expect(consent("ask", root, {}, null).code).toBe(0);
+    expect(ok(root, ["finish", "--fr", "ABC-12"])).toContain("design check: not recorded");
   }, T);
 });

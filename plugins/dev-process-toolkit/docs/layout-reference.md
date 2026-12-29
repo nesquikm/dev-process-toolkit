@@ -49,7 +49,7 @@ Design-reference images (mockups, screenshots, design-system artifacts) live und
 
 ## The `.dpt/` tree
 
-Toolkit-owned state lives in one folder at the project root. Every path under it is composed by `adapters/_shared/src/dpt_paths.ts` (`dptRoot`, `locksDir`, `ledgerPath`, `scratchRoot`, `scratchDir`, `skipBaselinePath`, `checkoutIdPath`, `advisoryNotesPath`, `smokeRunLedgerPath`, `receiptsRoot`, `receiptsDir`, `departuresLockPath`, `lensRecordPath`, `toolCallLedgerPath`, `toolCallTimelinePath`, `runStartLedgerPath`, `gateStepLogsDir`, `retroReportsDir`, `docReviewPagesDir`, `videoRoot`, `videoConfigPath`, `videoStylePath`, `videoScenariosDir`, `videoWorkRoot`, `videoWorkDir`, `videoFootageDir`, `dptEnvPath`) — no other module composes a `.dpt` literal.
+Toolkit-owned state lives in one folder at the project root. Every path under it is composed by `adapters/_shared/src/dpt_paths.ts` (`dptRoot`, `locksDir`, `ledgerPath`, `scratchRoot`, `scratchDir`, `skipBaselinePath`, `checkoutIdPath`, `advisoryNotesPath`, `smokeRunLedgerPath`, `receiptsRoot`, `receiptsDir`, `departuresLockPath`, `lensRecordPath`, `designRecordPath`, `toolCallLedgerPath`, `toolCallTimelinePath`, `runStartLedgerPath`, `gateStepLogsDir`, `retroReportsDir`, `docReviewPagesDir`, `videoRoot`, `videoConfigPath`, `videoStylePath`, `videoScenariosDir`, `videoWorkRoot`, `videoWorkDir`, `videoFootageDir`, `dptEnvPath`) — no other module composes a `.dpt` literal.
 
 ```
 .dpt/
@@ -61,8 +61,9 @@ Toolkit-owned state lives in one folder at the project root. Every path under it
 ├── ledger/advisory-notes.md ← ignored — every run's FULL advisory-note list (STE-533)
 ├── ledger/smoke-run-<run>.jsonl ← ignored — one smoke run's spawn ledger, a row per recorded session (STE-594)
 ├── ledger/receipts/<session>/ ← ignored — one session's shared-container tracker decisions, a JSON receipt per decision (STE-602)
-├── ledger/best-practices-departures.lock ← ignored — there only while `approve` writes the departures file
+├── ledger/best-practices-departures.lock ← ignored — there only while `approve` or `assign` writes the departures file
 ├── ledger/best-practices-lens/<sha256 of the branch>.json ← ignored — the best-practices review of one branch: its findings, verdicts and last finished state
+├── ledger/best-practices-design/<FR id>.json ← ignored — the design check of one FR: a result per document that applies
 └── skip-baseline.json  ← ignored — per-trunk-commit skip baseline (STE-527)
 ```
 

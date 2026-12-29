@@ -7,7 +7,7 @@
 //   bun best_practices_lens.ts verdict <finding id> <word> [<text>] [--root <dir>]
 //   bun best_practices_lens.ts ask <document> [--root <dir>]
 //   bun best_practices_lens.ts confirm <document> [--root <dir>]
-//   bun best_practices_lens.ts finish [--root <dir>]
+//   bun best_practices_lens.ts finish [--fr <FR id>] [--root <dir>]
 //
 // Exit 0 done, 1 refusal, 2 usage.
 
@@ -18,7 +18,8 @@ import { fileAtBase, formatBaseLine, GitFailure, headBranch, projectRootOf, read
 import { operatorApproval, receiptsOfKind, storeReceipt } from "./best_practices_consent";
 import { runLocalGit } from "./local_git_limit";
 import { withLock } from "./process_lock";
-import { BestPracticesDeparturesShapeError, departureCovers, listDepartures, quoteProblem, type DepartureRow } from "./best_practices_departure";
+import { findFrName } from "./best_practices_fr";
+import { BestPracticesDeparturesShapeError, departureCovers, designNote, FR_ID, listDepartures, quoteProblem, type DepartureRow } from "./best_practices_departure";
 import {
   BestPracticesManifestShapeError,
   formatSelectedDocument,
@@ -41,7 +42,7 @@ const USAGE = [
   "       bun best_practices_lens.ts verdict <finding id> <word> [<text>] [--root <dir>]",
   "       bun best_practices_lens.ts ask <document> [--root <dir>]",
   "       bun best_practices_lens.ts confirm <document> [--root <dir>]",
-  "       bun best_practices_lens.ts finish [--root <dir>]",
+  "       bun best_practices_lens.ts finish [--fr <FR id>] [--root <dir>]",
 ].join("\n");
 
 const NO_MANIFEST = "no-manifest: specs/best-practices.yaml has no entries";
@@ -747,7 +748,21 @@ function countsLine(verdicts: readonly string[]): string {
   return [...VERDICT_WORDS, "confirmed"].map((word) => `${word}: ${verdicts.filter((v) => v === word).length}`).join(", ");
 }
 
-async function finish(root: string): Promise<string[]> {
+/** A note only: it changes no count, record or reason. */
+async function designLine(root: string, typed: string | undefined, selected: readonly SelectedDocument[]): Promise<string> {
+  if (typed === undefined) return "design check: no FR named";
+  const name = await findFrName(root, typed, { includeArchive: true }).catch(() => null);
+  return `design check: ${name === null ? "not recorded in this checkout" : designNote(root, name, selected)}`;
+}
+
+async function finish(root: string, frId?: string): Promise<string[]> {
+  if (frId !== undefined && !FR_ID.test(frId)) {
+    throw new LensRefusal(
+      `${JSON.stringify(frId)} is not an FR id.`,
+      "pass the FR's id to `--fr`.",
+      "mode=best-practices-lens, verb=finish",
+    );
+  }
   const none = withoutManifest(root);
   if (none !== null) {
     return ["best_practices_lens_skipped_no_manifest", formatBaseLine(none.base), countsLine([])];
@@ -761,6 +776,7 @@ async function finish(root: string): Promise<string[]> {
     "best_practices_lens_applied",
     formatBaseLine(base),
     counts,
+    await designLine(root, frId, selected),
     ...documents.map(formatDocumentFinding),
     ...applying.flatMap(({ finding: f, word, shown }) => {
       if (word === "fixed") return [];
@@ -1069,6 +1085,7 @@ function run(argv: string[]): (() => string[] | Promise<string[]>) | null {
   }
   if ((verb === "ask" || verb === "confirm") && rest.length === 1) return () => confirmChange(verb, resolve(root), rest[0]!);
   if (verb === "finish" && rest.length === 0) return () => finish(resolve(root));
+  if (verb === "finish" && rest.length === 2 && rest[0] === "--fr") return () => finish(resolve(root), rest[1]!);
   return null;
 }
 

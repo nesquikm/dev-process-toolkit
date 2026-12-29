@@ -78,6 +78,11 @@ export function departuresLockPath(projectRoot: string): string {
   return join(dptRoot(projectRoot), "ledger", "best-practices-departures.lock");
 }
 
+/** Design-check record of one FR: `<projectRoot>/.dpt/ledger/best-practices-design/<FR id>.json` (STE-979). */
+export function designRecordPath(projectRoot: string, frId: string): string {
+  return join(dptRoot(projectRoot), "ledger", "best-practices-design", `${frId}.json`);
+}
+
 /**
  * Skip baseline: `<projectRoot>/.dpt/skip-baseline.json` (STE-509).
  *
