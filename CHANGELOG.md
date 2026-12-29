@@ -6,6 +6,64 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.23.0] — 2026-12-29 — "By the Book"
+
+### Added
+
+- A project can record an approved departure from a best-practices document (STE-977). Approved departures are kept in the tracked file `specs/best-practices-departures.yaml`, and a program writes a row there after the operator's answer to one question. On a branch, a row added by hand does not count, and the new `/gate-check` probe #92 notes it. A row that is in the trunk counts, so review the file like code. The probe fails on a malformed file, and on a row whose document or quote is gone.
+- `/spec-write` checks a design against the best-practices documents before the draft is approved (STE-979). For each document that applies it says whether the design follows it, and it asks one question per departure. With nobody to ask, the design follows the document; if that makes a requested criterion impossible, the run stops. For a headless run, the prompt can carry the operator's approval in its answers block. A departure can be approved before the FR has a number.
+- `/tdd` ends with a report on the best-practices documents (STE-980). For each writing fork it says which documents that apply were not opened, whether the fork's prompt named them, and where that could not be verified. The report stops nothing.
+
+### Changed
+
+- **A commit is refused while the last finished best-practices review of the branch has an open finding that still applies** (STE-978); a project without best-practices documents notices nothing of this. The message names the finding, the review's branch and date, and the ways to close it: give a verdict, then run `finish`. Commits of spec files only are not checked. A headless run with an open finding ends there.
+- When git fails during that check, each finding keeps the state it had when the review was finished; only a `fixed` finding and an approved departure are still checked, the departure as long as git can read its row. An open finding refuses the commit, and the message says that git failed and that the same commit may pass with a working git (STE-978).
+- An `/implement` report is not ok when a best-practices document applies and the review did not run, was not finished or has an open finding (STE-978). `/deliver` grades it the same way.
+- When `/deliver` grades an `/implement` report that names no project root, the report can carry the note `lens: not checked, no project root`, also in a project without best-practices documents (STE-978).
+- The writing forks of `/tdd` read the documents their prompt names and no longer search for them (STE-980).
+- `specs/best-practices-departures.yaml` counts as a spec file, so a commit of spec files that includes it needs no gate or TDD evidence (STE-979).
+- To make sure that only the operator's own words count, a headless prompt in a repository that shares its tracker project, one that opens with a tag of its own (`<task>…`) and records no origin, no longer gives consent to an import or adopt (STE-973). Open it with plain text or the auto-approve marker.
+- An answer to a question that an agent asked in a sidechain no longer gives consent to a tracker write (STE-974). Ask in the main conversation. The rule includes agents you define yourself.
+- When git is broken or does not answer, the hooks no longer pass in silence (STE-974, #221). A tracker write in a shared repository is graded, and refused without a receipt. A commit or PR without evidence is refused or gets a reminder.
+- A branch that tracks a local branch (its remote is `.`) gets no archive-only pass and no relay (STE-974). Push it with `git push -u <remote> <branch>`, or run `/spec-review`.
+
+### Security
+
+- The tracker write gate counts only the operator's own messages as the operator's answer (STE-973). It used to accept records the harness writes, such as a compaction summary, a task notification, the output of a `!` command or a sidechain prompt, so an answers block quoted there could authorise an import or adopt. A message the operator queues while Claude is working now counts too, both to give consent and to withdraw it.
+
+### Fixed
+
+- In the best-practices review of `/implement`, a document now outranks the spec (STE-978). The review could drop a correct finding because the spec chose the other way, even when the same agent had written that spec. Findings are now stored before anyone judges them, and each closes only in one of a few named ways; "the spec chose this" is not one of them.
+- That review now sees new files git does not track yet (STE-978). A program lists the changed files instead of the agent.
+- A best-practices document that applies to a changed file, and that the branch itself edited, moved, narrowed or removed, is a finding, until it is restored or the operator confirms the change (STE-978).
+- `/tdd` finds the best-practices documents once and names them in the prompt of each writing fork (STE-980). Forks could skip that step before, and an implementer never got the documents scoped to source files, because it searched by its test files.
+- The commit, PR and tracker hooks no longer read a killed, missing or stuck git as "no repository" or "nothing staged", and no longer crash on it (STE-974, #221). The tracker gate finds the checkout without git and says how git failed; the commit and PR refusals say so when git does not run at all or hits the time limit. Each local git call of these hooks ends after at most 10 seconds, and a list git did not finish counts as a failed read.
+- After a `/tdd` run in another checkout, or a `/tdd` call that left no receipt, the `/tdd` commit hook reads the wiring, retired and mutation lines again and accepts a merge as usual (STE-975, #226). Before, such a commit needed `/tdd` here, a red-before line or a new session. When no run was tried here, the refusal names the line forms and why each given line failed. After a failed or unfinished run here, run `/tdd` here again.
+- The gate-check, PR and `/tdd` hooks also wait for a late receipt when an earlier run in the session belonged to another checkout (STE-975). Each hook waits about 2 seconds at most in all.
+
+The best-practices entries change nothing for a project that has no `specs/best-practices.yaml`, or only an empty list, now and at the base, except for the `lens:` note in a `/deliver` run.
+
+Known limits:
+
+- The best-practices checks are built against accidents and shortcuts. They do not prove who wrote an answer, and they do not protect local files against deliberate change.
+- "Opened" does not mean "followed", and a review can miss a violation. `finish` lists every finding that was closed as untrue or by another rule of the same document; the `/implement` report does not.
+- A commit is not refused because the best-practices review never ran; only the report says so.
+- A finished review stays valid for the whole branch, except when a new document starts to apply. The report only counts the files that changed after it.
+- The commit hook looks at every change against the base, on disk or staged, not only at what this commit contains.
+- A document edited after the review was finished makes the commit hook refuse in one case only: it no longer holds the rule that an approved departure refers to. That departure then no longer counts, so its finding is open again.
+- When git cannot name the branch, the open findings of every branch's finished review refuse the commit.
+- All detached states of a checkout share one review record. Its open findings stay until they get a verdict.
+- An approval that is not in the trunk yet is known only in the checkout where it was given. In another checkout the operator is asked again.
+- `/tdd` looks only at the `specs/best-practices.yaml` in the root of the checkout.
+- The operator check reads what the transcript records about a message. It does not prove who wrote the text.
+- The 10 seconds count per git call, so several slow calls add up.
+- A `/tdd` run for a checkout still covers a commit of any FR there (#224).
+- A receipt call in a form the hook does not read vouches for nothing, and the wiring, retired and mutation lines and the merge door can stay shut as well. Make the call in its plain form; the refusal usually names the form.
+
+Milestones M_be0bd0 (best-practices documents outrank the spec: in the design, in the review and in the prompts of the /tdd forks) and M_24ce48 (hooks trust only the operator's own consent, no longer read a failed git as "nothing there", and count a /tdd run only for the right checkout).
+
+Total test count at release: 35928 tests, 0 failures, 0 errors.
+
 ## [3.22.0] — 2026-12-27 — "Wrong Spelling"
 
 ### Changed

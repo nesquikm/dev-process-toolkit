@@ -203,7 +203,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.22.0 — "Wrong Spelling"** (M_60f2d9, fork guards read what git and bash really run: three more of git's global options, git aliases and time bounds per command, and forks stay off git commands that rewrite the shared working tree; plus M_498ac7: receipts, readers and releases say what really happened, with gate receipts known by their installed door, Linear's renamed tools read and guarded, and /ship-milestone grading the tree it commits)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.23.0 — "By the Book"** (M_be0bd0, best-practices documents outrank the spec: checked at design time, in the review of /implement, and named in the prompt of each /tdd writing fork, with approved departures on record; plus M_24ce48: hooks trust only the operator's own consent, no longer read a failed git as "nothing there", and count a /tdd run only for the right checkout)
 
 ## Core Philosophy
 

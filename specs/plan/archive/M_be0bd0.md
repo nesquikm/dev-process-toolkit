@@ -6,6 +6,7 @@ kickoff_branch: null
 frozen_at: null
 migration: none
 codename: By the Book
+shipped_in: v3.23.0
 ---
 
 # Implementation Plan
