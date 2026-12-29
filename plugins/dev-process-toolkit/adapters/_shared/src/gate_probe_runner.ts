@@ -70,6 +70,7 @@ import { runClaudeMdProbeManagedGuardProbe } from "./claudemd_probe_managed_guar
 import { runActivePlanShipReadyProbe } from "./active_plan_ship_ready.ts";
 import { runBestPracticesManifestHygieneProbe } from "./best_practices_manifest_hygiene.ts";
 import { runBestPracticesDigestMatchProbe } from "./best_practices_digest_match.ts";
+import { runBestPracticesDeparturesProbe } from "./best_practices_departures_probe.ts";
 import { runFirstTurnRefusalMarkerProbe } from "./first_turn_refusal_marker.ts";
 import { runDelegationIrreversibleExclusionProbe } from "./delegation_irreversible_exclusion.ts";
 import { runMergePolicyOverrideRatchetProbe } from "./merge_policy_override_ratchet.ts";
@@ -192,6 +193,7 @@ export const GATE_PROBES: GateProbeEntry[] = [
   { n: 89, id: "tracker_write_gate_setting", severity: "note", run: runTrackerWriteGateSettingProbe },
   { n: 90, id: "optimizations_reuse_only", severity: "error", run: runOptimizationsReuseOnlyProbe },
   { n: 91, id: "best_practices_digest_match", severity: "error", run: runBestPracticesDigestMatchProbe },
+  { n: 92, id: "best_practices_departures", severity: "error", run: runBestPracticesDeparturesProbe },
 ];
 
 interface NormalisedReport {

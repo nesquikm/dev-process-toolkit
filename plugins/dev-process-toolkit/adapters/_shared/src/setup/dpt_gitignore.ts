@@ -57,6 +57,11 @@ export function dptGitignorePath(projectRoot: string): string {
   return join(dptRoot(projectRoot), ".gitignore");
 }
 
+/** Write the ignore file only when there is none: a command that merely needs it leaves an existing one alone. */
+export function ensureDptGitignore(projectRoot: string): void {
+  if (!existsSync(dptGitignorePath(projectRoot))) writeDptGitignore(projectRoot);
+}
+
 /**
  * Write the canonical ignore file, creating the toolkit-owned root when
  * absent. Idempotent by byte-compare: a baseline identical to the canonical

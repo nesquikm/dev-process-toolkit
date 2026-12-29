@@ -439,7 +439,7 @@ describe("AC-STE-725.11 named difference 1: the conformance-probes summary line 
     const then = registryRows(GATE_CHECK_V300_TEXT());
     const now = registryRows(skillText("gate-check"));
     expect(then.map((r) => r.n)).toEqual(Array.from({ length: V300_PROBE_COUNT }, (_, i) => i + 1));
-    expect(now.map((r) => r.n)).toEqual(Array.from({ length: V300_PROBE_COUNT + 2 }, (_, i) => i + 1)); // Amended by AC-STE-879.4 (M_43bc84): probe #91 follows row 90.
+    expect(now.map((r) => r.n)).toEqual(Array.from({ length: V300_PROBE_COUNT + 3 }, (_, i) => i + 1)); // Amended by AC-STE-879.4 (M_43bc84): probe #91 follows row 90. // Amended by AC-STE-977.10 (M_be0bd0): probe #92 follows row 91.
     expect(now.slice(0, V300_PROBE_COUNT).map((r) => r.id)).toEqual(then.map((r) => r.id));
     const added = now[ADDED_PROBE.row - 1]!;
     expect(added.id).toBe(ADDED_PROBE.id);
@@ -459,8 +459,8 @@ describe("AC-STE-725.11 named difference 1: the conformance-probes summary line 
       expect(report).toEqual({ violations: [], notes: [] });
       const n = registryRows(GATE_CHECK_V300_TEXT()).length;
       const nowN = registryRows(skillText("gate-check")).length;
-      expect(nowN).toBe(n + 2); // Amended by AC-STE-879.4 (M_43bc84): probe #91 is the second added row.
-      expect(existsSync(join(root, "specs", "best-practices.yaml"))).toBe(false); // Amended by AC-STE-879.4 (M_43bc84): no manifest, so probe #91 is vacuous here.
+      expect(nowN).toBe(n + 3); // Amended by AC-STE-879.4 (M_43bc84): probe #91 is the second added row. // Amended by AC-STE-977.10 (M_be0bd0): probe #92 is the third.
+      expect(existsSync(join(root, "specs", "best-practices.yaml"))).toBe(false); // Amended by AC-STE-879.4 (M_43bc84): no manifest, so probe #91 is vacuous here. // Amended by AC-STE-977.10 (M_be0bd0): and probe #92.
       const vacuousAdded = report.violations.length === 0 && report.notes.length === 0 ? 1 : 0;
       // For any active/vacuous split of the 89 v3.0.0 probes on this tree:
       for (const [active, vacuous] of [
@@ -469,8 +469,8 @@ describe("AC-STE-725.11 named difference 1: the conformance-probes summary line 
         [40, n - 40],
       ] as const) {
         const then = renderSummary(SUMMARY_TEMPLATE_V300, n, active, vacuous);
-        const now = renderSummary(SUMMARY_TEMPLATE_V300, nowN, active, vacuous + vacuousAdded + 1); // Amended by AC-STE-879.4 (M_43bc84): probe #91 adds one vacuous.
-        expect(now).toBe(`conformance-probes pass: ${n + 2}/${n + 2} [${active} active, ${vacuous + 2} vacuous]`); // Amended by AC-STE-879.4 (M_43bc84): <N>+2 and <vacuous>+2.
+        const now = renderSummary(SUMMARY_TEMPLATE_V300, nowN, active, vacuous + vacuousAdded + 2); // Amended by AC-STE-879.4 (M_43bc84): probe #91 adds one vacuous. // Amended by AC-STE-977.10 (M_be0bd0): probe #92 adds one more.
+        expect(now).toBe(`conformance-probes pass: ${n + 3}/${n + 3} [${active} active, ${vacuous + 3} vacuous]`); // Amended by AC-STE-879.4 (M_43bc84): <N>+2 and <vacuous>+2. // Amended by AC-STE-977.10 (M_be0bd0): <N>+3 and <vacuous>+3.
         expect(then).toBe(`conformance-probes pass: ${n}/${n} [${active} active, ${vacuous} vacuous]`);
       }
     }, T);

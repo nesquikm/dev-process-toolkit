@@ -72,6 +72,11 @@ export function advisoryNotesPath(projectRoot: string): string {
   return join(dptRoot(projectRoot), "ledger", "advisory-notes.md");
 }
 
+/** The lock on the departures file of this checkout (STE-977); `ledger/` is ignored by git. */
+export function departuresLockPath(projectRoot: string): string {
+  return join(dptRoot(projectRoot), "ledger", "best-practices-departures.lock");
+}
+
 /**
  * Skip baseline: `<projectRoot>/.dpt/skip-baseline.json` (STE-509).
  *

@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { STE_977_JOIN_BEFORE, STE_977_JOIN_LINE, STE_977_NEXT_AFTER, STE_977_NEXT_BEFORE, STE_977_NEXT_LINE, STE_977_ROW, STE_977_ROW_LINE, undoSte977 } from "./_m_d1e7b1_ste825_gate_check"; // Amended by AC-STE-977.10 (M_be0bd0)
 import { STE_756_BLOCK, STE_756_BLOCK_LINE, STE_825_EDITS, STE_825_ROW, STE_825_ROW_LINE, currentGateCheckLine, currentGateCheckLineM_d1e7b1, undoGateCheckM_d1e7b1, undoSte756, undoSte825, undoSte869, STE_869_AFTER, STE_869_BEFORE, STE_869_LINE, undoSte879, STE_879_ROW, STE_879_ROW_LINE, STE_879_JOIN_BEFORE, STE_879_JOIN_LINE, STE_879_NEXT_AFTER, STE_879_NEXT_BEFORE, STE_879_NEXT_LINE, undoSte894, STE_894_AFTER, STE_894_BEFORE, STE_894_LINE, undoSte898, STE_898_EDITS, undoSte923, STE_923_EDITS, undoSte924, STE_924_EDITS, undoSte925, STE_925_EDITS, undoSte969, STE_969_EDITS } from "./_m_d1e7b1_ste825_gate_check"; // Amended by AC-STE-879.4 (M_43bc84); Amended by AC-STE-894.5 (M_8a3c35); Amended by AC-STE-898.6 (M_8a3c35)
 import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
@@ -28,7 +29,9 @@ const PRE_EDIT = "8a5a273f";
 // Amended by AC-STE-925.6 (M_29ab3f): and with the later STE-925 insertion taken out first of all.
 // Amended by AC-STE-929.3 (M_29ab3f): every layer reads the file with the later STE-929 clause sentence taken out first of all.
 // Amended by AC-STE-969.11 (M_498ac7): and with the later STE-969 rewrites taken out before that.
-const diskWith969 = (): string => readFileSync(join(PLUGIN_ROOT, "skills", "gate-check", "SKILL.md"), "utf-8");
+// Amended by AC-STE-977.10 (M_be0bd0): and with the later STE-977 registration taken out before everything else.
+const diskWith977 = (): string => readFileSync(join(PLUGIN_ROOT, "skills", "gate-check", "SKILL.md"), "utf-8");
+const diskWith969 = (): string => undoSte977(diskWith977());
 const diskWith929 = (): string => undoSte969(diskWith969());
 const diskWith925 = (): string => undoSte929(diskWith929());
 const diskWith924 = (): string => undoSte925(diskWith925());
@@ -390,6 +393,66 @@ describe("AC-STE-969.11 — undoSte969 admits exactly the renamed Linear names o
       const l = diskWith969().split("\n");
       l[n - 1] = `${l[n - 1]}x`;
       expect(changed(undoSte969(l.join("\n")), diskWith929())).toEqual([n]);
+    }
+  });
+});
+
+/** The last commit before the STE-977 registration (trunk, v3.22.0). Amended by AC-STE-977.10 (M_be0bd0) */
+const PRE_977 = "dd5b756f";
+const pre977 = (): string => {
+  const r = spawnSync("git", ["show", `${PRE_977}:${REL}`], { cwd: PLUGIN_ROOT, encoding: "utf-8" });
+  expect(r.status, r.stderr).toBe(0);
+  return r.stdout;
+};
+
+// Amended by AC-STE-977.10 (M_be0bd0)
+describe("AC-STE-977.10 — undoSte977 admits exactly probe #92's net-zero registration", () => {
+  test("the registration is in place: row 92 on line 180 after row 91, the join on 210, #93 on 253, line count unchanged", () => {
+    const l = diskWith977().split("\n");
+    expect([STE_977_ROW_LINE, STE_977_JOIN_LINE, STE_977_NEXT_LINE]).toEqual([180, 210, 253]);
+    expect(l[STE_977_ROW_LINE - 1]).toBe(STE_977_ROW);
+    expect(l[STE_977_ROW_LINE - 2]!.startsWith("91. **`best_practices_digest_match`**")).toBe(true);
+    expect(l[STE_977_ROW_LINE]).toBe("");
+    expect(l[STE_977_JOIN_LINE - 1]).toBe(`${STE_977_JOIN_BEFORE[0]} ${STE_977_JOIN_BEFORE[1]}`);
+    expect(l[STE_977_NEXT_LINE - 1]).toContain(STE_977_NEXT_AFTER);
+    expect(l[STE_977_NEXT_LINE - 1]).not.toContain(STE_977_NEXT_BEFORE);
+    expect(l.length).toBe(pre977().split("\n").length);
+  });
+
+  test("undoing the registration yields the pre-registration file byte for byte, which is a fixed point", () => {
+    expect(undoSte977(diskWith977()) === pre977()).toBe(true);
+    expect(undoSte977(pre977()) === pre977()).toBe(true);
+  });
+
+  test("CONTROL: a drifted row, join or #93 sentence is not undone at all", () => {
+    const at = (n: number, f: (s: string) => string): string => {
+      const l = diskWith977().split("\n");
+      l[n - 1] = f(l[n - 1]!);
+      return l.join("\n");
+    };
+    for (const drifted of [
+      at(STE_977_ROW_LINE, (s) => `${s} `),
+      at(STE_977_JOIN_LINE, (s) => s.replace("The test must", "The  test must")),
+      at(STE_977_NEXT_LINE, (s) => s.replace(STE_977_NEXT_AFTER, STE_977_NEXT_AFTER.replace("#93", "#94"))),
+      at(STE_977_NEXT_LINE, (s) => `${s} ${STE_977_NEXT_BEFORE}`),
+    ]) {
+      expect(drifted).not.toBe(diskWith977());
+      expect(undoSte977(drifted)).toBe(drifted);
+    }
+  });
+
+  test("CONTROL: a change beside the registration survives the undo", () => {
+    const before = pre977().split("\n");
+    for (const [edit, expected] of [
+      [STE_977_ROW_LINE + 1, STE_977_ROW_LINE], // the blank line after row 92
+      [STE_977_JOIN_LINE + 1, STE_977_JOIN_LINE + 1], // the line after the join
+      [STE_977_NEXT_LINE - 1, STE_977_NEXT_LINE - 1], // the line above the #93 sentence
+    ] as const) {
+      const l = diskWith977().split("\n");
+      l[edit - 1] = `${l[edit - 1]}x`;
+      const undone = undoSte977(l.join("\n")).split("\n");
+      expect(undone.length).toBe(before.length);
+      expect(undone.map((u, i) => (u === before[i] ? -1 : i + 1)).filter((n) => n > 0)).toEqual([expected]);
     }
   });
 });

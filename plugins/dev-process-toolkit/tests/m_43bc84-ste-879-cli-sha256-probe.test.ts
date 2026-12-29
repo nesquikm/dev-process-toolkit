@@ -368,7 +368,7 @@ describe("AC-STE-879.4 — probe #91 is registered", () => {
     const entry = GATE_PROBES.find((p) => p.n === 91);
     expect(entry?.id).toBe(PROBE_ID);
     expect(entry?.severity).toBe("error");
-    expect(GATE_PROBES.map((p) => p.n).slice(-2)).toEqual([90, 91]);
+    expect(GATE_PROBES.map((p) => p.n).slice(-3)).toEqual([90, 91, 92]); // Amended by AC-STE-977.10 (M_be0bd0): probe count 91 -> 92.
   });
 
   test(

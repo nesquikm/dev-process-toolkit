@@ -489,7 +489,7 @@ export function findEntry(
  * Everything else is literal. Matching is against repo-relative paths,
  * full-string anchored — never a substring/`includes` shortcut.
  */
-function globToRegExp(glob: string): RegExp {
+export function globToRegExp(glob: string): RegExp {
   // Collapse redundant `**` runs (`****`, `**/**`, `**/**/**`, …) to a single
   // `**` so adjacent (?:[^/]+/)* groups never stack — the stacked form is the
   // classic catastrophic-backtracking shape on long non-matching paths.

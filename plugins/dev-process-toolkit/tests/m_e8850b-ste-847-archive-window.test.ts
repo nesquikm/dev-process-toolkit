@@ -257,7 +257,7 @@ function enclosingTitle(src: string, at: number): string | undefined {
 
 describe("AC-STE-847.5 every live-checkout test that grades probe #63 accepts the window", () => {
   const LIVE: ReadonlyArray<[suite: string, title: string]> = [
-    [PIN_SUITE, `${PIN_TITLE} \`conformance-probes pass: 75/75\``], // Amended by AC-STE-879.4 (M_43bc84): probe count 74 -> 75.
+    [PIN_SUITE, `${PIN_TITLE} \`conformance-probes pass: 76/76\``], // Amended by AC-STE-879.4 (M_43bc84): probe count 74 -> 75. // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
     ["m141-ste-546-surface-agreement.test.ts", "probe #63 over the live tree is clean, unshipped debt excluded"],
     ["gate-check-plan-ship-coherence.test.ts", "every stamped archive plan resolves to a CHANGELOG heading (no corrupt stamps)"],
     ["m_79b1f6-ste-588-sibling-coherence.test.ts", "the live repo root declares no span and yields no sibling row and no sibling note"],
@@ -455,34 +455,34 @@ function makeTree(kind: Tree): string {
 
 const ok = () => ({ violations: [] });
 /** The shipped table with every probe but #63 stubbed green. */
-// Amended by AC-STE-879.4 (M_43bc84): probe count 74 -> 75 (base74 -> base75).
-const base75 = (): GateProbeEntry[] => GATE_PROBES.map((e) => (e.n === 63 ? { ...e } : { ...e, run: ok }));
-const patch = (n: number, run: GateProbeEntry["run"]) => base75().map((e) => (e.n === n ? { ...e, run } : e));
+// Amended by AC-STE-879.4 (M_43bc84): probe count 74 -> 75 (base74 -> base75); Amended by AC-STE-977.10 (M_be0bd0): 75 -> 76 (base76).
+const base76 = (): GateProbeEntry[] => GATE_PROBES.map((e) => (e.n === 63 ? { ...e } : { ...e, run: ok }));
+const patch = (n: number, run: GateProbeEntry["run"]) => base76().map((e) => (e.n === n ? { ...e, run } : e));
 const boom = () => { throw new Error("boom"); };
 
 // Which refusals a case fires, in order: `ids` (the probes run are not the
 // registered ones), `owned` (a #63 violation the window does not excuse),
 // `row #N` (a failing row) and `summary N/75` (the summary that was expected).
 const R37 = () => patch(37, () => ({ violations: [{ severity: "error" }] }));
-const EXTRA = () => [...base75(), { n: 999, id: "extra", severity: "error" as const, run: ok }];
+const EXTRA = () => [...base76(), { n: 999, id: "extra", severity: "error" as const, run: ok }];
 const CASES: ReadonlyArray<{ name: string; tree: Tree; table: () => GateProbeEntry[]; fires: string[] }> = [
-  { name: "every probe passes", tree: "clean", table: base75, fires: [] },
-  { name: "only #63 fails and only with unshipped debt", tree: "debt", table: base75, fires: [] },
-  { name: "another row fails, no window", tree: "clean", table: R37, fires: ["row #37", "summary 75/75"] },
-  { name: "another row fails beside the debt", tree: "debt", table: R37, fires: ["row #37", "summary 74/75"] },
-  { name: "another row throws", tree: "clean", table: () => patch(20, boom), fires: ["row #20", "summary 75/75"] },
-  { name: "#63 reports a corrupt stamp without the debt", tree: "corrupt", table: base75, fires: ["owned", "row #63", "summary 75/75"] },
-  { name: "#63 reports a corrupt stamp beside the debt", tree: "debt+corrupt", table: base75, fires: ["owned", "row #63", "summary 75/75"] },
-  { name: "#63 throws on a clean tree", tree: "clean", table: () => patch(63, boom), fires: ["row #63", "summary 75/75"] },
-  { name: "#63 throws on a debt tree", tree: "debt", table: () => patch(63, boom), fires: ["row #63", "summary 75/75"] },
-  { name: "#63 fails with no violation behind it", tree: "clean", table: () => patch(63, () => ({ violations: [{}] })), fires: ["row #63", "summary 75/75"] },
-  { name: "#63 counts more than the debt", tree: "debt", table: () => patch(63, () => ({ violations: [{}, {}] })), fires: ["row #63", "summary 75/75"] },
-  { name: "a missing row", tree: "clean", table: () => base75().filter((e) => e.n !== 37), fires: ["ids", "summary 75/75"] },
-  { name: "a missing row in the window", tree: "debt", table: () => base75().filter((e) => e.n !== 37), fires: ["ids", "summary 74/75"] },
-  { name: "#63 itself is missing", tree: "debt", table: () => base75().filter((e) => e.n !== 63), fires: ["ids", "summary 75/75"] },
-  { name: "an extra row", tree: "clean", table: EXTRA, fires: ["ids", "summary 75/75"] },
-  { name: "an extra row in the window", tree: "debt", table: EXTRA, fires: ["ids", "summary 74/75"] },
-  { name: "one row replaced by a copy of another, 75 in all", tree: "debt", table: () => [...base75().filter((e) => e.n !== 37), base75()[0]!], fires: ["ids"] },
+  { name: "every probe passes", tree: "clean", table: base76, fires: [] },
+  { name: "only #63 fails and only with unshipped debt", tree: "debt", table: base76, fires: [] },
+  { name: "another row fails, no window", tree: "clean", table: R37, fires: ["row #37", "summary 76/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "another row fails beside the debt", tree: "debt", table: R37, fires: ["row #37", "summary 75/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "another row throws", tree: "clean", table: () => patch(20, boom), fires: ["row #20", "summary 76/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "#63 reports a corrupt stamp without the debt", tree: "corrupt", table: base76, fires: ["owned", "row #63", "summary 76/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "#63 reports a corrupt stamp beside the debt", tree: "debt+corrupt", table: base76, fires: ["owned", "row #63", "summary 76/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "#63 throws on a clean tree", tree: "clean", table: () => patch(63, boom), fires: ["row #63", "summary 76/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "#63 throws on a debt tree", tree: "debt", table: () => patch(63, boom), fires: ["row #63", "summary 76/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "#63 fails with no violation behind it", tree: "clean", table: () => patch(63, () => ({ violations: [{}] })), fires: ["row #63", "summary 76/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "#63 counts more than the debt", tree: "debt", table: () => patch(63, () => ({ violations: [{}, {}] })), fires: ["row #63", "summary 76/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "a missing row", tree: "clean", table: () => base76().filter((e) => e.n !== 37), fires: ["ids", "summary 76/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "a missing row in the window", tree: "debt", table: () => base76().filter((e) => e.n !== 37), fires: ["ids", "summary 75/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "#63 itself is missing", tree: "debt", table: () => base76().filter((e) => e.n !== 63), fires: ["ids", "summary 76/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "an extra row", tree: "clean", table: EXTRA, fires: ["ids", "summary 76/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "an extra row in the window", tree: "debt", table: EXTRA, fires: ["ids", "summary 75/76"] }, // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+  { name: "one row replaced by a copy of another, 76 in all", tree: "debt", table: () => [...base76().filter((e) => e.n !== 37), base76()[0]!], fires: ["ids"] },
 ];
 
 /** Name one refusal line by the check that produced it. */
@@ -519,10 +519,10 @@ describe("AC-STE-847.2 / .3 / .4 the live-checkout verdicts", () => {
     });
   }
 
-  test("AC-STE-847.4 — outside the window the summary is pinned to 75/75", async () => {
-    expect(GATE_PROBES.length).toBe(75); // Amended by AC-STE-879.4 (M_43bc84): probe count 74 -> 75.
+  test("AC-STE-847.4 — outside the window the summary is pinned to 76/76", async () => { // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+    expect(GATE_PROBES.length).toBe(76); // Amended by AC-STE-879.4 (M_43bc84): probe count 74 -> 75. // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
     const refusals = await grade(CASES.find((c) => c.name === "a missing row")!);
-    expect(refusals.join("\n")).toContain("75/75");
+    expect(refusals.join("\n")).toContain("76/76"); // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
   });
 
   test("AC-STE-847.2 — the grade calls gradedViolations and keeps no copy of it", () => {
@@ -549,16 +549,16 @@ describe("AC-STE-847.2 / .3 / .4 the live-checkout verdicts", () => {
     expect(body).not.toContain("summary.startsWith(");
   });
 
-  test("AC-STE-847.4 — the grade, which the pin calls, holds the 75/75 floor", () => {
+  test("AC-STE-847.4 — the grade, which the pin calls, holds the 76/76 floor", () => { // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
     const src = readFileSync(GRADING, "utf8");
-    expect(src).toContain('const FULL_PASS = "conformance-probes pass: 75/75 [";');
-    expect(src).toContain('const WINDOW_PASS = "conformance-probes pass: 74/75 [";');
+    expect(src).toContain('const FULL_PASS = "conformance-probes pass: 76/76 [";'); // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
+    expect(src).toContain('const WINDOW_PASS = "conformance-probes pass: 75/76 [";'); // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
   });
 
   test("AC-STE-847.4 — a grade with a loose floor is caught by the verdict table", async () => {
-    const loose = await mutantGrade("loose-floor", [['"conformance-probes pass: 75/75 ["', '"conformance-probes pass: "']]);
+    const loose = await mutantGrade("loose-floor", [['"conformance-probes pass: 76/76 ["', '"conformance-probes pass: "']]); // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
     expect(await changedCases(loose)).toEqual(
-      CASES.filter((c) => c.fires.includes("summary 75/75")).map((c) => c.name),
+      CASES.filter((c) => c.fires.includes("summary 76/76")).map((c) => c.name), // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
     );
   });
 });
@@ -680,10 +680,10 @@ describe("AC-STE-847.6 probe #63 is unchanged", () => {
     expect(GATE_PROBES.find((e) => e.n === 63)?.severity).toBe("error");
     const root = makeTree("debt");
     try {
-      const out = await runGateProbes(root, base75());
+      const out = await runGateProbes(root, base76());
       expect(out.rows).toContain("probe #63 plan_ship_coherence: fail (1)");
       expect(out.exitCode).toBe(1);
-      expect(out.summary).toStartWith("conformance-probes pass: 74/75 [");
+      expect(out.summary).toStartWith("conformance-probes pass: 75/76 ["); // Amended by AC-STE-977.10 (M_be0bd0): probe count 75 -> 76.
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

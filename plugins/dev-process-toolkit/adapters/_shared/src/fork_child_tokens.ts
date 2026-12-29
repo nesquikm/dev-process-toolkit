@@ -16,7 +16,7 @@ import { parseTranscriptTokenUsage, type TokenLedgerRow } from "./token_usage.ts
 const AGENT_ID = /^[A-Za-z0-9_-]+$/;
 
 /** Parsed JSONL lines of `file`; unreadable files and malformed lines yield nothing. */
-function jsonLines(file: string): Record<string, unknown>[] {
+export function jsonLines(file: string): Record<string, unknown>[] {
   let body: string;
   try {
     body = readFileSync(file, "utf-8");
