@@ -39,6 +39,8 @@ Advisory (non-blocking) hooks substitute `Reminder:` for `Refusing:`. For the co
 
 **When the folder of a commit can't be read.** The hook then can't tell which checkout the commit goes to. The /tdd hook gives a reminder and not a refusal. The gate-check hook does the same once the evidence for the session's checkout, and for every checkout the command names, is there; without it, it refuses as for any commit.
 
+**When a part of the command may not run.** A folder set in such a part is no unread folder: the commit hooks and the PR hook refuse the command. See [Folders a command may not reach](#folders-a-command-may-not-reach).
+
 **When the git command can't be read.** A variable, `"$@"` or another expansion can stand where a git command should be. The gate-check hook, the /tdd hook and the fork guard then can't tell what git runs. The refusal or reminder names that word and asks to write the git command out. A git alias whose configuration can't be read is still called an alias.
 
 STE-290 wired the layer to the real harness stdin `transcript_path` contract; STE-291 tightened the miss-path from `exit 1` (advisory) to `exit 2` (blocking) so the layer actually blocks.
@@ -175,6 +177,7 @@ One opt-in hook is again registered install-side, in project-local settings and 
   - Residual: the hook reads the filesystem at commit time, not when the `cd` ran, so a symlink re-pointed in between is not seen. The receipt itself must still exist and match.
   - Variable paths are not supported here: a `$` or backtick anywhere makes `gate_receipt.ts` behind `cd` uncounted.
   - Use the standalone form instead: `bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/gate_receipt.ts" gate-check <args>`.
+- **A folder the command may not reach:** a commit whose folder is set in a part that may not run is refused before any evidence is read. See [Folders a command may not reach](#folders-a-command-may-not-reach).
 - **Override pattern:** Disable the plugin (`claude plugin disable dev-process-toolkit`) or copy-and-override per the section above — snapshot-copy `templates/hooks/process/pre-commit-gate-check.sh` from wherever the plugin is installed (the `$CLAUDE_CONFIG_DIR/plugins/cache/…` copy, or the source working tree for a local-directory marketplace) into `$CLAUDE_CONFIG_DIR/hooks/pre-commit-gate-check.sh`, edit (e.g., relax the matcher or whitelist `--amend`), and register the local path in the operator's `$CLAUDE_CONFIG_DIR/settings.json` against an absolute path (no `${CLAUDE_PLUGIN_ROOT}` expansion outside plugin scope).
 
 ### pre-pr-spec-review
@@ -214,6 +217,7 @@ One opt-in hook is again registered install-side, in project-local settings and 
   The residual this route accepts: a transcript inside the projects root is trusted as the record of the session it names, so any process able to write a file there can plant a transcript that vouches like a real one — the relay trusts the projects root, not whoever wrote into it. That writer includes the opening agent itself: the opening agent can plant the evidence in its own projects root, so the relay is the same trust class as v3.3.0, which already trusted the session's own transcript.
 
   A refusal whose target checkout holds another session's spec-review receipt names this route in its `Remedy:` line, after the plain one; with no such receipt the remedy is unchanged.
+- **A folder the command may not reach:** a pull request whose folder is set in a part that may not run is refused before any evidence is read. See [Folders a command may not reach](#folders-a-command-may-not-reach).
 - **Override pattern:** Disable the plugin or copy-and-override — snapshot-copy the seeded script into `~/.claude/hooks/pre-pr-spec-review.sh`, edit (e.g., scope to specific repos or skip on docs-only branches), and register the local absolute path in the operator's `~/.claude/settings.json`.
 
 ### pre-spec-write-brainstorm-reminder
@@ -289,6 +293,7 @@ One opt-in hook is again registered install-side, in project-local settings and 
   Remedy: nothing to do for a merge of shipped work; a hand-made merge can forge this evidence.
   ```
   Like the merge waiver, this is an honesty aid, not a security boundary. A hand-made merge can forge it: anyone can write `MERGE_HEAD` by hand, and the claim is a line the session types. That is why the pass is loud and never a silent exit 0. The door catches the honest mistake, not a determined one.
+- **A folder the command may not reach:** a commit whose folder is set in a part that may not run is refused before any evidence is read. See [Folders a command may not reach](#folders-a-command-may-not-reach).
 - **Override pattern:** Disable the plugin or copy-and-override — snapshot-copy the seeded script into `~/.claude/hooks/pre-commit-tdd-orchestrator.sh`, edit (e.g., tighten or loosen the "FR-related staged" heuristic, allow-list certain commit types like `docs:` or `chore:`), and register the local absolute path in the operator's `~/.claude/settings.json`.
 
 ### pre-tracker-write-gate
@@ -409,7 +414,7 @@ Each example below is runnable, and `tests/ste-601-shapes-table.test.ts` runs ev
 
 The rows whose Verdict carries the token **`(PR)`** are the PR gate's, and the same test runs those through `resolvePrTargetFromPayload` instead. They are marked because the two resolvers disagree by design about the same command — `gh pr create` writes no commit and opens a request, so it is `out of scope` for the commit gates and `recognised` for the PR gate — and one unmarked row cannot carry both answers. A PR row's vocabulary is narrower: **recognised (PR)** is `isPr: true` (a known-foreign or unplaceable target is still a creation, so it is `recognised` too, and the reason after the keyword says which), and **out of scope (PR)** is `isPr: false`. The `-R` / `--repo` / `GH_REPO` rows below resolve to no single checkout in this fixture on purpose: the slug is matched against `git remote -v` run *in* the resolved checkout, and `/s/a` is not a real one, so the listing cannot run and the target is left unresolved rather than guessed.
 
-The directory-change rows (STE-613) follow the running directory through `cd` options, `builtin cd`, `command cd`, the `pushd`/`popd` stack, `~` and in-command bindings, and resolve the fixed computed directories. A directory the model cannot name is unplaced. The table's grader runs every row with `HOME=/s` and `CDPATH` unset, so one rule is graded in the resolver's own suite instead of here: when `CDPATH` is set and non-empty, a relative `cd` or `pushd` operand that does not begin with `.` or `..` is unplaced, naming `CDPATH`. The model reads a command as a straight sequence, as it always has for `cd`: a binding, `cd` or `pushd` inside an `if` branch or a pipeline element counts as if it ran.
+The directory-change rows (STE-613) follow the running directory through `cd` options, `builtin cd`, `command cd`, the `pushd`/`popd` stack, `~` and in-command bindings, and resolve the fixed computed directories. A directory the model cannot name is unplaced. The table's grader runs every row with `HOME=/s` and `CDPATH` unset, so one rule is graded in the resolver's own suite instead of here: when `CDPATH` is set and non-empty, a relative `cd` or `pushd` operand that does not begin with `.` or `..` is unplaced, naming `CDPATH`. The model reads a command as a straight sequence, as it always has for `cd`: a binding, `cd` or `pushd` inside an `if` branch or a pipeline element counts as if it ran. The commit and pull request hooks refuse a folder set there; see [Folders a command may not reach](#folders-a-command-may-not-reach).
 
 | Shape | Example | Verdict |
 |---|---|---|
@@ -485,6 +490,33 @@ The directory-change rows (STE-613) follow the running directory through `cd` op
 | a mention of the command in text | `echo 'gh pr create' >> notes.md` | out of scope (PR) — the words are an argument to `echo`, not an invocation |
 
 Stated limits — shapes the shared reader does not read, so a commit, pull request or gate outcome call inside one goes unseen: here-strings (`<<<`), piped scripts (`cat <<X | bash`, `echo … | bash`), `source /dev/stdin <<X`, fd-numbered heredocs (`0<<X`, `3<<X`), a delimiter built by a substitution (`<<$(…)`) and `bash - <<X`.
+
+### Folders a command may not reach
+
+A folder or a value set in a part that may not run is not trusted. When it chooses the folder of a commit or a pull request, the gate-check hook, the /tdd hook and the PR hook refuse the command (exit 2), whatever evidence the session holds. The message names the part and, where it can, prints the command's plain form. Nothing of the command has run by then. When the git command can't be read either, the same message names that word and prints no form.
+
+The verdicts are those of the table above, run in the same way, and one more: **refused**, as this paragraph describes. `tests/m_fa0afa-ste-976-docs-and-unread-word.test.ts` runs every row.
+
+| Shape | Example | Verdict |
+|---|---|---|
+| a folder set earlier in the same `&&` chain | `cd /s/b && git add . && git commit -m x` | recognised — the commit runs only when the `cd` did, so it targets `/s/b` |
+| a folder set in a chain that ended before the commit | `make && cd /s/b; git commit -m x` | refused — the `cd` may have been skipped |
+| a chain whose earlier steps are only `cd`, `true`, `:`, plain assignments or an `export` of them | `D=/s/b && cd $D; git commit -m x` | recognised — none of these steps stops the chain (an assignment from `$(…)` can), so the commit targets `/s/b` |
+| a folder set in an `if`, loop, `case` arm or function body, used after it | `if test -f x; then cd /s/b; fi; git commit -m x` | refused |
+| a folder set in the condition's `&&` chain, used in the body it lets run | `if test -d /s/b && cd /s/b; then git commit -m x; fi` | recognised — the commit targets `/s/b`; after `fi` and in `else` it is refused |
+| a commit behind a `\|\|` whose left side changed the folder | `cd /s/b && make \|\| git commit -m x` | refused — the `cd` may be what failed; `cd /s/b \|\| exit 1; git commit -m x` stays recognised |
+| a chain that `&` ends | `cd /s/b && make & git commit -m x` | refused — bash and zsh differ on it |
+| a compound whose end is not seen (zsh's short forms) | `if (( n )) { cd /s/b }; git commit -m x` | refused — the message asks to write the folder out |
+| a folder set by one side of a pipe | `true \| cd /s/b; git commit -m x` | refused |
+| every folder the command could be in lies in the same checkout | `make && cd sub; git commit -m x` | recognised — either way the commit targets `/s/a` |
+| `D=~/b`, `D=$HOME/b`, `cd $HOME/b` | `D=~/b && git -C $D commit -m x` | recognised — read as `cd ~/b` is, so the commit targets `/s/b` |
+| a folder below home, in a command that mentions `HOME` other than as `$HOME` or `${HOME}` | `cd ~/b && git commit -m "read HOME first"` | refused — no `~` and no `$HOME` in it is read; written out in full, the folder is recognised |
+| `-c user.name=V`, `-c user.email=V`, V literal or one double-quoted word | `git -c user.name="$N" commit -m x` | recognised — it names no folder, so the commit targets `/s/a` |
+| the same with an unquoted expansion, `"$@"` or `"${a[@]}"` | `git -c user.name=$N commit -m x` | unplaced |
+
+Two honest forms are refused on purpose: `mkdir -p X && cd X; git commit`, and `git worktree add W && cd W` with `git commit` on the next line.
+
+Stated limits: the hooks read a command, they don't run it. A `cd` that itself fails can count as done, and some less common shell forms are not followed. Keep the folder and the commit in one plain `&&` chain, or use `git -C`.
 
 ---
 

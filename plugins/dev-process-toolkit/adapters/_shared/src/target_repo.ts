@@ -24,7 +24,6 @@
 //     `./toolkit_managed` — the single implementation of that question — never
 //     by a second copy of its heading vocabulary.
 
-import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
@@ -35,6 +34,9 @@ import {
   DELIVER_STAGE_IDS,
   DELIVER_STAGE_SECTIONS,
 } from "./deliver_stage_capture";
+import { runGit } from "./run_git";
+
+export { runGit } from "./run_git";
 
 // ---------------------------------------------------------------------------
 // Vocabulary.
@@ -288,42 +290,6 @@ function gitCommonDir(path: string): string | null {
   } catch {
     return null;
   }
-}
-
-/** Env keys that would point git at a repository other than the one at `cwd`. */
-const GIT_LOCATION_ENV = [
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_COMMON_DIR",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_PREFIX",
-  "GIT_NAMESPACE",
-];
-
-/**
- * THE non-interactive git runner (STE-609): git in `cwd` with stdin from
- * `input` or ignored, no terminal prompt, no pager, a timeout, and every
- * location variable (`GIT_DIR`, `GIT_WORK_TREE`, …) scrubbed so the answer is
- * about the repository at `cwd` — not whichever one an enclosing hook points
- * at. Returns the raw spawn result; callers decide what a failure means.
- */
-export function runGit(
-  cwd: string,
-  args: readonly string[],
-  opts: { input?: string; timeoutMs: number },
-): SpawnSyncReturns<Buffer> {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat" };
-  for (const key of GIT_LOCATION_ENV) delete env[key];
-  return spawnSync("git", [...args], {
-    cwd,
-    env,
-    input: opts.input,
-    stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-    timeout: opts.timeoutMs,
-    maxBuffer: 256 * 1024 * 1024,
-  });
 }
 
 /** Run git through `runGit` and return its stdout, or null on any failure. Never throws. */

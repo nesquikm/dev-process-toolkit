@@ -1,0 +1,29 @@
+{
+  "provenance": {
+    "measured_at": "2026-12-29",
+    "method": "read-only-call",
+    "request": {
+      "entities": [{ "type": "Team", "id": "c0000000-0000-4000-8000-000000000001" }],
+      "selectByType": { "Team": { "key": true, "issueStates": { "offset": 0, "limit": 50, "select": { "name": true, "stateType": true } } } }
+    },
+    "note": "shape measured live on the renamed server; every id, key and name is invented"
+  },
+  "answer": {
+    "entities": [
+      {
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "type": "Team",
+        "key": "ABC",
+        "issueStates": {
+          "page": { "offset": 0, "count": 3, "totalCount": 3, "hasMore": false },
+          "items": [
+            { "id": "f0000000-0000-4000-8000-000000000001", "name": "Todo", "stateType": "unstarted", "position": 0 },
+            { "id": "f0000000-0000-4000-8000-000000000002", "name": "In Progress", "stateType": "started", "position": 1 },
+            { "id": "f0000000-0000-4000-8000-000000000003", "name": "Done", "stateType": "completed", "position": 2 }
+          ]
+        },
+        "entityName": "Team"
+      }
+    ]
+  }
+}

@@ -2,7 +2,7 @@
 //
 // Fired on SessionEnd (Stop wired as an equivalent trigger). Parses
 // `transcript_path` from the stdin hook JSON (STE-290 contract), aggregates
-// the session's per-(skill, model) token usage, and writes it to the ledger —
+// the session's token usage per (skill, model, FR, git branch), and writes it to the ledger —
 // replacing any rows already recorded for this session_id, so a re-fire never
 // appends duplicates. Fail-open: any parse/IO error exits 0 with no write and
 // no stderr gate.

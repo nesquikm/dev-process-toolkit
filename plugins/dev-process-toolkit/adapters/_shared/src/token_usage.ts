@@ -4,16 +4,18 @@
 // `<projectRoot>/.dpt/ledger/token-ledger.jsonl` (re-pointed into the
 // consolidated `.dpt` tree by AC-STE-382.4; the path is composed by
 // `dpt_paths`); each line is one
-// `token-ledger/v1` aggregate for a `(session_id, skill, model)` triple —
-// or, since STE-811, a `(session_id, skill, model, FR)` quadruple for lines a
-// recorded run start attributes (`claimed_by` + `claim_source: "run"`) —
-// where `skill` is the transcript's `attributionSkill` string or the
+// `token-ledger/v1` aggregate for a `(session_id, skill, model, git branch)`
+// key — plus the FR, since STE-811, for lines a recorded run start attributes
+// (`claimed_by` + `claim_source: "run"`). The branch is each transcript line's
+// own, and a row kept that way is marked `by_branch` (STE-970). The
+// key's `skill` is the transcript's `attributionSkill` string or the
 // literal sentinel `(main-loop)`.
 //
 // Write semantics (`writeSessionRows`): read ledger → drop rows matching
 // `session_id` → append fresh rows, each carrying the `claimed_by` of the
-// dropped row with the same skill and model (STE-698; run-claimed rows, fresh
-// or prior, take no part in that carry — STE-811) → write. Append-only
+// dropped row with the same scope, skill, model and branch (STE-698, STE-970;
+// an older unmarked row is split by branch; run-claimed rows, fresh or prior,
+// take no part in that carry — STE-811) → write. Append-only
 // across sessions, replace within a session (so a SessionEnd re-fire never
 // duplicates), and a claim made mid-session survives the re-derive.
 
@@ -26,6 +28,7 @@ import {
 } from "node:fs";
 import { dirname } from "node:path";
 
+import { branchOwners } from "./branch_owner";
 import { ledgerPath as dptLedgerPath } from "./dpt_paths";
 import type { RunStartRow } from "./run_start_ledger";
 
@@ -39,7 +42,7 @@ export const DESIGN_BUCKET = "design/exploration";
 /** Schema discriminator carried on every ledger line. */
 export const TOKEN_LEDGER_SCHEMA = "token-ledger/v1";
 
-/** One `token-ledger/v1` JSONL line — an aggregate per (session, skill, model). */
+/** One `token-ledger/v1` JSONL line — an aggregate per (session, skill, model, branch). */
 export interface TokenLedgerRow {
   schema: string;
   ts: string;
@@ -60,6 +63,8 @@ export interface TokenLedgerRow {
   scope?: "fork";
   /** STE-812 — on a fork row: false unless the child's meta.json says `finished: true`. */
   complete?: boolean;
+  /** STE-970 — set on a row kept apart by the git branch of its transcript lines. */
+  by_branch?: true;
 }
 
 /**
@@ -74,24 +79,43 @@ export function ledgerPath(projectRoot: string): string {
 }
 
 /**
+ * The STE-698 carry key: one prior claim per (scope, skill, model, branch). STE-812
+ * fork rows share skill and model with parent rows, so scope keeps the two from
+ * trading claims. STE-970: with no `branch`, the key of an older toolkit's row,
+ * which holds all branches of its session in one.
+ */
+function carryKey(row: TokenLedgerRow, branch?: string): string {
+  return JSON.stringify([row.scope ?? "", row.skill, row.model, branch ?? null]);
+}
+
+/** STE-970 — FR ids are compared without regard to case. */
+export const sameFR = (a: string | undefined, b: string): boolean => a?.toUpperCase() === b.toUpperCase();
+
+/**
+ * STE-970 — the claim one branch's part takes from an older row claimed by `held`,
+ * `owners` being the FRs that branch belongs to. The design bucket is held by no FR,
+ * so its part leaves it only for one owner; shared work stays there.
+ */
+function splitClaim(held: string, owners: string[]): string | undefined {
+  if (owners.length === 0) return held;
+  const holder = owners.find((id) => sameFR(id, held));
+  if (holder !== undefined) return holder;
+  if (owners.length === 1) return owners[0];
+  return held === DESIGN_BUCKET ? held : undefined;
+}
+
+/**
  * Persist one session's aggregates: read the ledger, drop any rows already
  * recorded for `sessionId`, append the fresh rows, and write the file back.
  * Rows from other sessions are preserved verbatim (append-only across
  * sessions, replace within a session). Token counts are replaced, but claims
  * are not: each fresh row inherits the `claimed_by` of the dropped row with
- * the same skill and model (a design-bucket demotion included), because the
+ * the same scope, skill, model and branch (a design-bucket demotion included;
+ * for an older, unmarked row see `splitClaim`), because the
  * transcript the rows are re-derived from knows nothing of claims (STE-698).
  * Run-claimed rows (`claim_source: "run"`, STE-811) are exempt both ways: a
  * fresh one keeps its own claim, and a prior one is never carried.
  */
-/**
- * The STE-698 carry key: one prior claim per (scope, skill, model). STE-812 fork rows
- * share skill and model with parent rows, so scope keeps the two from trading claims.
- */
-function carryKey(row: TokenLedgerRow): string {
-  return `${row.scope ?? ""}\u0000${row.skill}\u0000${row.model}`;
-}
-
 export function writeSessionRows(
   projectRoot: string,
   sessionId: string,
@@ -108,21 +132,31 @@ export function writeSessionRows(
   const existing = all.filter((row) => row.session_id !== sessionId);
 
   // STE-698: carry each prior row's claim onto the fresh row of the same
-  // session, scope, skill and model — the re-derive must not erase a claim. A fresh
-  // row with no prior twin stays unclaimed, and other sessions' claims are
-  // never consulted. The ledger holds one row per (session, scope, skill, model), so
-  // each key names at most one prior claim. STE-811: the carry applies to
+  // session, scope, skill, model and branch — the re-derive must not erase a
+  // claim. A fresh row with no prior twin stays unclaimed, and other sessions'
+  // claims are never consulted. STE-970: a prior row without `by_branch` covers
+  // every branch, so its claim is split over them; a marked row for the exact
+  // key, claimed or not, wins over it. STE-811: the carry applies to
   // unattributed rows only — a run claim is re-derived from the run starts,
   // so it is neither carried from nor overwritten.
-  const claims = new Map<string, string>();
+  const byBranch = new Map<string, string | undefined>();
+  const older = new Map<string, string>();
   for (const row of all) {
-    if (row.session_id === sessionId && row.claimed_by !== undefined && row.claim_source !== "run") {
-      claims.set(carryKey(row), row.claimed_by);
-    }
+    if (row.session_id !== sessionId || row.claim_source === "run") continue;
+    if (row.by_branch) byBranch.set(carryKey(row, row.git_branch), row.claimed_by);
+    else if (row.claimed_by !== undefined) older.set(carryKey(row), row.claimed_by);
   }
+  // Built on first need: an ordinary capture reads no FR files and starts no git.
+  let ownersOf: ReturnType<typeof branchOwners> | undefined;
   const fresh = rows.map((row) => {
     if (row.claim_source === "run") return row;
-    const claim = claims.get(carryKey(row));
+    const exact = carryKey(row, row.git_branch);
+    let claim = byBranch.get(exact);
+    const held = byBranch.has(exact) ? undefined : older.get(carryKey(row));
+    if (held !== undefined) {
+      ownersOf ??= branchOwners(projectRoot);
+      claim = splitClaim(held, ownersOf(row.git_branch));
+    }
     return claim === undefined ? row : { ...row, claimed_by: claim };
   });
 
@@ -206,11 +240,11 @@ function tokenField(usage: Record<string, unknown>, field: string): number {
 
 /**
  * Pure transcript parser (AC-STE-344.2) — group assistant-turn usage by
- * `(attributionSkill ?? "(main-loop)") × message.model`.
+ * `(attributionSkill ?? "(main-loop)") × message.model × gitBranch`.
  *
  * Reads the JSONL transcript and, for every line carrying `message.usage`,
  * accumulates the four token fields into a bucket keyed by
- * `(attributionSkill ?? "(main-loop)", message.model)`; returns one row per
+ * `(attributionSkill ?? "(main-loop)", message.model, gitBranch)`; returns one row per
  * non-empty bucket with `message_count` set to the number of contributing
  * lines.
  *
@@ -272,8 +306,9 @@ function latestStart(
 
 /**
  * STE-811 — the parser above, with each usage line attributed to the run that
- * produced it (`attributeLine`): one row per (skill, model, FR) carrying
- * `claimed_by` + `claim_source: "run"`, one per (skill, model) for the rest.
+ * produced it (`attributeLine`): one row per (skill, model, FR, branch)
+ * carrying `claimed_by` + `claim_source: "run"`, one per (skill, model, branch)
+ * for the rest.
  * `starts` are the session's run-start rows.
  */
 export function parseTranscriptTokenUsageByRun(
@@ -329,7 +364,8 @@ function aggregateTranscript(
         : MAIN_LOOP_SENTINEL;
 
     const fr = frOf(skill, entry.timestamp);
-    const key = `${skill}\u0000${model}\u0000${fr ?? ""}`;
+    const branch = typeof entry.gitBranch === "string" ? entry.gitBranch : "";
+    const key = `${skill}\u0000${model}\u0000${fr ?? ""}\u0000${branch}`;
     let row = buckets.get(key);
     if (!row) {
       row = {
@@ -339,7 +375,7 @@ function aggregateTranscript(
             ? entry.timestamp
             : new Date().toISOString(),
         session_id: typeof entry.sessionId === "string" ? entry.sessionId : "",
-        git_branch: typeof entry.gitBranch === "string" ? entry.gitBranch : "",
+        git_branch: branch,
         skill,
         model,
         input_tokens: 0,
@@ -347,6 +383,7 @@ function aggregateTranscript(
         cache_read_input_tokens: 0,
         cache_creation_input_tokens: 0,
         message_count: 0,
+        by_branch: true,
       };
       if (fr !== null) {
         row.claimed_by = fr;

@@ -18,7 +18,7 @@ codename: Proven Ground
 
 **Release target:** the release after the one that ships M_24ce48. Verify against `CHANGELOG.md` before the release.
 
-**Ruling (2026-12-29):** decided by the release orchestrator. STE-976 moved here from M_24ce48. A trial of the reader change came to about 200 lines in a parser that several hooks share. The trial was a measurement, not the build.
+**Ruling (2026-12-29):** decided by the release orchestrator. STE-976 moved here from M_24ce48. A trial of the reader change came to about 200 lines in a parser that several hooks share. The trial was a measurement, not the build. The build came to about 870 lines there: subshells, loops, `case`, functions and variables each needed their own rule.
 
 **Ruling (2026-12-29):** decided by the release orchestrator. STE-981, STE-982, STE-989 and STE-990 join the milestone. Build order: the exit codes and the launcher (STE-982), then STE-981, the rest of STE-982 with STE-989, STE-976, STE-990. A folder the hooks can't read keeps its reminder.
 
@@ -26,8 +26,9 @@ codename: Proven Ground
 
 **Migration:** none; no setting and no file changes. These behaviours change for consumers:
 
-- A commit or PR command whose folder was set in a part that may not run is refused, with the plain form to use instead (STE-976). Two honest forms are refused too; AC-STE-976.8 pins them.
+- A commit or PR command whose folder was set in a part that may not run is refused, with the plain form to use instead (STE-976). Two honest forms are refused too; AC-STE-976.8 pins them. So is a folder written with `~` or `$HOME` in a command that mentions `HOME` in another way. The docs name the limits.
 - A /tdd receipt call whose target the hook can't read counts as one for this checkout (STE-981).
+- A stage of `/tdd` can use more turns before it halts (STE-986), the repoint command reads the renamed Linear server (STE-987), and some Token Stats figures get lower, with a line that says why (STE-970).
 - When a blocking hook crashes, commands with `git` or `gh` and tracker writes are refused, with a way out (STE-982).
 - The agent sees the reminders of the commit and PR hooks, and gets a new one when a commit names another ticket than the /tdd calls did (STE-989).
 - Some refusals have a new text (STE-990).
@@ -36,9 +37,12 @@ codename: Proven Ground
 
 | FR | Title | Tracker |
 |----|-------|---------|
+| STE-970 | An FR's token claim leaves out only the rows of other FRs' branches | linear:`STE-970` |
 | STE-976 | A folder set in a part that may not run is not trusted | linear:`STE-976` |
 | STE-981 | A /tdd run that did not count keeps the lines shut | linear:`STE-981` |
 | STE-982 | Every blocking hook ends with a proven answer | linear:`STE-982` |
+| STE-986 | A fork that stops at its turn limit is continued before it counts as failed | linear:`STE-986` |
+| STE-987 | Moving a repository works on Linear's renamed server | linear:`STE-987` |
 | STE-989 | A reminder reaches the agent | linear:`STE-989` |
 | STE-990 | A refusal names the real reason | linear:`STE-990` |
 
@@ -55,10 +59,16 @@ codename: Proven Ground
 - [ ] The reminder for a commit that names another ticket than the /tdd calls (STE-989)
   verify: the footer cases green; the live check is recorded in the FR
 - [ ] The shell reader marks a folder or variable set in a part that may not be reached (STE-976)
-  verify: the reader rows green; no old field changes over the existing reader corpus
+  verify: the reader rows green; no old field changes over the existing reader corpus, apart from what AC-STE-976.12 and .13 add
 - [ ] The three hooks refuse a marked command and show the plain form, and `docs/hooks-reference.md` lists the refused and the placed forms (STE-976)
   verify: the two-checkout cases green, and red before the fix; the placed forms unchanged
 - [ ] Recount the refusals over recent real commit commands with the finished reader (STE-976)
   verify: the two numbers are reported before the merge
+- [ ] Keep ledger rows apart by branch and withhold rows of other FRs' branches (STE-970)
+  verify: the reported case and the five one-FR cases are green; every existing token-stats suite is green
+- [ ] Continue a fork at its turn limit, and list the writer's files when the run halts (STE-986)
+  verify: the budget, halt-report and skill-text tests are green, and red before the change
+- [ ] Read the renamed project and status answers; correct the docs, the known-ids sentence and the grader's message (STE-987)
+  verify: the whole repoint command passes on renamed answers and refuses with a page missing
 - [ ] Refusals name an unreadable git word, or a combination of receipt-call forms (STE-990)
   verify: the message cases green; exit codes equal over the grid

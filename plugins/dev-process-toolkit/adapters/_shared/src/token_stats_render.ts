@@ -8,10 +8,12 @@
 // cache-creation) with per-row values kept separate plus a `subtotal` row;
 // the render is byte-stable for a given ledger input.
 
+import { branchOwners, frIdAsWritten } from "./branch_owner";
 import {
   DESIGN_BUCKET,
   readLedgerRows,
   rewriteLedgerRows,
+  sameFR,
   type TokenLedgerRow,
 } from "./token_usage";
 
@@ -92,6 +94,7 @@ function renderFencedTable(
   labelHeader: string,
   tableRows: LabeledRow[],
   summaryLabel: string,
+  note?: string,
 ): string {
   const summary = zeroTokenCounts();
   for (const row of tableRows) {
@@ -125,6 +128,7 @@ function renderFencedTable(
       ...TOKEN_COLUMNS.map((column) => String(summary[column])),
     ]),
     "",
+    ...(note === undefined ? [] : [note, ""]),
     TOKEN_STATS_END,
   ];
 
@@ -135,15 +139,25 @@ function renderFencedTable(
  * Pure renderer (AC-STE-345.1): ledger rows → the fenced `## Token Stats`
  * block. Per-skill × per-model rows are kept separate (so e.g. `brainstorm`
  * and `spec-write` each get their own line) and a trailing `subtotal` row
- * carries the column sums. Deterministic: same rows in, same bytes out.
+ * carries the column sums. With `withheld` > 0 a line under the table says how
+ * many rows were left out for another FR (STE-970). Deterministic: same input,
+ * same bytes out.
  */
-export function renderTokenStatsBlock(rows: TokenLedgerRow[]): string {
+export function renderTokenStatsBlock(rows: TokenLedgerRow[], withheld = 0): string {
   // Deterministic order (byte-stable render): sort by skill, then model.
   const tableRows = aggregateByLabelModel(rows, (row) => row.skill).sort(
     (a, b) => a.label.localeCompare(b.label) || a.model.localeCompare(b.model),
   );
 
-  return renderFencedTable("skill", tableRows, "subtotal");
+  return renderFencedTable("skill", tableRows, "subtotal", withheldNote(withheld));
+}
+
+/** STE-970 — the block's line about rows left out; none when nothing was. */
+function withheldNote(withheld: number): string | undefined {
+  if (withheld <= 0) return undefined;
+  return withheld === 1
+    ? "1 row of this FR's sessions is left out: it belongs to another FR."
+    : `${withheld} rows of this FR's sessions are left out: they belong to another FR.`;
 }
 
 /**
@@ -188,8 +202,9 @@ function upsertFencedBlock(body: string, block: string): string {
 export function upsertTokenStatsBlock(
   frBody: string,
   rows: TokenLedgerRow[],
+  withheld = 0,
 ): string {
-  return upsertFencedBlock(frBody, renderTokenStatsBlock(rows));
+  return upsertFencedBlock(frBody, renderTokenStatsBlock(rows, withheld));
 }
 
 /** Skill name whose detached rows are eligible for FR bridging. */
@@ -279,21 +294,43 @@ export interface FilterRowsForFROptions {
   branch: string;
   sessionLineage: string[];
   brainstormClaim: string;
+  /** STE-970 — the FRs a git branch belongs to. Without it no branch has an owner. */
+  owners?: (branch: string) => readonly string[];
+}
+
+/** STE-970 — the branch has owners and the claimant is not one of them. */
+function belongsToOtherFRsOnly(owners: readonly string[], claimant: string): boolean {
+  return owners.length > 0 && !owners.some((id) => sameFR(id, claimant));
+}
+
+/**
+ * STE-970 — a row of the FR's sessions that is left out because its branch belongs to
+ * other FRs only. Whoever holds it, the design bucket included, doesn't matter, unless
+ * this FR does; so a claim of another FR never changes the answer.
+ */
+function isWithheld(row: TokenLedgerRow, opts: FilterRowsForFROptions): boolean {
+  return (
+    opts.sessionLineage.includes(row.session_id) &&
+    !sameFR(row.claimed_by, opts.brainstormClaim) &&
+    belongsToOtherFRsOnly(opts.owners?.(row.git_branch) ?? [], opts.brainstormClaim)
+  );
 }
 
 /**
  * Ledger-row selector for one FR (AC-STE-345.6, AC-STE-396.1/.2).
  *
  * **Mutates `claimed_by` in place** on the rows it resolves; persisting those
- * marks is `claimRowsForFR`'s job.
+ * marks is `claimRowsForFRReport`'s job.
  *
  * Selection rules:
  * - **Direct** — rows whose `session_id` is in `sessionLineage` (the FR's own
  *   sessions). An *unclaimed* one is selected and marked `claimed_by =
- *   brainstormClaim` (AC-STE-396.1). One already claimed by a *different* FR
- *   means both FRs came out of a single session, so the shared row is demoted
- *   to the `design/exploration` bucket and returned to **neither** FR
- *   (AC-STE-396.2) — the cost was genuinely shared and is not separable.
+ *   brainstormClaim` (AC-STE-396.1), unless its branch belongs to other FRs
+ *   only: then it is left out and gets no mark, also when that branch is the
+ *   one checked out (STE-970). One already claimed by a *different* FR moves to
+ *   the `design/exploration` bucket, returned to **neither** FR, only when it
+ *   is on the rendered branch and that branch does not belong to other FRs only
+ *   (AC-STE-396.2, narrowed by STE-970). On any other branch it never changes.
  * - **Previously claimed** — rows with `claimed_by === brainstormClaim` stay
  *   attached to this FR, wherever they came from. A row already demoted to the
  *   design bucket is terminal: never re-claimed, by this FR or any other.
@@ -301,10 +338,12 @@ export interface FilterRowsForFROptions {
  *   claimed (and unselected); an unclaimed one falls through to bridging below
  *   or to the milestone rollup.
  * - **Bridging** — when the FR has no brainstorm of its own — none in its
- *   lineage in any claim state (a demoted one still counts, STE-726) and none
+ *   lineage in any claim state (a demoted one still counts, STE-726; one left
+ *   out as another FR's does not, STE-970) and none
  *   previously claimed — the most-recent
  *   **unclaimed** detached `brainstorm` session on the FR's branch — one that
- *   wrote no `spec-write` row of its own (STE-703) — is claimed:
+ *   wrote no `spec-write` row of its own (STE-703) — is claimed, unless that
+ *   branch belongs to other FRs only (STE-970):
  *   its rows are selected and marked `claimed_by = brainstormClaim` so no
  *   other FR double-counts them. Older / off-branch / non-brainstorm detached
  *   rows are left alone (they fall through to the milestone "design" bucket).
@@ -315,6 +354,8 @@ export function filterRowsForFR(
 ): TokenLedgerRow[] {
   const { branch, sessionLineage, brainstormClaim } = opts;
   const lineage = new Set(sessionLineage);
+  const isForeign = (rowBranch: string): boolean =>
+    belongsToOtherFRsOnly(opts.owners?.(rowBranch) ?? [], brainstormClaim);
 
   // Resolve every row against this FR per the selection rules above; the
   // marking here is what makes the claim durable via `claimRowsForFR`.
@@ -323,7 +364,8 @@ export function filterRowsForFR(
     // Terminal — shared cost already booked to the milestone design bucket.
     if (row.claimed_by === DESIGN_BUCKET) continue;
 
-    if (row.claimed_by === brainstormClaim) {
+    if (sameFR(row.claimed_by, brainstormClaim)) {
+      row.claimed_by = brainstormClaim; // one spelling per FR
       selected.push(row);
       continue;
     }
@@ -336,13 +378,15 @@ export function filterRowsForFR(
     if (!lineage.has(row.session_id)) continue;
 
     if (row.claimed_by === undefined) {
+      // STE-970 — another FR's branch: left unmarked for its owner to claim.
+      if (isForeign(row.git_branch)) continue;
       // Direct path (AC-STE-396.1) — mark so a later FR sharing this session
       // sees the claim rather than re-reporting the same rows.
       row.claimed_by = brainstormClaim;
       selected.push(row);
-    } else {
-      // Claimed by another FR *and* in this run's lineage ⇒ one session
-      // produced both FRs. Demote (AC-STE-396.2); neither FR gets it, and the
+    } else if (row.git_branch === branch && !isForeign(row.git_branch)) {
+      // Claimed by another FR, in this run's lineage, on the rendered branch ⇒
+      // shared work. Demote (AC-STE-396.2); neither FR gets it, and the
       // original claimant loses it on its next run too.
       row.claimed_by = DESIGN_BUCKET;
     }
@@ -352,14 +396,15 @@ export function filterRowsForFR(
   // bridging is a fallback. "Its own" is a lineage brainstorm in any claim
   // state (STE-726: one demoted to the design bucket above still counts — the
   // FR had its own brainstorm, its cost was just shared) or one this FR
-  // previously claimed. After the loop, `claimed_by === brainstormClaim` is
+  // previously claimed; another FR's, left out above, is not (STE-970). After the loop, `claimed_by === brainstormClaim` is
   // exactly the selected set.
   const hasBrainstorm = ledger.some(
     (row) =>
       row.skill === BRAINSTORM_SKILL &&
-      (lineage.has(row.session_id) || row.claimed_by === brainstormClaim),
+      (lineage.has(row.session_id) || row.claimed_by === brainstormClaim) &&
+      !isWithheld(row, opts),
   );
-  if (!hasBrainstorm) {
+  if (!hasBrainstorm && !isForeign(branch)) {
     // STE-703 — a session that ran spec-write itself is not detached: its
     // design work belongs to the specs it wrote, never to another FR.
     const wroteOwnSpecs = new Set(
@@ -398,26 +443,41 @@ export function filterRowsForFR(
 }
 
 /**
- * Durable FR-row claim (AC-STE-345.6): read the ledger, select this FR's rows
- * via `filterRowsForFR`, and — when that run changed any row's claim, whether
+ * Durable FR-row claim (AC-STE-345.6): the rows of `claimRowsForFRReport`.
+ */
+export function claimRowsForFR(
+  projectRoot: string,
+  opts: FilterRowsForFROptions,
+): TokenLedgerRow[] {
+  return claimRowsForFRReport(projectRoot, opts).rows;
+}
+
+/**
+ * Durable FR-row claim plus the count of rows left out (STE-970): read the
+ * ledger, select this FR's rows via `filterRowsForFR`, and — when that run changed any row's claim, whether
  * by claiming it or by demoting it to the design bucket (AC-STE-396.2) —
  * persist the `claimed_by` marks back to `.dpt/ledger/token-ledger.jsonl` so
  * no other FR double-counts them across separate runs. The marks also survive
  * a later capture of a still-live session: `writeSessionRows` carries each
  * claim onto the re-derived row of the same skill and model (STE-698), so
  * claiming mid-session is durable. Fail-open: absent or
- * unreadable ledger returns `[]` with no write; a ledger containing malformed
+ * unreadable ledger returns no rows with no write; a ledger containing malformed
  * lines is selected from but never rewritten (claims stay in-memory rather
  * than persisting over bytes we could not fully parse); no claim changes ⇒
  * the ledger bytes stay untouched.
+ *
+ * `withheld` counts the rows of the FR's sessions on a branch that belongs to
+ * other FRs only, whoever holds them, the design bucket included, so it stays the
+ * same when other FRs claim. Rows this FR holds are not counted.
+ * The claimant may come in any case; it claims under the id as its FR file writes it.
  */
-export function claimRowsForFR(
+export function claimRowsForFRReport(
   projectRoot: string,
   opts: FilterRowsForFROptions,
-): TokenLedgerRow[] {
+): { rows: TokenLedgerRow[]; withheld: number } {
   const state: { sawMalformed?: boolean } = {};
   const ledger = readLedgerRows(projectRoot, state);
-  if (ledger.length === 0) return [];
+  if (ledger.length === 0) return { rows: [], withheld: 0 };
 
   // Snapshot each row's claim *value*, keyed by the row object. Comparing
   // values (not just "was it claimed at all") is what catches a shared-session
@@ -428,7 +488,12 @@ export function claimRowsForFR(
   const claimsBefore = new Map<TokenLedgerRow, string | undefined>(
     ledger.map((row) => [row, row.claimed_by]),
   );
-  const selected = filterRowsForFR(ledger, opts);
+  const claim: FilterRowsForFROptions = {
+    ...opts,
+    brainstormClaim: frIdAsWritten(projectRoot, opts.brainstormClaim),
+    owners: opts.owners ?? branchOwners(projectRoot),
+  };
+  const selected = filterRowsForFR(ledger, claim);
 
   const claimsChanged =
     ledger.length !== claimsBefore.size ||
@@ -436,5 +501,6 @@ export function claimRowsForFR(
   if (claimsChanged && !state.sawMalformed) {
     rewriteLedgerRows(projectRoot, ledger);
   }
-  return selected;
+
+  return { rows: selected, withheld: ledger.filter((row) => isWithheld(row, claim)).length };
 }

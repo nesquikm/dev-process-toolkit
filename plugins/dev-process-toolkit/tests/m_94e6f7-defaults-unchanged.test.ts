@@ -29,7 +29,7 @@
 // probes of STE-709 (#18 #19 #21 #22 #25 #52 #69 #74 #80 #87) and probe #21's
 // dry-run helper.
 //
-// The four allowed differences, by name (ALLOWED_DIFFERENCES):
+// The five allowed differences, by name (ALLOWED_DIFFERENCES):
 //   (1) "settings-yaml-citation"           — a citation or remedy naming specs/settings.yaml
 //   (2) "probe-69-settings-file-row"       — probe #69's warn-only `settings-file` row on an
 //                                            unmoved managed tree
@@ -40,6 +40,8 @@
 //                                            warn-only `retro-priority-default` row on the moved
 //                                            settings tree, which (holding only moved keys) declares
 //                                            no retro.priority; a newer registry entry, settings tree only
+//   (5) "ledger-row-by-branch-mark"        — Amended by AC-STE-970.1 (M_fa0afa): each row the ledger
+//                                            hook writes carries `by_branch: true`, once and required
 // Tool calls have no allowed difference (AC-STE-708.13 grades the call lists).
 // The readers' values have no allowed difference on any fixture; the commented
 // row's readers are the FR's "no allowed difference" row.
@@ -420,7 +422,7 @@ async function collect(root: string): Promise<Record<string, unknown>> {
 }
 
 // ---------------------------------------------------------------------------
-// The four allowed differences, by name. (4) Amended by AC-STE-775.3 (M_4daa6e).
+// The five allowed differences, by name. (4) Amended by AC-STE-775.3 (M_4daa6e), (5) by AC-STE-970.1 (M_fa0afa).
 // ---------------------------------------------------------------------------
 
 const ALLOWED_DIFFERENCES = {
@@ -430,17 +432,20 @@ const ALLOWED_DIFFERENCES = {
     "(3) the probe #21 remedy and its dry-run helper's diff send non-canonical keys to ## Tracker Notes instead of a ### <Tracker> sub-section",
   // Amended by AC-STE-775.3 (M_4daa6e): the 3.6.0 registry entry fires on a moved settings file without retro.priority.
   "probe-69-retro-priority-default-row": "(4) probe #69's warn-only retro-priority-default row on the moved settings tree",
+  // RULING (STE-970, M_fa0afa): the release orchestrator's, 2026-12-29.
+  "ledger-row-by-branch-mark": "(5) every row the ledger hook writes carries `by_branch: true`",
 } as const;
 type Allowance = keyof typeof ALLOWED_DIFFERENCES;
 
 /** Which allowances may apply to which fixture. Readers never take one. */
 const ALLOWANCE_SCOPE: Readonly<Record<Fixture, readonly Allowance[]>> = {
-  legacy: ["settings-yaml-citation", "probe-69-settings-file-row", "probe-21-tracker-notes-destination"],
-  drifted: ["settings-yaml-citation", "probe-69-settings-file-row", "probe-21-tracker-notes-destination"],
+  // Amended by AC-STE-970.1: allowance (5) applies to the three fixtures whose ledger hook writes rows.
+  legacy: ["settings-yaml-citation", "probe-69-settings-file-row", "probe-21-tracker-notes-destination", "ledger-row-by-branch-mark"],
+  drifted: ["settings-yaml-citation", "probe-69-settings-file-row", "probe-21-tracker-notes-destination", "ledger-row-by-branch-mark"],
   commented: ["settings-yaml-citation", "probe-69-settings-file-row", "probe-21-tracker-notes-destination"],
   unmanaged: ["settings-yaml-citation", "probe-21-tracker-notes-destination"],
   // Amended by AC-STE-775.3 (M_4daa6e): allowance (4) applies to the moved settings tree only.
-  settings: ["settings-yaml-citation", "probe-21-tracker-notes-destination", "probe-69-retro-priority-default-row"],
+  settings: ["settings-yaml-citation", "probe-21-tracker-notes-destination", "probe-69-retro-priority-default-row", "ledger-row-by-branch-mark"],
 };
 
 const CITE_RE = /(?:<ROOT>\/)?(?:specs\/settings\.yaml|CLAUDE\.md|specs\/tracker-config\.yaml)(?::\d+)?/g;
@@ -534,12 +539,39 @@ function trackerNotesDiff(trunk: string, now: string): string | null {
   return null;
 }
 
+const LEDGER_ROWS_KEY = "hook session-token-ledger.sh rows";
+const BY_BRANCH_MARK = ',"by_branch":true';
+
+/** (5): the ledger files with one mark taken off every row, or why a row does not carry exactly one. */
+function dropByBranchMark(now: unknown): string[] | string {
+  if (!Array.isArray(now) || now.length === 0) return "ledger rows: none written";
+  const files: string[] = [];
+  for (const file of now as string[]) {
+    const lines = file.split("\n");
+    for (const [i, line] of lines.entries()) {
+      if (line === "") continue;
+      const parts = line.split(BY_BRANCH_MARK);
+      if (parts.length !== 2) return `ledger row ${i + 1} carries the by_branch mark ${parts.length - 1} times, not once`;
+      lines[i] = parts.join("");
+    }
+    files.push(lines.join("\n"));
+  }
+  return files;
+}
+
 /** Compare one compared output against its pinned literal; returns the differences no allowance explains. */
 function compare(fixture: Fixture, key: string, trunk: unknown, now: unknown): { diffs: string[]; used: Allowance[] } {
   const scope = key.startsWith("reader ") ? [] : ALLOWANCE_SCOPE[fixture];
   const used: Allowance[] = [];
   let t = trunk;
   let n = now;
+  // Amended by AC-STE-970.1: allowance (5). Before the equality check: a row that lost its mark must be red.
+  if (key === LEDGER_ROWS_KEY && scope.includes("ledger-row-by-branch-mark")) {
+    const r = dropByBranchMark(n);
+    if (typeof r === "string") return { diffs: [r], used };
+    n = r;
+    used.push("ledger-row-by-branch-mark");
+  }
   if (JSON.stringify(t) === JSON.stringify(n)) return { diffs: [], used };
 
   if (key === "probe #69" && scope.includes("probe-69-settings-file-row")) {
@@ -609,13 +641,14 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("AC-STE-713.14 defaults unchanged", () => {
-  // Amended by AC-STE-775.3 (M_4daa6e): allowance (4) joins the list.
-  test("AC-.14 the allowed differences are exactly four, listed by name", () => {
+  // Amended by AC-STE-775.3 (M_4daa6e): allowance (4) joins the list. Amended by AC-STE-970.1: allowance (5) joins it.
+  test("AC-.14 the allowed differences are exactly five, listed by name", () => {
     expect(Object.keys(ALLOWED_DIFFERENCES)).toEqual([
       "settings-yaml-citation",
       "probe-69-settings-file-row",
       "probe-21-tracker-notes-destination",
       "probe-69-retro-priority-default-row",
+      "ledger-row-by-branch-mark",
     ]);
   });
 
@@ -723,6 +756,28 @@ describe("AC-STE-713.14 controls", () => {
     const two = { value: { rows: [PROBE_69_RETRO_ROW, PROBE_69_RETRO_ROW], notes: [PROBE_69_RETRO_ROW, PROBE_69_RETRO_ROW, PROBE_69_REMEDY], violations: [] } };
     expect(compare("settings", "probe #69", TRUNK_LITERALS.legacy["probe #69"], two).diffs).not.toEqual([]);
     expect(compare("unmanaged", "probe #69", TRUNK_LITERALS.unmanaged["probe #69"], one).diffs).not.toEqual([]);
+  });
+
+  // RULING (STE-970, M_fa0afa): the release orchestrator's, 2026-12-29. Allowance (5)'s controls.
+  test("AC-.14 control: allowance (5) takes exactly one by_branch mark per ledger row, requires it, and admits nothing else", () => {
+    for (const f of ["legacy", "drifted", "settings"] as const) {
+      const pinned = pinnedFor(f)[LEDGER_ROWS_KEY];
+      const [text] = NOW[f]![LEDGER_ROWS_KEY] as string[];
+      const diffs = (now: unknown, key = LEDGER_ROWS_KEY) => compare(f, key, pinned, now).diffs.length;
+      expect(diffs([text])).toBe(0);
+      for (const [name, edited] of [
+        ["mark lost", text!.replace(BY_BRANCH_MARK, "")],
+        ["mark twice", text!.replace(BY_BRANCH_MARK, BY_BRANCH_MARK + BY_BRANCH_MARK)],
+        ["mark false", text!.replace(BY_BRANCH_MARK, ',"by_branch":false')],
+        ["second new field", text!.replace(BY_BRANCH_MARK, `${BY_BRANCH_MARK},"other":true`)],
+        ["token count changed", text!.replace('"input_tokens":10', '"input_tokens":11')],
+      ] as const) {
+        expect({ f, name, changed: edited !== text, red: diffs([edited]) > 0 }).toEqual({ f, name, changed: true, red: true });
+      }
+      expect({ f, name: "no rows", red: diffs([]) > 0 }).toEqual({ f, name: "no rows", red: true });
+      expect({ f, name: "another output", red: diffs([text], "hook session-token-ledger.sh") > 0 }).toEqual({ f, name: "another output", red: true });
+    }
+    for (const f of ["commented", "unmanaged"] as const) expect(ALLOWANCE_SCOPE[f]).not.toContain("ledger-row-by-branch-mark");
   });
 
   test("AC-.14 control: a helper diff that re-adds the stray key under ### Linear is not admitted by allowance (3)", () => {

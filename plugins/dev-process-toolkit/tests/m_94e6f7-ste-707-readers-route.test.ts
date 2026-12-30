@@ -1092,7 +1092,7 @@ describe("AC-STE-707.12 legacy isolation through the shipped wrappers equals v2.
 
   const oldWrapper = (name: string): string => join(oldPlugin, "templates", "hooks", "process", name);
 
-  /** Run the ledger and the gate under v2.101.4 and under this tree; both must agree byte for byte. */
+  /** Run the ledger and the gate under v2.101.4 and under this tree; both must agree byte for byte, but for the `by_branch` mark on each ledger row. */
   async function expectSameAsV2_101_4(root: string, adapter: "jira" | "linear"): Promise<void> {
     const oldLedger = await runLedger(root, oldPlugin, oldWrapper("session-token-ledger.sh"));
     rmSync(ledgerPath(root), { force: true });
@@ -1100,7 +1100,8 @@ describe("AC-STE-707.12 legacy isolation through the shipped wrappers equals v2.
     expect(oldLedger.run.code).toBe(0);
     expect(oldLedger.rows.length).toBeGreaterThan(0);
     expect(newLedger.run).toEqual(oldLedger.run);
-    expect(newLedger.rows).toEqual(oldLedger.rows);
+    // RULING (STE-970, M_fa0afa): the release orchestrator's, 2026-12-29: every new row carries the mark, and nothing else differs.
+    expect(newLedger.rows).toEqual(oldLedger.rows.map((row) => ({ ...(row as Record<string, unknown>), by_branch: true })));
 
     const oldGate = await runGate(root, adapter, oldPlugin, oldWrapper("pre-tracker-write-gate.sh"));
     const newGate = await runGate(root, adapter);

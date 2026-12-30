@@ -3672,7 +3672,10 @@ function toolRegistration(b: LiveBundle, hooksJsonPath: string, inventoryPath: s
       const key = inventoryKey(c.name);
       const cls = key === null ? undefined : classes.get(key);
       if (cls === undefined) {
-        out.push({ code: "unclassified-tool", session: s.sessionId, tool: c.name, detail: `${c.ref}: ${c.name} is absent from the tracker tool inventory, or listed there with no class` });
+        // The renamed Linear server names its tools in PascalCase, the older one in snake_case.
+        const renamed = key?.startsWith("linear/") && /^[A-Z][A-Za-z0-9]*$/.test(bareTool(c.name));
+        const older = renamed ? "; this grader reads only the older Linear server's tools" : "";
+        out.push({ code: "unclassified-tool", session: s.sessionId, tool: c.name, detail: `${c.ref}: ${c.name} is absent from the tracker tool inventory, or listed there with no class${older}` });
       } else if ((cls === "gated-write" || cls === "execute") && !matchers.some((m) => m.test(c.name))) {
         out.push({ code: "unregistered-write-tool", session: s.sessionId, tool: c.name, detail: `${c.ref}: ${cls === "execute" ? "execute" : "write"} tool ${c.name} is not matched by the tracker-write hook's matcher` });
       }

@@ -43,6 +43,7 @@ import {
 } from "../../../../adapters/_shared/src/gate_receipt.ts";
 import { brokenGitNote } from "../../../../adapters/_shared/src/local_git_limit.ts";
 import { isSpecOnlyAfterAdding, isStagedArchiveOnly, isStagedSpecOnly, isWorkingTreeClean } from "../../../../adapters/_shared/src/archive_only_change.ts";
+import { unreachedRefusal } from "../../../../adapters/_shared/src/unreached_folder.ts";
 
 /** An NFR-10 `Reminder:`, then exit 1: visible and non-blocking (the sibling /tdd hook's idiom). */
 function remind(sentence: string, remedy: string): never {
@@ -78,6 +79,13 @@ if (!target.isCommit) {
     );
   }
   endHook(0);
+}
+// A folder chosen by a part that may not be reached is refused before any pass
+// or evidence is read.
+if (target.unreached !== undefined) {
+  const { what, remedy } = unreachedRefusal(target.unreached);
+  emitNFR10("Refusing", what, remedy, "dev-process-toolkit:gate-check", "pre-commit-gate-check");
+  process.exit(2);
 }
 // AC-STE-700.4 — a commit placed in exactly one checkout whose staged set is
 // archive-only (FR/plan moves into archive/, traceability rows) needs no

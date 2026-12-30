@@ -7,8 +7,9 @@
 //   (C) refactorer breaks GREEN
 //   (D) format violation — no `tdd-result` block, wrong role, or missing
 //       required field
-//   (E) maxTurns exhaustion — counts as a failed attempt under whichever
-//       semantic mode (A/B/C) applies to the calling role
+//   (E) maxTurns exhaustion — once the fork can't be continued (below), a
+//       failed attempt under whichever semantic mode (A/B/C) applies to the
+//       calling role
 //
 // Budget:
 //   A/B/C/E (semantic): max 2 attempts per role per AC. After the second
@@ -19,6 +20,10 @@
 // The two budgets are independent so a format violation does not consume
 // the semantic-failure budget (the retry is a cheaper class of fix —
 // "re-emit your last message with a valid tdd-result block").
+//
+// A fork that stops at its turn limit is continued first (STE-986): at most 2
+// times per key in the whole run, spending neither budget above. After that, or
+// when the fork can't be reached, the stop is a mode E failure.
 //
 // not-load-bearing (a failed defect check) halts on its first attempt and
 // spends neither budget: the implementer reached GREEN, planted two different
@@ -32,7 +37,7 @@
 // fail.
 //
 // Keying:
-//   test-writer / refactorer  ⇒ key = role         (run once per FR)
+//   test-writer / refactorer / spec-reviewer ⇒ key = role (one per FR run)
 //   implementer               ⇒ key = role + ac    (run per AC)
 
 import type { TddRole } from "./tdd_result";
@@ -49,7 +54,7 @@ export type FailureMode =
 
 export interface RetryKey {
   role: TddRole;
-  /** Required for `implementer`; ignored for `test-writer` / `refactorer`. */
+  /** Required for `implementer`; ignored for every other role. */
   ac?: string;
 }
 
@@ -66,6 +71,8 @@ export interface RetryDecision {
 export interface RetryBudget {
   semantic: Map<string, number>;
   format: Map<string, number>;
+  /** Continuations of a fork stopped at its turn limit — STE-986. */
+  continuation: Map<string, number>;
   /** Independent audit-round counter — STE-296 AC.6, cap = 1. */
   auditRound: number;
 }
@@ -73,9 +80,42 @@ export interface RetryBudget {
 const SEMANTIC_CAP = 2;
 const FORMAT_CAP = 2;
 const AUDIT_ROUND_CAP = 1;
+const CONTINUATION_CAP = 2;
+
+/**
+ * The one message that continues a fork stopped at its turn limit, the same
+ * for every role. Nothing is added to it: no test output, file name or analysis.
+ */
+export const CONTINUATION_MESSAGE =
+  "You stopped at your turn limit. Go on with the same task under the same rules, and end with the one result block your instructions name.";
 
 export function newRetryBudget(): RetryBudget {
-  return { semantic: new Map(), format: new Map(), auditRound: 0 };
+  return { semantic: new Map(), format: new Map(), continuation: new Map(), auditRound: 0 };
+}
+
+export type TurnLimitDecision =
+  | RetryDecision
+  | { decision: "continue"; attemptNumber: number; reason: string };
+
+/**
+ * Record a fork that stopped at its turn limit with no result block — STE-986.
+ * `reachable` is false when the fork can't be sent a message.
+ */
+export function recordTurnLimit(
+  budget: RetryBudget,
+  key: RetryKey,
+  { reachable }: { reachable: boolean },
+): TurnLimitDecision {
+  const k = keyToString(key);
+  const used = budget.continuation.get(k) ?? 0;
+  if (!reachable || used >= CONTINUATION_CAP) return recordTddFailure(budget, key, "E");
+  const attemptNumber = used + 1;
+  budget.continuation.set(k, attemptNumber);
+  return {
+    decision: "continue",
+    attemptNumber,
+    reason: `turn limit on ${k} — continuation ${attemptNumber}/${CONTINUATION_CAP}`,
+  };
 }
 
 /**

@@ -392,3 +392,34 @@ export function undoSte978(lines: readonly string[]): { lines: string[] } | { er
   }
   return { lines: out };
 }
+
+// RULING (STE-970, M_fa0afa): the release orchestrator's, 2026-12-29. Line 268 (index 267), Phase 4's
+// "Token Stats re-render", names the claim call that also counts the rows left out, and says when a row moves
+// (AC-STE-970.14). Admitted only as these three substitutions; undone before everything, in current coordinates.
+export const TOKEN_STATS_INDEX = 267;
+export const STE_970_EDITS: readonly (readonly [before: string, after: string])[] = [
+  [
+    "`claimRowsForFR(projectRoot, { branch, sessionLineage, brainstormClaim: <tracker-id> })`, then call `upsertTokenStatsBlock(frBody, rows)`",
+    "`claimRowsForFRReport(projectRoot, { branch, sessionLineage, brainstormClaim: <tracker-id> })`, which returns `{ rows, withheld }`, then call `upsertTokenStatsBlock(frBody, rows, withheld)`",
+  ],
+  [
+    "never a standalone working-tree mutation.",
+    "never a standalone working-tree mutation. `withheld` is the number of rows left out because their branch belongs to another FR, and the block states it.",
+  ],
+  [
+    "to the `design/exploration` bucket, and that demotion is retroactive, so",
+    "to the `design/exploration` bucket. A row moves only when it is on the branch the block is rendered on; a row on another FR's branch never moves. That demotion is retroactive, so",
+  ],
+];
+
+/** The lines with the STE-970 edits of line 268 undone, or the reason they are not carried exactly once. */
+export function undoSte970(lines: readonly string[]): { lines: string[] } | { error: string } {
+  const out = [...lines];
+  let line = out[TOKEN_STATS_INDEX] ?? "";
+  for (const [before, after] of STE_970_EDITS) {
+    if (line.split(after).length !== 2) return { error: "line 268 does not carry its STE-970 wording exactly once" };
+    line = line.replace(after, () => before);
+  }
+  out[TOKEN_STATS_INDEX] = line;
+  return { lines: out };
+}

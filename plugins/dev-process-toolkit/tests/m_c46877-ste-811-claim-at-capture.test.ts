@@ -552,10 +552,11 @@ describe("AC-STE-811.5 a session with no run-start rows is written as today", ()
     { skill: TDD, model: SONNET, timestamp: at(10, 8), usage: usage(4) },
   ];
   // Today's rows for PRE_B_LINES, spelled out literally in today's key order.
+  // Amended by AC-STE-970.1 (M_fa0afa): each row carries the mark `by_branch`.
   const EXPECTED_ROWS = [
-    { schema: "token-ledger/v1", ts: at(10, 5), session_id: SID, git_branch: BRANCH, skill: TDD, model: OPUS, input_tokens: 40, output_tokens: 4, cache_read_input_tokens: 400, cache_creation_input_tokens: 4000, message_count: 2 },
-    { schema: "token-ledger/v1", ts: at(10, 6), session_id: SID, git_branch: BRANCH, skill: MAIN, model: OPUS, input_tokens: 20, output_tokens: 2, cache_read_input_tokens: 200, cache_creation_input_tokens: 2000, message_count: 1 },
-    { schema: "token-ledger/v1", ts: at(10, 8), session_id: SID, git_branch: BRANCH, skill: TDD, model: SONNET, input_tokens: 40, output_tokens: 4, cache_read_input_tokens: 400, cache_creation_input_tokens: 4000, message_count: 1 },
+    { schema: "token-ledger/v1", ts: at(10, 5), session_id: SID, git_branch: BRANCH, skill: TDD, model: OPUS, input_tokens: 40, output_tokens: 4, cache_read_input_tokens: 400, cache_creation_input_tokens: 4000, message_count: 2, by_branch: true },
+    { schema: "token-ledger/v1", ts: at(10, 6), session_id: SID, git_branch: BRANCH, skill: MAIN, model: OPUS, input_tokens: 20, output_tokens: 2, cache_read_input_tokens: 200, cache_creation_input_tokens: 2000, message_count: 1, by_branch: true },
+    { schema: "token-ledger/v1", ts: at(10, 8), session_id: SID, git_branch: BRANCH, skill: TDD, model: SONNET, input_tokens: 40, output_tokens: 4, cache_read_input_tokens: 400, cache_creation_input_tokens: 4000, message_count: 1, by_branch: true },
   ];
   const EXPECTED_BYTES = EXPECTED_ROWS.map((r) => JSON.stringify(r)).join("\n") + "\n";
 

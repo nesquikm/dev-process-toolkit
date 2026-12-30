@@ -46,6 +46,7 @@ import {
   isRemoteHeadEqualToHead,
 } from "../../../../adapters/_shared/src/archive_only_change.ts";
 import { anotherSessionHoldsReceipt, relayPermits } from "../../../../adapters/_shared/src/pr_relay.ts";
+import { unreachedRefusal } from "../../../../adapters/_shared/src/unreached_folder.ts";
 
 // The Skill this gate demands and the gate's own registered name are spelled
 // out at every use, as both commit gates spell theirs. `tests/_blocking_gates.ts`
@@ -87,6 +88,13 @@ if (!payload || harnessAbsent(payload)) {
 const target = resolvePrTargetFromPayload(payload);
 if (!target.isPr) {
   endHook(0);
+}
+// A folder chosen by a part that may not be reached is refused before any pass
+// or evidence is read.
+if (target.unreached !== undefined) {
+  const { what, remedy } = unreachedRefusal(target.unreached);
+  emitNFR10("Refusing", what, remedy, "dev-process-toolkit:spec-review", "pre-pr-spec-review");
+  process.exit(2);
 }
 // AC-STE-615.3 — a KNOWN-FOREIGN target is refused EVEN WITH THE EVIDENCE. A
 // spec-review run here reviewed this checkout; the request lands in another

@@ -505,6 +505,68 @@ export function readTrackerListing(tracker: TrackerKind, pages: readonly unknown
   return { ok: true, items, last, renamed: true, ...(first.project ? { project: first.project } : {}), ...(first.unwindowed ? { unwindowed: true } : {}) };
 }
 
+const NOT_RENAMED = "several answers in one file are read from the renamed Linear server only";
+
+/** Said only where a page is missing or out of place, or the rows were copied out by hand. */
+export const ONE_FILE = "One file holds every page: one raw answer, or a JSON array of the raw answers in the order they were read.";
+
+/** STE-987 — read the pages as one chain, whole or refused: as many different ids as the total (`renamedPage` holds `hasMore` to that total). */
+function readWholeChain(chain: Record<string, unknown>[], itemsKey: string): ListingRead {
+  let due = 0;
+  let outOfPlace = false;
+  for (const { page } of chain) {
+    if (!isObj(page) || !isCount(page.offset) || !isCount(page.count)) break;
+    outOfPlace ||= page.offset !== due;
+    due = page.offset + page.count;
+  }
+  const read = readTrackerListing("linear", chain, itemsKey);
+  if (!read.ok) return outOfPlace ? renamedNo(`${read.reason}. ${ONE_FILE}`) : read;
+  if (!read.items.every((row) => nonEmpty(row.id))) return renamedNo(`a row of \`${itemsKey}\` carries no string \`id\``);
+  // By `id` alone: the chain compares a row that has a `uuid` by that.
+  const ids = new Set(read.items.map((row) => row.id)).size;
+  if (ids < read.items.length) return renamedNo(`an id appears twice in \`${itemsKey}\``);
+  const total = chain[0]?.totalCount;
+  if (ids !== total) return renamedNo(`the pages hold ${ids} rows of \`${itemsKey}\`, not the \`totalCount\` of ${total}${isCount(total) && ids < total ? `. ${ONE_FILE}` : ""}`);
+  return read;
+}
+
+/**
+ * STE-987 — the renamed server's project pages, as one chain
+ * (`readTrackerListing`). A page is `{ totalCount, page: { offset, count },
+ * projects }` with no `hasMore`: the total says whether more follow. A page
+ * that does carry one is read by its own word.
+ */
+export function readRenamedProjectPages(pages: readonly unknown[]): ListingRead {
+  const chain: Record<string, unknown>[] = [];
+  for (const a of pages) {
+    if (!isObj(a) || !isObj(a.page)) return renamedNo(NOT_RENAMED);
+    if (a.generatedFilter !== undefined) return renamedNo("a project page carries `generatedFilter`: a filtered list is not the whole list. List the projects with no filter");
+    const { offset, count } = a.page;
+    const hasMore = isCount(offset) && isCount(count) && isCount(a.totalCount) && offset + count < a.totalCount;
+    chain.push({ ...a, page: { hasMore, ...a.page } });
+  }
+  return readWholeChain(chain, "projects");
+}
+
+/**
+ * STE-987 — a team's statuses read through `RetrieveEntities`, as one chain:
+ * `{ entities: [{ type: "Team", key, issueStates: { page, items } }] }`.
+ * Every page must be of the team whose key is `teamKey`.
+ */
+export function readRenamedTeamStatuses(answers: readonly unknown[], teamKey: string): ListingRead {
+  const chain: Record<string, unknown>[] = [];
+  for (const a of answers) {
+    if (!isObj(a) || !Array.isArray(a.entities)) return renamedNo(NOT_RENAMED);
+    const [team, ...more] = entitiesOf(a.entities, "Team");
+    if (!team || more.length > 0) return renamedNo("a statuses answer must hold one Team entity");
+    if (team.key !== teamKey) return renamedNo(`a statuses answer is of the team with key ${JSON.stringify(team.key ?? null)}, not of the declared team ${teamKey}. Read the statuses of team ${teamKey}`);
+    const states = team.issueStates;
+    if (!isObj(states) || !isObj(states.page)) return renamedNo("the Team entity carries no `issueStates` page. Select them with an `offset` and a `limit`");
+    chain.push({ ...a, page: states.page, statuses: states.items, totalCount: states.page.totalCount });
+  }
+  return readWholeChain(chain, "statuses");
+}
+
 /**
  * STE-644 — the paging position a listing REQUEST was sent with, or null for
  * an unpaged (first-page) request. The request side of the chain

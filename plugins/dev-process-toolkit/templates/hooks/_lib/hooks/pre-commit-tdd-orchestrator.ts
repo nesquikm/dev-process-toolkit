@@ -71,6 +71,7 @@ import { mergeDoorClasses, stagedPathsNoRenames, stagedTree, uncoveredOperation,
 import { receiptDigest } from "../../../../adapters/_shared/src/tracker_receipts.ts";
 import { isSpecPath } from "../../../../adapters/_shared/src/archive_only_change.ts";
 import { commitRefs, trackerIdsIn } from "../../../../adapters/_shared/src/commit_message_refs.ts";
+import { unreachedRefusal } from "../../../../adapters/_shared/src/unreached_folder.ts";
 
 // ---------------------------------------------------------------------------
 // Pure classifier — exported for unit tests (AC-STE-295.1).
@@ -402,6 +403,13 @@ if (import.meta.main) {
   const target = resolveCommitTargetFromPayload(payload);
   if (!target.isCommit) {
     endHook(0);
+  }
+  // A folder chosen by a part that may not be reached is refused before any pass
+  // or evidence is read.
+  if (target.unreached !== undefined) {
+    const { what, remedy } = unreachedRefusal(target.unreached);
+    emitNFR10("Refusing", what, remedy, "dev-process-toolkit:tdd", "pre-commit-tdd-orchestrator");
+    process.exit(2);
   }
 
   /**

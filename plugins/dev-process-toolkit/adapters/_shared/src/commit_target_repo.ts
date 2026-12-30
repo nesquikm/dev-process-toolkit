@@ -35,7 +35,9 @@ import {
   type ReadingRules,
   resolvePath,
   type RunningDirectory,
+  type Unreached,
 } from "./shell_invocations";
+import { countedUnreached } from "./unreached_folder";
 
 /**
  * The reading the commit question is asked under: the whole grammar. Prefix
@@ -141,6 +143,11 @@ export interface CommitTarget {
    * `notes`) — a notice naming it, so the gap is never silent (AC-STE-601.9).
    */
   advisory: string | null;
+  /**
+   * Set when the folder of a commit in the command was chosen by a part that
+   * may not be reached; absent when the folder is proven.
+   */
+  unreached?: Unreached;
 }
 
 /** Directory → checkout root lookup. Returns null for "inside no checkout". */
@@ -180,6 +187,8 @@ export function checkoutRootOf(dir: string): string | null {
 // ---------------------------------------------------------------------------
 
 interface CommitOccurrence {
+  /** Carried from the invocation that writes this commit. */
+  unreached?: Unreached;
   shape: Exclude<CommitCommandShape, "none">;
   /** The literal directory the commit writes in, when known. */
   dir: string | null;
@@ -387,9 +396,10 @@ interface GitInvocation {
    * unresolvable would turn a computed commit message into an advisory, which
    * is a bypass wearing a reminder.
    *
-   * The rule is knowingly conservative in one place: `-c key=$(...)` configures
-   * and names no tree, yet it lands here. That errs toward saying "I cannot
-   * tell", which is the direction this module is built to err in.
+   * An identity override (`-c user.name=…`, `-c user.email=…`) names no tree, so
+   * it does not land here when its expansions are quoted and stay one word. Every
+   * other `-c key=$(...)` does: that errs toward saying "I cannot tell", which is
+   * the direction this module is built to err in.
    */
   unexpandedGlobal: string | null;
   /** Every word between argv0 and the subcommand (the global options). */
@@ -398,7 +408,12 @@ interface GitInvocation {
   subcommand: string | null;
   /** Every word after the subcommand. */
   args: string[];
+  /** The words that stay one word when expanded (`ShellInvocation.oneWord`). */
+  oneWord?: readonly string[];
 }
+
+/** A `-c` setting of the committer's name or email: it names no folder. */
+const IDENTITY_SETTING = /^user\.(name|email)=/i;
 
 /**
  * The directory a `-C` chain selects from `cwd`. CHAINED, the way git resolves
@@ -424,7 +439,7 @@ function shapeOf(moved: boolean, dashCs: readonly string[] = []): Exclude<Commit
  * commit (`git log --grep='git commit'`, `echo git commit`) never qualifies,
  * because its own first word is not `git` or its subcommand is not a commit.
  */
-function parseGit(tokens: readonly string[]): GitInvocation | null {
+function parseGit(tokens: readonly string[], oneWord: readonly string[] = []): GitInvocation | null {
   // An argv0 is git when its final path segment is exactly `git` (`/usr/bin/git`,
   // `./git`) — the shared reader's rule, asked of this module's own program.
   if (!argv0Is(tokens[0], "git")) return null;
@@ -444,6 +459,7 @@ function parseGit(tokens: readonly string[]): GitInvocation | null {
         dashCs,
         repoOption,
         unexpandedGlobal,
+        oneWord,
         globals: tokens.slice(1, i),
         subcommand: token,
         args: tokens.slice(i + 1),
@@ -468,7 +484,9 @@ function parseGit(tokens: readonly string[]): GitInvocation | null {
       continue;
     }
     if (GIT_GLOBAL_OPTS_WITH_VALUE.has(token)) {
-      noteUnexpanded(tokens[i + 1]);
+      const value = tokens[i + 1];
+      const identity = token === "-c" && value !== undefined && IDENTITY_SETTING.test(value) && oneWord.includes(value);
+      if (!identity) noteUnexpanded(value);
       i += 2;
       continue;
     }
@@ -677,7 +695,7 @@ function expandAlias(
         depth,
       };
     }
-    const next = parseGit([argv0, ...git.globals, ...splitAliasValue(value), ...git.args]);
+    const next = parseGit([argv0, ...git.globals, ...splitAliasValue(value), ...git.args], git.oneWord);
     if (next === null) return { reading: { kind: "git", git }, depth };
     git = next;
   }
@@ -821,7 +839,17 @@ function collectOccurrences(
     occurrences.push({ shape, dir: null, word, subcommand: null, fromIndex: false, plain: false, unreadWord });
   };
 
+  // Marks the commits each invocation added with what that invocation carries.
+  let from = occurrences.length;
+  let carried: Unreached | undefined;
+  const mark = (): void => {
+    if (carried === undefined) return;
+    for (const o of occurrences.slice(from)) o.unreached ??= carried;
+  };
   for (const invocation of invocations) {
+    mark();
+    from = occurrences.length;
+    carried = invocation.unreached;
     const cwd: RunningDirectory = { dir: invocation.dir, word: invocation.unexpanded, moved: invocation.moved };
     if (invocation.nestingExceeded) {
       if (LITERAL_COMMIT.test(invocation.argv.slice(1).join(" "))) {
@@ -829,7 +857,7 @@ function collectOccurrences(
       }
       continue;
     }
-    const parsed = parseGit(invocation.argv);
+    const parsed = parseGit(invocation.argv, invocation.oneWord);
     if (parsed === null) continue;
 
     // AC-STE-601.10 — an alias is resolved before the subcommand is classified.
@@ -858,6 +886,8 @@ function collectOccurrences(
     if (alias.kind === "shell") {
       const nested = collectOccurrences(alias.command, alias.dir, roots, aliases, expanded.depth);
       balanced &&= nested.balanced;
+      // A finding that does not count must not stand in the way of the outer one.
+      for (const o of nested.occurrences) o.unreached = countedUnreached(o.unreached, roots);
       if (nested.occurrences.length === 0) {
         advisory ??= nested.advisory;
         continue;
@@ -972,6 +1002,7 @@ function collectOccurrences(
     });
   }
 
+  mark();
   return { occurrences, advisory, candidates, balanced, added };
 }
 
@@ -986,6 +1017,12 @@ function verdict(
   if (occurrences.length === 0) return { ...NO_COMMIT, candidateRoots: [], advisory };
 
   const first = occurrences[0] as CommitOccurrence;
+  const unreachedOf = (o: CommitOccurrence): Unreached | undefined => {
+    const counted = countedUnreached(o.unreached, roots);
+    // One refusal names both reasons: the folder, and a git command that can't be read.
+    return counted === undefined || o.unreadWord === undefined ? counted : { ...counted, unreadWord: o.unreadWord };
+  };
+  const unreached = occurrences.map(unreachedOf).find((u) => u !== undefined);
   /** The commit's answer: its checkout root, or what could not be determined (and where it might land). */
   const answer = (
     repoRoot: string | null,
@@ -1012,6 +1049,7 @@ function verdict(
     plainCommit: occurrences.every((o) => o.plain),
     addThenCommit: added,
     advisory: null,
+    ...(unreached === undefined ? {} : { unreached }),
   });
 
   // AC-STE-597.4 — unbalanced parentheses mean the EXTENT of a subshell is not
