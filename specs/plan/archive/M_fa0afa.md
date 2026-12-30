@@ -1,7 +1,7 @@
 ---
 milestone: M_fa0afa
-status: active
-archived_at: null
+status: archived
+archived_at: 2026-12-30T13:26:00Z
 kickoff_branch: null
 frozen_at: null
 migration: none
@@ -53,33 +53,33 @@ codename: Proven Ground
 
 ### Tasks
 
-- [ ] One function ends every blocking hook and prints its reminders as one JSON object, and the shared launcher accepts only a proven end (STE-982, STE-989)
+- [x] One function ends every blocking hook and prints its reminders as one JSON object, and the shared launcher accepts only a proven end (STE-982, STE-989)
   verify: the table of hook ends green for all five launchers; the existing exit-code assertions unchanged
-- [ ] The tracker gate carries `onFailure`, and the docs state the launcher's limits (STE-982)
+- [x] The tracker gate carries `onFailure`, and the docs state the launcher's limits (STE-982)
   verify: the hooks.json shape test and the docs tests green
-- [ ] The session scan places every /tdd receipt and outcome call, and one answer opens the lines and the merge door (STE-981)
+- [x] The session scan places every /tdd receipt and outcome call, and one answer opens the lines and the merge door (STE-981)
   verify: the table over the shipped /tdd hook green
-- [ ] The remote is compared by its git common directory, the staged tree is read from a copy of the index, and the change list is judged before contents (STE-982)
+- [x] The remote is compared by its git common directory, the staged tree is read from a copy of the index, and the change list is judged before contents (STE-982)
   verify: the git rows green; equal numbers of git calls for 1 and 500 staged files
-- [ ] The reminder for a commit that names another ticket than the /tdd calls (STE-989)
+- [x] The reminder for a commit that names another ticket than the /tdd calls (STE-989)
   verify: the footer cases green; the live check is recorded in the FR
-- [ ] The shell reader marks a folder or variable set in a part that may not be reached (STE-976)
+- [x] The shell reader marks a folder or variable set in a part that may not be reached (STE-976)
   verify: the reader rows green; no old field changes over the existing reader corpus, apart from what AC-STE-976.12 and .13 add
-- [ ] The three hooks refuse a marked command and show the plain form, and `docs/hooks-reference.md` lists the refused and the placed forms (STE-976)
+- [x] The three hooks refuse a marked command and show the plain form, and `docs/hooks-reference.md` lists the refused and the placed forms (STE-976)
   verify: the two-checkout cases green, and red before the fix; the placed forms unchanged
-- [ ] Recount the refusals over recent real commit commands with the finished reader (STE-976)
+- [x] Recount the refusals over recent real commit commands with the finished reader (STE-976)
   verify: the two numbers are reported before the merge
-- [ ] Keep ledger rows apart by branch and withhold rows of other FRs' branches (STE-970)
+- [x] Keep ledger rows apart by branch and withhold rows of other FRs' branches (STE-970)
   verify: the reported case and the five one-FR cases are green; every existing token-stats suite is green
-- [ ] Continue a fork at its turn limit, and list the writer's files when the run halts (STE-986)
+- [x] Continue a fork at its turn limit, and list the writer's files when the run halts (STE-986)
   verify: the budget, halt-report and skill-text tests are green, and red before the change
-- [ ] Read the renamed project and status answers; correct the docs, the known-ids sentence and the grader's message (STE-987)
+- [x] Read the renamed project and status answers; correct the docs, the known-ids sentence and the grader's message (STE-987)
   verify: the whole repoint command passes on renamed answers and refuses with a page missing
-- [ ] Refusals name an unreadable git word, or a combination of receipt-call forms (STE-990)
+- [x] Refusals name an unreadable git word, or a combination of receipt-call forms (STE-990)
   verify: the message cases green; exit codes equal over the grid
-- [ ] The tracker write gate and `retro_proposal.ts apply` read answers through `operator_answer.ts`, and a refusal names its reason (STE-983)
+- [x] The tracker write gate and `retro_proposal.ts apply` read answers through `operator_answer.ts`, and a refusal names its reason (STE-983)
   verify: the shared table of answers gives one verdict for all five questions and retro; both ends of the wait are tested
-- [ ] The best-practices checks report a git failure, lock the record, and refuse a damaged one; the TDD report says `not verified` where it could not tell (STE-984)
+- [x] The best-practices checks report a git failure, lock the record, and refuse a damaged one; the TDD report says `not verified` where it could not tell (STE-984)
   verify: each point has a test that is red before the change; no assertion is loosened
-- [ ] The live grader stores and reads the answers that the shared reader accepts; it is built after STE-983 (STE-988)
+- [x] The live grader stores and reads the answers that the shared reader accepts; it is built after STE-983 (STE-988)
   verify: the shared table passes through extraction and grading; the committed bundles keep their grades
