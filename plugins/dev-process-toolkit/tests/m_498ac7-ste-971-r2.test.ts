@@ -499,7 +499,7 @@ describe("AC-STE-971.8 / .10 / .13 — continuations are joined only for outcome
   } as const;
   const pinned = (hook: Hook, nonPlain: string): string =>
     `Refusing: this action writes to <CHECKOUT>, a toolkit-managed checkout, and the ${SKILL[hook]} gate receipt under <RECEIPTS> is vouched for by nothing: ` +
-    `no command in this session was read as a run of the ${SKILL[hook]} receipt front door, so no run announced a receipt for any checkout, so nothing shows the gate ran against that checkout. ` +
+    `no command in this session was read as a run of the ${SKILL[hook]} receipt front door, so no run of this gate announced a receipt for any checkout, so nothing shows the gate ran against that checkout. ` +
     `A Bash call in this session ran the ${SKILL[hook]} front door in a non-plain form, so its output was not read. What made it non-plain: ${nonPlain}. ` +
     `Only a plain call is counted: the front door in a Bash call of its own, with a literal checkout path.${hook === "tdd" ? TDD_WHY : ""}\n` +
     `Remedy: ${REMEDY[hook]}${hook === "tdd" ? TDD_WAYS_ON : ""}\n${CONTEXT[hook]}\n`;

@@ -2,6 +2,7 @@
 // a Glob call that names a document, and a fork that cannot be judged although its prompt named nothing.
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { API, API_DOC, cleanup, docsProject, reportLines, session, type Call, type Fork, type ParentEntry } from "./_m_be0bd0_fixture";
@@ -92,4 +93,10 @@ describe("AC-STE-984.7 a fork that cannot be judged, with a prompt that names no
       "forks with documents not opened: 0 of 1, not named in the prompt: 1",
     ]);
   }, T);
+});
+
+test("AC-STE-984.9 the reference names every cause of `not verified` that overrides `did not name the documents`", () => {
+  const reference = readFileSync(join(import.meta.dir, "..", "docs", "best-practices-reference.md"), "utf-8");
+  const sentence = reference.split("\n").find((l) => l.startsWith("At the end of the run, `report` looks into"))!;
+  expect(sentence).toMatch(/unless its transcript cannot be read, it ended in an error, or the report met an unexpected error/);
 });

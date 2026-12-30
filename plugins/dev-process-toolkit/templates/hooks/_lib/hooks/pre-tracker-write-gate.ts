@@ -592,6 +592,11 @@ function needsConsent(label: string): void {
     decideReason(label, -1, `No question naming the subject and offering "${label}" counts here yet. Ask with AskUserQuestion, offering "${label}".`);
 }
 
+/** The only questions about it were put before the receipt: said in place of "none was asked", so any question after it speaks instead. */
+function askedTooEarly(label: string): void {
+  decideReason(label, -1, `The question offering "${label}" was asked before the receipt that needs the answer, so its answer does not count. Ask again with AskUserQuestion, offering "${label}".`);
+}
+
 /** This refusal's way out is no question, or one only as the last resort, so it does not ask for one first. An answer the operator gave stays. */
 function noQuestionNeeded(label: string): void {
   if (reasonByLabel.get(label)?.at === -1) reasonByLabel.delete(label);
@@ -3043,7 +3048,8 @@ function answeredAfter(parsed: Array<ParsedLine | null>, d: ConsentSubject, labe
   needsConsent(label);
   // A yes must be asked after the decision; a question asked before it and
   // answered after it can still end that yes.
-  const judged = questionCallsIn(parsed).filter((c) => c.at > d.line).flatMap((call) => consentVerdict(call, label, names) ?? []);
+  const all = questionCallsIn(parsed).flatMap((call) => consentVerdict(call, label, names) ?? []);
+  const judged = all.filter((c) => c.at > d.line);
   let latest = false;
   for (const call of judged) {
     const verdict = call.asked > d.line ? call.yes : null;
@@ -3051,6 +3057,7 @@ function answeredAfter(parsed: Array<ParsedLine | null>, d: ConsentSubject, labe
   }
   // The question asked last is a yes; the shared rule adds the one answered last.
   const counts = latest && standingYeses(judged).some((c) => c.asked > d.line);
+  if (!counts && all.some((c) => c.asked <= d.line)) askedTooEarly(label);
   decideFrom(label, judged, counts);
   return counts;
 }

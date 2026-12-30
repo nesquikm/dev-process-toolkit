@@ -161,6 +161,17 @@ function overlapping(s: Subject, results: Array<[0 | 1, Given]>, oneRecord = fal
 /** The row whose refusal has to give the reason of the question that is still open. */
 export const STILL_OPEN = "two open questions: the first answered yes, the second still open";
 
+/** A yes with something beside it in a shape the reader does not know: each holds `UNKNOWN_NOTE`, which the refusal has to print. */
+export const UNKNOWN_NOTE = "no, wait";
+export const UNKNOWN_NOTES: readonly { name: string; annotations: (s: Subject) => Rec }[] = [
+  { name: "yes with an annotation that holds only an unknown key", annotations: (s) => ({ [s.question]: { comment: UNKNOWN_NOTE } }) },
+  { name: "yes with an unknown key behind a long preview", annotations: (s) => ({ [s.question]: { preview: "p".repeat(400), comment: UNKNOWN_NOTE } }) },
+  { name: "yes with an unknown key beside a blank note", annotations: (s) => ({ [s.question]: { notes: " ", comment: UNKNOWN_NOTE } }) },
+  { name: "yes with a preview that is not text", annotations: (s) => ({ [s.question]: { preview: { text: UNKNOWN_NOTE } } }) },
+  { name: "yes with annotations that no question of the call keys", annotations: () => ({ notes: UNKNOWN_NOTE }) },
+  { name: "yes with a preview, and an annotation that no question of the call keys", annotations: (s) => ({ [s.question]: { preview: "the preview" }, "Another question?": { notes: UNKNOWN_NOTE } }) },
+];
+
 export const ROWS: readonly Row[] = [
   // ---- answers that count
   counts("plain yes", yes),
@@ -171,6 +182,17 @@ export const ROWS: readonly Row[] = [
     call(
       s,
       (id, qs) => [dataRecord(id, qs, { [SIDE_QUESTION]: "Nothing more", [s.question]: s.yes }, { annotations: { [SIDE_QUESTION]: { notes: "see you tomorrow" } } })],
+      [sideQuestion(), subjectQuestion(s)],
+    )),
+  counts("yes, an empty annotation", (s) => answered(s, s.yes, { annotations: { [s.question]: {} } })),
+  ...([["an empty text", ""], ["blanks", " \n "], ["an empty object", {}], ["an empty list", []]] as const).flatMap(([what, value]) => [
+    counts(`yes, an unknown key that holds ${what}`, (s) => answered(s, s.yes, { annotations: { [s.question]: { comment: value } } })),
+    counts(`yes, ${what} under a key that is no question of the call`, (s) => answered(s, s.yes, { annotations: { comment: value } })),
+  ]),
+  counts("yes, an annotation of an unknown shape beside another question of the same call", (s) =>
+    call(
+      s,
+      (id, qs) => [dataRecord(id, qs, { [SIDE_QUESTION]: "Nothing more", [s.question]: s.yes }, { annotations: { [SIDE_QUESTION]: { comment: "see you tomorrow" } } })],
       [sideQuestion(), subjectQuestion(s)],
     )),
   counts("copy before the data", (s) => call(s, (id, qs, y) => [copyRecord(id, y), dataRecord(id, qs, y)])),
@@ -221,6 +243,9 @@ export const ROWS: readonly Row[] = [
   refused("own rule 4, a rejection", (s) => answered(s, s.yes, { permission: { decision: "reject", source: "user_reject" } })),
   refused("yes with a note that is not text", (s) => answered(s, s.yes, { annotations: { [s.question]: { notes: { text: "no, wait" } } } })),
   refused("yes with annotations of an unknown shape", (s) => answered(s, s.yes, { annotations: { [s.question]: ["no, wait"] } })),
+  refused("yes with an unknown key that holds false", (s) => answered(s, s.yes, { annotations: { [s.question]: { sure: false } } })),
+  refused("yes with an unknown key that holds a number", (s) => answered(s, s.yes, { annotations: { [s.question]: { rating: 0 } } })),
+  ...UNKNOWN_NOTES.map(({ name, annotations }) => refused(name, (s) => answered(s, s.yes, { annotations: annotations(s) }))),
   refused("own rule 9", (s) => yes(s).map((r) => ({ ...r, isSidechain: true }))),
   refused("copy says yes, data says no", (s) => call(s, (id, qs, y, n) => [copyRecord(id, y), dataRecord(id, qs, n)])),
 

@@ -76,8 +76,8 @@ export interface CommitTarget {
   unresolved: string | null;
   /**
    * STE-990 — the word that stands where the git command should be, when it is
-   * a variable or another expansion (`git $CMD`); null otherwise, also when the
-   * command writes a commit that was read. Text only.
+   * a variable or another expansion (`git $CMD`), also beside a commit that was
+   * read; the first one of several, null with none. Text only.
    */
   unreadWord: string | null;
   /**
@@ -1040,7 +1040,7 @@ function verdict(
     shape: first.shape,
     repoRoot,
     unresolved,
-    unreadWord: occurrences.every((o) => o.unreadWord !== undefined) ? (first.unreadWord ?? null) : null,
+    unreadWord: occurrences.find((o) => o.unreadWord !== undefined)?.unreadWord ?? null,
     repoRoots,
     unplaced,
     candidateRoots,

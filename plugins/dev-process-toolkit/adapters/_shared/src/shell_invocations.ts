@@ -643,6 +643,20 @@ function eitherFrame(keep: ShellFrame, other: ShellFrame, part: string, moves: "
   return { ...keep, cwd: either(keep.cwd, other.cwd), vars, stack };
 }
 
+/**
+ * `end`, with its folder, values and stack marked as not known: the reading that
+ * began in `start` held a compound whose end was never seen, named by `part`.
+ */
+function unsettledFrame(end: ShellFrame, start: ShellFrame, part: string): ShellFrame {
+  const anyDir = (...from: RunningDirectory[]) => ({ part, dirs: unique([...from.flatMap(possibleDirs), null]), meant: null });
+  const vars = new Map(end.vars);
+  for (const [name, v] of end.vars) {
+    vars.set(name, { ...v, unsure: { part, values: unique([...possibleValues(start.vars.get(name)), ...possibleValues(v), null]) } });
+  }
+  const stack = end.stack.map((d) => ({ ...d, unsure: anyDir(d) }));
+  return { ...end, cwd: { ...end.cwd, unsure: anyDir(start.cwd, end.cwd) }, vars, stack };
+}
+
 /** One compound body (or the whole reading): its and-or list and the parts still open. */
 interface Level {
   kind: "top" | "if" | "loop" | "brace" | "sub" | "arm";
@@ -3201,7 +3215,8 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
       const used = commandDirectory(argv, here, at, item.literal, roots);
       const unsure = used.unsure;
       const oneWord = argv.filter((w) => item.oneWord.has(w));
-      state.forms.push(() => ({ ...filledText(item.text, frame.vars), folder: null }));
+      const source = { piped, ...(unplaced === null ? {} : { by: unplaced.by }) };
+      state.forms.push(() => ({ ...filledText(item.text, frame.vars), folder: null, ...source }));
       out.push({
         argv: unplaced === null ? expandGitDirectories(shown, at, item.literal, roots) : shown,
         dir: here.dir,
@@ -3220,7 +3235,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
               unreached: {
                 part: unsure.part,
                 dirs: unique([state.session, ...unsure.dirs]),
-                form: { ...plainForm(item.text, frame, here, used), piped, ...(unplaced === null ? {} : { by: unplaced.by }) },
+                form: { ...plainForm(item.text, frame, here, used), ...source },
               },
             }),
       });
@@ -3245,7 +3260,9 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
       found.unreached ??= { part, dirs: unique([state.session, found.dir, null]), form: (state.forms[i] as () => PlainForm)() };
     }
   }
-  return end;
+  // An `eval` hands this frame on to the commands after it.
+  const [open] = reach.unended;
+  return open === undefined ? end : unsettledFrame(end, start, open.part);
 }
 
 // ---------------------------------------------------------------------------

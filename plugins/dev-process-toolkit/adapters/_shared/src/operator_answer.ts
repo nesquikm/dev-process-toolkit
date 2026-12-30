@@ -92,7 +92,8 @@ export interface AskedCall {
   unanswered: string | null;
   /** The call has a copy of its result, and no record with its data. */
   copyOnly: boolean;
-  answer: (question: string) => { answer: string | null; notes: string | null };
+  /** `unknown` says that `notes` is not a note in the shape the reader knows, but the JSON text of what stands there. */
+  answer: (question: string) => { answer: string | null; notes: string | null; unknown?: true };
 }
 
 /** The AskUserQuestion calls, each with the index of its record. */
@@ -173,19 +174,38 @@ function answerOf(given: Given | null, questions: unknown[], text: string | null
   return { answer: textOrNull(given.answers[text]), notes: isObject(beside) ? textOrNull(beside.notes) : null };
 }
 
+/** What stands beside an answer, as text; `unknown` when it is not only a note in the shape the reader knows. */
+interface Beside {
+  notes: string | null;
+  unknown?: true;
+}
+
+/** Whether a value says nothing: no value, a blank text, or an empty list or object. `false` and a number say something. */
+function saysNothing(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === "string") return printableNote(value) === null;
+  return typeof value === "object" && Object.keys(value).length === 0;
+}
+
 /**
- * What the operator wrote beside the answer to `text`. A note, or an
- * annotation, in a shape this reader does not know is returned as its JSON
- * text, so that it is never taken for no note.
+ * What stands beside the answer to `text`. The reader knows an annotation by
+ * the question it stands under, and in it `notes` and `preview`, each a text.
+ * Anything else that says something is returned as its JSON text, so that it is
+ * never taken for no note; what stands under another question of the call is not.
  */
-function noteBeside(annotations: unknown, text: string): string | null {
-  const shown = (value: unknown): string | null => (typeof value === "string" ? value : JSON.stringify(value));
-  if (annotations === undefined || annotations === null) return null;
-  if (!isObject(annotations)) return shown(annotations);
-  const beside = Object.hasOwn(annotations, text) ? annotations[text] : null;
-  if (beside === undefined || beside === null) return null;
-  if (!isObject(beside)) return shown(beside);
-  return beside.notes === undefined || beside.notes === null ? null : shown(beside.notes);
+function noteBeside(annotations: unknown, questions: unknown[], text: string): Beside {
+  const nothing: Beside = { notes: null };
+  const unread = (value: unknown): Beside => (saysNothing(value) ? nothing : { notes: typeof value === "string" ? value : JSON.stringify(value), unknown: true });
+  if (!isObject(annotations)) return unread(annotations);
+  const own = Object.hasOwn(annotations, text) ? annotations[text] : null;
+  if (!saysNothing(own)) {
+    if (!isObject(own)) return unread(own);
+    const said = Object.entries(own).filter(([key, value]) => !saysNothing(value) && !(key === "preview" && typeof value === "string"));
+    if (said.length === 1 && said[0]![0] === "notes" && typeof said[0]![1] === "string") return { notes: said[0]![1] };
+    if (said.length > 0) return unread(Object.fromEntries(said));
+  }
+  const asked = new Set(questions.map((q) => (isObject(q) ? q.question : null)));
+  return unread(Object.fromEntries(Object.entries(annotations).filter(([key, value]) => !asked.has(key) && !saysNothing(value))));
 }
 
 /** What one call says about a subject: where it asked, where it stands, and whether it is a yes. */
@@ -222,6 +242,7 @@ export function noConsentReason(call: AskedCall, question: string, label: string
   if (given.answer === null) return `The recorded data holds no answer to ${subject}. ${again}.`;
   if (!accepts(given.answer)) return `The operator answered ${subject} otherwise. Do not repeat the call unless the operator, asked again, chooses "${label}".`;
   const note = printableNote(given.notes);
+  if (note !== null && given.unknown) return `Something of a kind that is not known here stands beside the answer to ${subject}, so it is no consent; it holds: "${note}". ${again}.`;
   return note === null ? null : `The operator wrote a note beside the answer to ${subject}, so it is no consent; the note: "${note}". ${again}.`;
 }
 
@@ -265,7 +286,7 @@ export function askedCalls(records: readonly unknown[]): AskedCall[] {
         copyOnly: results.length === 0 && all.length > 0 && !("answers" in input),
         answer: (question: string) => {
           const { answer } = answerOf(given, questions, question);
-          return { answer, notes: given === null || answer === null ? null : noteBeside(given.annotations, question) };
+          return { answer, ...(given === null || answer === null ? { notes: null } : noteBeside(given.annotations, questions, question)) };
         },
       },
     ];

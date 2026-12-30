@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 
 import { resolveCommitTarget } from "../adapters/_shared/src/commit_target_repo";
 import { resolvePrTarget } from "../adapters/_shared/src/pr_target_repo";
+import { unreachedRefusal } from "../adapters/_shared/src/unreached_folder";
 import {
   announcementRecords,
   forgetAnnouncements,
@@ -404,6 +405,44 @@ describe("AC-STE-976.2 — bodies written without `do`, `then` or a function's b
       "( false && { cd /c }; git commit -m x )",
     ];
     expect(rows.map((c) => [c, placed(c), read(c).unreached?.form?.folder])).toEqual(rows.map((c) => [c, "refused", null]));
+  });
+
+  test("the same inside an `eval`: what it leaves is not trusted by the commands after it", () => {
+    const open = ["if (( 0 )) cd /c", "if (( 0 )) { cd /c }", "if [[ -n $x ]] { cd /c; }", "while (( 0 )) cd /c", "cd /c; if (( 0 )) cd /d"];
+    const rows = [
+      ...open.map((t) => `eval '${t}'; git commit -m x`),
+      ...open.map((t) => `eval "eval '${t}'"; git commit -m x`),
+      "eval 'if (( 0 )) cd /c'; cd sub && git commit -m x",
+      "d=/s; eval 'if [[ -n $x ]] { d=/c; }'; git -C $d commit -m x",
+      "d=/s; eval 'if [[ -n $x ]] { d=/c; }'; cd $d && git commit -m x",
+      "pushd /c; eval 'if (( 0 )) pushd /d'; popd; git commit -m x",
+    ];
+    expect(rows.map((c) => [c, placed(c)])).toEqual(rows.map((c) => [c, "refused"]));
+    expect(read(rows[0]!).unreached?.form?.folder).toBeNull();
+    expect(resolvePrTarget("eval 'if (( 0 )) cd /c'; gh pr create", "/s", lookup, () => null).unreached?.part).toBe("if");
+  });
+
+  test("an `eval` that ends its bodies, runs apart, or is followed by a literal folder stays placed", () => {
+    const rows: [string, string][] = [
+      ["eval 'cd /c'; git commit -m x", "/c"],
+      ["eval 'true && cd /c'; git commit -m x", "/c"],
+      ["eval 'if true; then make; fi'; git commit -m x", "/s"],
+      ["eval 'for i in 1 2; { make; }'; git commit -m x", "/s"],
+      ["(eval 'if (( 0 )) cd /c'); git commit -m x", "/s"],
+      ["eval 'if (( 0 )) cd /c'; cd /d && git commit -m x", "/d"],
+      ["eval 'if (( 0 )) cd /c'; git -C /d commit -m x", "/d"],
+      ["zsh -c 'if (( 0 )) cd /c'; git commit -m x", "/s"],
+    ];
+    expect(rows.map(([c]) => [c, placed(c)])).toEqual(rows);
+  });
+
+  test("AC-STE-976.4: its refusal says who runs the command and that it reads from a pipe", () => {
+    const remedy = (c: string) => unreachedRefusal(read(c).unreached!).remedy;
+    const behind = remedy("if (( 0 )) cd /c; echo m | xargs git commit -m");
+    expect(behind).toContain("not behind `xargs`");
+    expect(behind).not.toContain("Its plain form");
+    expect(remedy("if (( 0 )) cd /c; echo m | git commit -F -")).toContain("It reads from a pipe: give it that input again.");
+    expect(remedy("if (( 0 )) cd /c; git commit -m x")).not.toContain("pipe");
   });
 
   test("the usual spellings stay placed", () => {

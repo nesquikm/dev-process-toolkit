@@ -6,7 +6,7 @@
 // `here` that did not count.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, symlinkSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 
@@ -44,12 +44,12 @@ function hook(repo: string, transcript: string): Promise<Run> {
   return runShim(repo, transcript, 'git commit -m "test: stronger"');
 }
 
-async function runShim(cwd: string, transcript: string, command: string): Promise<Run> {
+async function runShim(cwd: string, transcript: string, command: string, shim = TDD_SHIM): Promise<Run> {
   const env = { ...process.env, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, CLAUDE_CODE_SESSION_ID: SID, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } as Record<string, string>;
   for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "CLAUDE_PROJECT_DIR", "DPT_LOCAL_GIT_LIMIT_MS"]) delete env[k];
   const started = Date.now();
   const stdin = JSON.stringify({ session_id: SID, transcript_path: transcript, cwd, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } });
-  const proc = Bun.spawn(["bash", TDD_SHIM], { cwd, env, stdin: new Response(stdin).body, stdout: "pipe", stderr: "pipe", timeout: 60_000, killSignal: "SIGKILL" });
+  const proc = Bun.spawn(["bash", shim], { cwd, env, stdin: new Response(stdin).body, stdout: "pipe", stderr: "pipe", timeout: 60_000, killSignal: "SIGKILL" });
   const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   const child = childResult(proc, ["bash", TDD_SHIM]);
   return { exitCode: child.code, stdout, stderr: stderr + (child.note ? `\n${child.note}\n` : ""), ms: Date.now() - started };
@@ -112,7 +112,7 @@ const answer = (id: string, content: string, isError = false): unknown => ({
   message: { content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content }] },
 });
 
-function skillCall(skill: "tdd" | "gate-check"): unknown[] {
+function skillCall(skill: Gate): unknown[] {
   const id = `sk-981-${seq++}`;
   return [
     { type: "assistant", timestamp: new Date(Date.now() - 3_600_000).toISOString(), message: { content: [{ type: "tool_use", id, name: "Skill", input: { skill: `dev-process-toolkit:${skill}` } }] } },
@@ -121,7 +121,7 @@ function skillCall(skill: "tdd" | "gate-check"): unknown[] {
 }
 
 /** The line a real receipt run for `repo` prints. */
-function receiptLine(repo: string, skill: "tdd" | "gate-check" = "tdd", session = SID): string {
+function receiptLine(repo: string, skill: Gate = "tdd", session = SID): string {
   const r = runFrontDoor(skill, repo, session);
   if (r.exitCode !== 0) throw new Error(`front door ${skill}: ${r.stderr}`);
   return r.stdout;
@@ -175,7 +175,8 @@ type Form = "plain" | "echo after" | "substitution" | "tee" | "option with a val
 type Target =
   | "here" | "there" | "subfolder of there" | "symlink to here" | "symlink to there"
   | "dot" | "variable" | "no argument" | "missing path" | "cd there first"
-  | "there and here" | "here and there" | "there and there" | "subfolder of here" | "here, filed by another session" | "there, printing another session's receipt of here";
+  | "there and here" | "here and there" | "there and there" | "subfolder of here" | "here, filed by another session" | "there, printing another session's receipt of here"
+  | "there, beside a stored receipt of here that no result shows";
 type Result = "pass" | "fail" | "other verdict" | "errored" | "pending" | "no line";
 
 interface Row {
@@ -225,6 +226,7 @@ const ROWS: Row[] = [
   row("symlink to there", "no line", "open"),
   row("symlink to there", "fail", "open", "plain", false),
   row("there, printing another session's receipt of here", "pass", "shut"),
+  row("there, beside a stored receipt of here that no result shows", "pass", "shut"),
   // a target the hook cannot place counts as this checkout
   row("dot", "errored", "shut", "plain", false),
   row("dot", "pending", "shut", "echo after"),
@@ -274,6 +276,7 @@ function tddRecords(r: Row, here: string, there: string): unknown[] {
     "there and there": () => [q(there), q(there)],
     "here, filed by another session": () => [q(here)],
     "there, printing another session's receipt of here": () => [q(there)],
+    "there, beside a stored receipt of here that no result shows": () => [q(there)],
   };
   const paths = args[r.target]();
   const form = (c: string): string => {
@@ -292,6 +295,7 @@ function tddRecords(r: Row, here: string, there: string): unknown[] {
   const foreign = r.target === "here, filed by another session" || r.target === "there, printing another session's receipt of here";
   records.push(answer(receipt.id, receiptLine(real, "tdd", foreign ? "s-981-other" : SID)));
   if (foreign) return records;
+  if (r.target === "there, beside a stored receipt of here that no result shows") receiptLine(here);
   const verdict = r.result === "other verdict" ? "maybe" : r.result;
   const outcome = call(form(`bun run ${DOOR} outcome tdd ${paths[0]} ${verdict}`));
   records.push(outcome.record);
@@ -361,6 +365,144 @@ describe("AC-STE-981.2, .7 — a printed receipt of this checkout, whatever prin
     const records = [userSays("hello"), ...skillCall("tdd"), c.record, answer(c.id, receiptLine(there)), ...after()];
     expectWant(await hook(here, writeTranscript(records)), "open", "lines");
   });
+});
+
+// ------------------------------------------------- one gate, one receipt
+
+type Gate = "tdd" | "gate-check" | "spec-review";
+const shim = (name: string): string => join(PLUGIN_ROOT, "templates", "hooks", "process", `${name}.sh`);
+
+describe("AC-STE-981.1 — a receipt counts through the line its own gate printed", () => {
+  const COMMIT = 'git commit -m "test: stronger"';
+  const HOOK: Record<Gate, [string, string]> = {
+    tdd: [TDD_SHIM, COMMIT],
+    "gate-check": [shim("pre-commit-gate-check"), COMMIT],
+    "spec-review": [shim("pre-pr-spec-review"), "gh pr create --title foo --body bar"],
+  };
+  const finished = (gate: Gate, repo: string): unknown[] => {
+    const c = call(`bun run ${DOOR} ${gate} "${repo}"`);
+    return [...skillCall(gate), c.record, answer(c.id, receiptLine(repo, gate))];
+  };
+  const run = (gate: Gate, repo: string, records: unknown[]): Promise<Run> =>
+    runShim(repo, writeTranscript([userSays("hello"), ...records]), HOOK[gate][1], HOOK[gate][0]);
+
+  for (const [gate, other] of [["tdd", "gate-check"], ["gate-check", "tdd"], ["spec-review", "gate-check"]] as Array<[Gate, Gate]>) {
+    test(`the ${gate} hook refuses a receipt that only a ${other} run stands beside`, async () => {
+      const { here } = scene("lines", false);
+      receiptLine(here, gate);
+      const r = await run(gate, here, [...skillCall(gate), ...finished(other, here)]);
+      expect(r.exitCode, show(r)).toBe(2);
+      expect(r.stderr, show(r)).toContain(`the dev-process-toolkit:${gate} gate receipt`);
+    });
+
+    test(`the ${gate} hook passes a finished run here, with a ${other} run on either side`, async () => {
+      const { here } = scene("lines", false);
+      const r = await run(gate, here, [...finished(other, here), ...finished(gate, here), ...finished(other, here)]);
+      expect(r.exitCode, show(r)).toBe(0);
+    });
+
+    test(`the ${gate} hook passes a finished run here after a ${other} run for the other checkout`, async () => {
+      const { here, there } = scene("lines", false);
+      const c = call(`bun run ${DOOR} ${gate} "${here}"`);
+      const r = await run(gate, here, [...skillCall(gate), ...finished(other, there), c.record, answer(c.id, receiptLine(here, gate))]);
+      expect(r.exitCode, show(r)).toBe(0);
+    });
+  }
+});
+
+describe("AC-STE-981.5 — another gate's run that went wrong never ends the wait for this gate's result", () => {
+  const COMMIT = 'git commit -m "test: stronger"';
+  const HOOK: Record<Gate, [string, string]> = {
+    tdd: [TDD_SHIM, COMMIT],
+    "gate-check": [shim("pre-commit-gate-check"), COMMIT],
+    "spec-review": [shim("pre-pr-spec-review"), "gh pr create --title foo --body bar"],
+  };
+  const WRONG: Array<[string, (repo: string, other: Gate) => { content: string; isError: boolean }]> = [
+    ["failed", () => ({ content: "Exit code 1", isError: true })],
+    ["printed no line", () => ({ content: "done", isError: false })],
+    ["lost its receipt", (repo, other) => {
+      const line = receiptLine(repo, other);
+      rmSync(/dpt-receipt: (\S+)/.exec(line)![1]!);
+      return { content: line, isError: false };
+    }],
+  ];
+  /** The hook runs while this gate's result is not in the transcript; it is written 300 ms later, or never. */
+  const late = async (gate: Gate, repo: string, records: unknown[], result: unknown | null): Promise<Run> => {
+    const transcript = writeTranscript([userSays("hello"), ...records]);
+    const timer = result === null ? null : setTimeout(() => appendFileSync(transcript, `${JSON.stringify(result)}\n`), 300);
+    try {
+      return await runShim(repo, transcript, HOOK[gate][1], HOOK[gate][0]);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  };
+
+  for (const [gate, other] of [["tdd", "gate-check"], ["gate-check", "spec-review"], ["spec-review", "tdd"]] as Array<[Gate, Gate]>) {
+    for (const [what, wrong] of WRONG) for (const retried of [true, false]) {
+      const session = (here: string): { records: unknown[]; result: unknown } => {
+        const first = call(`bun run ${DOOR} ${other} "${here}"`);
+        const { content, isError } = wrong(here, other);
+        const records = [...skillCall(other), first.record, answer(first.id, content, isError)];
+        if (retried) {
+          const again = call(`bun run ${DOOR} ${other} "${here}"`);
+          records.push(again.record, answer(again.id, receiptLine(here, other)));
+        }
+        const own = call(`bun run ${DOOR} ${gate} "${here}"`);
+        return { records: [...records, ...skillCall(gate), own.record], result: answer(own.id, receiptLine(here, gate)) };
+      };
+      const title = `${gate}, after a ${other} run that ${what}${retried ? " and its good retry" : ""}`;
+
+      test(`${title}: the late result counts`, async () => {
+        const { here } = scene("lines", false);
+        const { records, result } = session(here);
+        const r = await late(gate, here, records, result);
+        expect({ exit: r.exitCode, stderr: r.stderr }, show(r)).toEqual({ exit: 0, stderr: "" });
+      });
+
+      test(`${title}: with no result it is refused as a transcript that has not caught up`, async () => {
+        const { here } = scene("lines", false);
+        const r = await late(gate, here, session(here).records, null);
+        expect(r.exitCode, show(r)).toBe(2);
+        expect(r.stderr, show(r)).toMatch(/has not (yet )?caught up/i);
+      });
+    }
+
+    test(`${gate}: its own failed run is still named`, async () => {
+      const { here } = scene("lines", false);
+      receiptLine(here, gate);
+      const own = call(`bun run ${DOOR} ${gate} "${here}"`);
+      const r = await late(gate, here, [...skillCall(gate), own.record, answer(own.id, "Exit code 1", true)], null);
+      expect(r.exitCode, show(r)).toBe(2);
+      expect(r.stderr, show(r)).toContain("came back errored");
+    });
+  }
+});
+
+describe("AC-STE-981.5 — the three gates of one session, in every order", () => {
+  const ORDERS: Gate[][] = [
+    ["gate-check", "tdd", "spec-review"], ["gate-check", "spec-review", "tdd"],
+    ["tdd", "gate-check", "spec-review"], ["tdd", "spec-review", "gate-check"],
+    ["spec-review", "gate-check", "tdd"], ["spec-review", "tdd", "gate-check"],
+  ];
+  for (const order of ORDERS) {
+    test(`${order.join(", ")}: every hook passes`, async () => {
+      const { here } = scene("lines", false);
+      const records: unknown[] = [userSays("hello")];
+      for (const gate of order) {
+        const c = call(`bun run ${DOOR} ${gate} "${here}"`);
+        records.push(...skillCall(gate), c.record, answer(c.id, receiptLine(here, gate)));
+      }
+      const transcript = writeTranscript(records);
+      for (const [name, command] of [
+        ["pre-commit-gate-check", 'git commit -m "test: stronger"'],
+        ["pre-commit-tdd-orchestrator", 'git commit -m "test: stronger"'],
+        ["pre-pr-spec-review", "gh pr create --title foo --body bar"],
+      ] as const) {
+        const r = await runShim(here, transcript, command, shim(name));
+        expect({ hook: name, exit: r.exitCode, stderr: r.stderr }, show(r)).toEqual({ hook: name, exit: 0, stderr: "" });
+      }
+    });
+  }
 });
 
 // ------------------------------------------------------------- mentions

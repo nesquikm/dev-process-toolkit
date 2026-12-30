@@ -538,6 +538,10 @@ function readWholeChain(chain: Record<string, unknown>[], itemsKey: string): Lis
  */
 export function readRenamedProjectPages(pages: readonly unknown[]): ListingRead {
   const chain: Record<string, unknown>[] = [];
+  const isRow = (a: unknown): boolean => isObj(a) && !("page" in a) && !("projects" in a) && (nonEmpty(a.name) || nonEmpty(a.id));
+  if (pages.length > 0 && pages.every(isRow)) {
+    return renamedNo(`the file holds project rows, not the answers they came from. Save the raw answers verbatim instead. ${ONE_FILE}`);
+  }
   for (const a of pages) {
     if (!isObj(a) || !isObj(a.page)) return renamedNo(NOT_RENAMED);
     if (a.generatedFilter !== undefined) return renamedNo("a project page carries `generatedFilter`: a filtered list is not the whole list. List the projects with no filter");

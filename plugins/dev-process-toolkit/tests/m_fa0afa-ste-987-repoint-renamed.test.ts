@@ -266,6 +266,13 @@ describe("AC-STE-987.3 — renamed project pages count only as a whole list", ()
     const hint = /One file holds every page/;
     expect(await refusesProjects([projectPages()[0]])).toMatch(hint);
     expect(await refusesProjects(projectPages().reverse())).toMatch(hint);
+    // Rows copied out by hand: the refusal names them as rows and says what to save.
+    const copied = await refusesProjects(PROJECTS.projects, PROJECTS);
+    expect(copied).toMatch(hint);
+    expect(copied).toMatch(/project rows/);
+    for (const other of [[OLD_PROJECTS, OLD_PROJECTS], [{}], [{ error: "x" }], [...PROJECTS.projects, {}]]) {
+      expect(await refusesProjects(other, PROJECTS)).not.toMatch(/project rows|One file holds/);
+    }
     expect(await refusesProjects(projectsWith((a) => (a.generatedFilter = {})), PROJECTS)).not.toMatch(hint);
     expect(await refusesProjects(projectsWith((a) => delete a.projects[1].id), PROJECTS)).not.toMatch(hint);
     expect(await refusesStatuses(teamWith((t) => (t.key = "XYZ")), TEAM_READ)).not.toMatch(hint);

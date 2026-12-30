@@ -29,6 +29,8 @@ import {
   type Row,
   type Subject,
   type Verdict,
+  UNKNOWN_NOTE,
+  UNKNOWN_NOTES,
 } from "./_m_fa0afa_answer_table";
 import {
   childEnv,
@@ -352,6 +354,29 @@ describe("AC-STE-983.5 a note beside the yes", () => {
   }
 });
 
+describe("AC-STE-983.5 something beside the yes in a shape the reader does not know", () => {
+  const NOT_KNOWN = "Something of a kind that is not known here stands beside the answer";
+  for (const { name } of UNKNOWN_NOTES) {
+    for (const kind of KINDS) {
+      test(`AC-STE-983.5 ${kind}: ${name}: the refusal prints it`, async () => {
+        const { runs, scenario } = await gateTable(kind);
+        const { stderr } = runs.get(name)!;
+        expect(stderr).toContain(UNKNOWN_NOTE);
+        expect(stderr).toContain(NOT_KNOWN);
+        expect(stderr).not.toContain("The operator wrote a note");
+        expect(stderr).toContain(`Ask again with AskUserQuestion, offering "${scenario.yes}"`);
+      });
+    }
+    test(`AC-STE-983.5 retro apply: ${name}: the refusal prints it`, async () => {
+      const { stderr } = await retroRow(ROWS.find((r) => r.name === name)!);
+      expect(stderr).toContain(UNKNOWN_NOTE);
+      expect(stderr).toContain(NOT_KNOWN);
+      expect(stderr).not.toContain("The operator wrote a note");
+      expect(stderr).toMatch(/\bask\b[^.]*\bagain\b/i);
+    });
+  }
+});
+
 describe("AC-STE-983.7 a note beside an answer other than the label", () => {
   for (const kind of KINDS) {
     test(`AC-STE-983.7 ${kind}: the reason is the answer, as for the same answer without a note`, async () => {
@@ -374,6 +399,79 @@ describe("AC-STE-983.7 a yes that came after its receipt", () => {
       expect(run.stderr).toMatch(/\brun the command that wrote the receipt again\b/i);
     });
   }
+});
+
+describe("AC-STE-983.7 a question put before what it is about", () => {
+  const NONE_YET = "No question naming the subject";
+  for (const kind of ["join", "create", "edit"] as const) {
+    const early = new RegExp("was asked before the receipt that needs the answer, so its answer does not count");
+    const again = (s: Scenario) => `Ask again with AskUserQuestion, offering "${s.yes}"`;
+
+    test(`AC-STE-983.7 ${kind}: a yes asked and answered too early: refused with that reason and the label`, async () => {
+      const s = SCENARIOS[kind]();
+      const run = await runGate({ ...s, before: [...answered(s, s.yes).map(stamp), ...s.before] });
+      expect(verdictOf(run), show(run)).toBe("refused");
+      expect(run.stderr).toMatch(early);
+      expect(run.stderr).toContain(again(s));
+      expect(run.stderr).not.toContain(NONE_YET);
+    });
+
+    test(`AC-STE-983.7 ${kind}: a yes asked too early and answered later: the same reason`, async () => {
+      const s = SCENARIOS[kind]();
+      const [asking, data] = answered(s, s.yes);
+      const run = await runGate({ ...s, before: [stamp(asking!), ...s.before] }, { asks: [data!] });
+      expect(verdictOf(run), show(run)).toBe("refused");
+      expect(run.stderr).toMatch(early);
+    });
+
+    test(`AC-STE-983.7 ${kind}: control: a no asked in time gives its own reason, not the early yes`, async () => {
+      const s = SCENARIOS[kind]();
+      const run = await runGate({ ...s, before: [...answered(s, s.yes).map(stamp), ...s.before] }, { asks: answered(s, s.no) });
+      expect(verdictOf(run), show(run)).toBe("refused");
+      expect(run.stderr).toContain("otherwise. Do not repeat the call unless the operator");
+      expect(run.stderr).not.toMatch(early);
+    });
+
+    test(`AC-STE-983.7 ${kind}: control: an early yes that is asked again in time counts`, async () => {
+      const s = SCENARIOS[kind]();
+      const run = await runGate({ ...s, before: [...answered(s, s.yes).map(stamp), ...s.before] }, { asks: answered(s, s.yes) });
+      expect(verdictOf(run), show(run)).toBe("counts");
+    });
+  }
+
+  test("AC-STE-983.7 create: a yes asked too early, and the listing has to be read again: no question is asked for", async () => {
+    // A short listing is whole, so the create needs no yes, only a newer listing.
+    const s = SCENARIOS.create();
+    const before = decided(s.cwd, ["linear", "DPT", "--title", "Payouts"], { milestones: [{ id: "00000000-0000-4000-8000-000000000001", name: "Old" }] });
+    const run = await runGate({ ...s, before: [...answered(s, s.yes).map(stamp), ...before], after: [] });
+    expect(verdictOf(run), show(run)).toBe("refused");
+    expect(run.stderr).toContain("has no later, complete listing");
+    expect(run.stderr).not.toContain("AskUserQuestion");
+  });
+
+  test("AC-STE-983.7 retro apply: a yes given before the proposal was printed: refused with that reason", async () => {
+    const c = await retroBase();
+    const r = retroApply(c, [], answered(c.subject, c.subject.yes));
+    expect(r.status, r.stderr).not.toBe(0);
+    expect(r.stderr).toContain("was asked before the proposal was printed, so its answer does not count");
+    expect(r.stderr).toContain(retro.APPLY_LABEL);
+  });
+
+  test("AC-STE-983.9 retro apply: a yes asked before the proposal was printed and given after it: refused with that reason, nothing applied", async () => {
+    const c = await retroBase();
+    const before = retro.snapshot(c.root);
+    const [asking, data] = answered(c.subject, c.subject.yes);
+    const r = retroApply(c, [data!], [asking!]);
+    expect(r.status, r.stderr).not.toBe(0);
+    expect(r.stderr).toContain("was asked before the proposal was printed, so its answer does not count");
+    expect(retro.snapshot(c.root)).toEqual(before);
+  });
+
+  test("AC-STE-983.9 retro apply: control: an early yes that is asked again after the proposal applies", async () => {
+    const c = await retroBase();
+    const r = retroApply(c, answered(c.subject, c.subject.yes), answered(c.subject, c.subject.yes));
+    expect(r.status, r.stderr).toBe(0);
+  });
 });
 
 // ---------------------------------------------------------------- latest call, order
@@ -744,10 +842,13 @@ async function retroBase(): Promise<Ctx> {
   return { root, report, stdout: p.stdout.trimEnd(), digest, configDir: retro.tempDir(`${label}-config`), subject };
 }
 
-function retroApply(c: Ctx, asks: Rec[]) {
+/** `early` are the records before the proposal is printed, `asks` those after it. */
+function retroApply(c: Ctx, asks: Rec[], early: Rec[] = []) {
   const t = new retro.Transcript(RETRO_SESSION, c.root);
+  const push = (rs: Rec[]) => t.lines.push(...rs.map((r) => JSON.stringify({ sessionId: RETRO_SESSION, cwd: c.root, ...r })));
+  push(early);
   t.bash(retro.proposeCommand(c.root, c.report), c.stdout);
-  t.lines.push(...asks.map((r) => JSON.stringify({ sessionId: RETRO_SESSION, cwd: c.root, ...r })));
+  push(asks);
   t.writeTo(c.configDir);
   return retro.apply(c.root, c.report, c.digest, { cwd: c.root, configDir: c.configDir, session: RETRO_SESSION });
 }

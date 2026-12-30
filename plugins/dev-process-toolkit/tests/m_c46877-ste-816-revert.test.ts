@@ -35,6 +35,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
+import { answered } from "./_m_fa0afa_answer_table";
 import {
   APPLY_LABEL,
   IGNORE_LOCAL,
@@ -44,6 +45,7 @@ import {
   PLUGIN_ROOT,
   SETTINGS_HEAD,
   GATE_OUTCOMES_OFF,
+  LEAVE_LABEL,
   TOKEN_STATS_OFF,
   TOOL_CALLS_OFF,
   rules,
@@ -711,4 +713,38 @@ describe("AC-STE-816.6 docs/retro-reference.md describes the revert", () => {
     expect(section).toContain("absent");
     expect(section).toMatch(/never [^.\n]{0,40}default/i);
   });
+});
+
+describe("AC-STE-983.9 a revert is approved only by a question asked after its proposal", () => {
+  /** `apply-revert` after a yes whose question stands before or after the printed proposal; the answer always stands after it. */
+  async function revertAsked(label: string, when: "before" | "after"): Promise<{ root: string; before: unknown; r: RunResult }> {
+    const root = makeTree(label);
+    await forward(label, root, "token");
+    const p = proposeRevert(root, TOKEN_KEY);
+    const lines = printedLines(p.stdout);
+    const [asking, data] = answered({ question: questionFor(lines), yes: APPLY_LABEL, no: LEAVE_LABEL }, APPLY_LABEL);
+    const session = sid(29);
+    const t = new Transcript(session, root);
+    const push = (rec: Record<string, unknown>) => t.lines.push(JSON.stringify({ sessionId: session, cwd: root, ...rec }));
+    if (when === "before") push(asking!);
+    t.bash(`bun run ${MODULE} propose-revert ${root} ${TOKEN_KEY}`, p.stdout.trimEnd());
+    if (when === "after") push(asking!);
+    push(data!);
+    const configDir = tempDir(`${label}-config`);
+    t.writeTo(configDir, root);
+    const before = snapshot(root);
+    return { root, before, r: applyRevert({ root, key: TOKEN_KEY, stdout: p.stdout, lines, digest: digestOf(p.stdout), configDir, session, answerUuid: String(data!.uuid) }) };
+  }
+
+  test("asked before the proposal was printed and answered after it: refused with that reason, nothing reverted", async () => {
+    const { root, before, r } = await revertAsked("983-revert-early", "before");
+    expect(r.status, r.stderr).not.toBe(0);
+    expect(r.stderr).toContain("was asked before the proposal was printed, so its answer does not count");
+    expect(snapshot(root)).toEqual(before as ReturnType<typeof snapshot>);
+  }, LONG);
+
+  test("control: asked and answered after it: reverted", async () => {
+    const { r } = await revertAsked("983-revert-in-time", "after");
+    expect(r.status, r.stderr).toBe(0);
+  }, LONG);
 });

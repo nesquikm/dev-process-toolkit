@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, te
 import { FRONT_DOOR, runFrontDoor } from "./_gate_receipt_fixture";
 import {
   bareTranscript,
+  broken,
   cleanup,
   codeRepo,
   evidence,
@@ -129,7 +130,23 @@ describe("AC-STE-990.1 — a git word the hook can't read", () => {
     expectWordNamed(r, "$@");
   });
 
-  for (const command of ["git commit -m x", "git commit -m x; git $CMD", "git $CMD; git commit -m x", 'git -C "$H" commit', "ls", "git bad"]) {
+  for (const command of ["git commit -m x; git $CMD", "git $CMD; git commit -m x"]) {
+    test(`the hooks name the word beside a commit that can be read: ${command}`, async () => {
+      expect(resolveCommitTarget(command, "/r/a", roots, aliases).unreadWord).toBe("$CMD");
+      const tdd = await hook(TDD_HOOK, codeRepo(), bareTranscript(), command);
+      expect(tdd.exitCode, show(tdd)).toBe(1);
+      expectWordNamed(tdd, "$CMD");
+      expect(tdd.stderr, show(tdd)).not.toContain("literal directory");
+      const gate = await hook(GATE_HOOK, codeRepo(), bareTranscript(), command);
+      expect(gate.exitCode, show(gate)).toBe(2);
+      expectWordNamed(gate, "$CMD");
+      expectNoGateRunFirst(gate);
+      // One commit in it can be read, so the text must not doubt that.
+      expect(gate.stderr, show(gate)).not.toContain("whether this command writes a commit");
+    });
+  }
+
+  for (const command of ["git commit -m x", 'git -C "$H" commit', "ls", "git bad"]) {
     test(`the reader reports no unread word for ${command}`, () => {
       expect(resolveCommitTarget(command, "/r/a", roots, aliases).unreadWord).toBeNull();
     });
@@ -264,6 +281,38 @@ describe("AC-STE-990.3 — parts accepted alone, refused together", () => {
   }
 });
 
+/** The same receipt call, with its door or its gate word quoted another way. */
+const QUOTED: Array<[string, (target: string) => string]> = [
+  ["a door in single quotes", (t) => `bun run '${FRONT_DOOR}' gate-check ${t}`],
+  ["a gate word in double quotes", (t) => `bun run ${FRONT_DOOR} "gate-check" ${t}`],
+  ["a gate word in single quotes", (t) => `bun run "${FRONT_DOOR}" 'gate-check' ${t}`],
+  ["a door quoted in part", (t) => `bun run "\${CLAUDE_PLUGIN_ROOT}"/adapters/_shared/src/gate_receipt.ts gate-check ${t}`],
+  ["a door whose file name is quoted", (t) => `bun run ${FRONT_DOOR.replace("gate_receipt.ts", '"gate_receipt.ts"')} gate-check ${t}`],
+];
+
+describe("AC-STE-990.3, .5 — the quotes of a call change no text", () => {
+  afterEach(cleanup);
+
+  for (const [name, quoted] of QUOTED) {
+    test(`${name}: the call alone is accepted`, () => expect(announcesGateReceipt(quoted("/r/a"))).toBe(true));
+
+    test(`${name}: the combination is named, and the output is asked for whole`, async () => {
+      const { r, root } = await afterCall((at) => `git fetch && ${quoted(at)} | tail -5`);
+      expect(r.exitCode, show(r)).toBe(2);
+      expect(r.stderr, show(r)).toContain(`the combination of ${BEFORE} and ${PIPE} is not accepted, although each part alone is`);
+      expect(r.stderr, show(r)).toContain(`Write the call with \`gate-check ${root}\``);
+      expect(r.stderr, show(r)).toContain("print the output whole");
+    });
+
+    test(`${name}: a refused pipe alone brings the advice`, async () => {
+      const { r } = await afterCall((at) => `${quoted(at)} | grep dpt`);
+      expect(r.exitCode, show(r)).toBe(2);
+      expect(r.stderr, show(r)).toContain("What made it non-plain: `|`.");
+      expect(r.stderr, show(r)).toContain("print the output whole");
+    });
+  }
+});
+
 describe("AC-STE-990.4 — one part alone is named as before", () => {
   afterEach(cleanup);
 
@@ -317,6 +366,12 @@ describe("AC-STE-990.5 — a call through a pipe", () => {
     });
   }
 
+  test("a refused pipe of a call without a target brings the advice", async () => {
+    const { r } = await afterCall(() => `bun run ${FRONT_DOOR} gate-check 2>&1 | grep dpt`);
+    expect(r.exitCode, show(r)).toBe(2);
+    expect(r.stderr, show(r)).toContain("print the output whole");
+  });
+
   test("an accepted pipe after a refused beginning still brings the advice", async () => {
     const { r } = await afterCall((root) => `A=1 ${call(root)} | tail -5`);
     expect(r.exitCode, show(r)).toBe(2);
@@ -334,6 +389,32 @@ describe("AC-STE-990.5 — a call through a pipe", () => {
     expect(r.exitCode, show(r)).toBe(2);
     expect(r.stderr, show(r)).not.toContain("print the output whole");
   });
+});
+
+// ------------------------------------------------------------ after a slow git
+
+describe("AC-STE-989.6 — a git call that took too long", () => {
+  afterEach(cleanup);
+
+  test("gives no ticket reminder, and the /tdd run still passes the commit", async () => {
+    const repo = codeRepo();
+    stageNewTest(repo);
+    const named = {
+      type: "assistant",
+      timestamp: new Date().toISOString(),
+      message: { content: [{ type: "tool_use", id: "sk-989-6", name: "Skill", input: { skill: "dev-process-toolkit:tdd", args: "ABC-1" } }] },
+    };
+    const transcript = evidence(repo, "tdd", [named]);
+    const command = 'git commit -m "fix: x" -m "Refs: ABC-2"';
+    const quick = await hook(TDD_HOOK, repo, transcript, command);
+    expect(quick.exitCode, show(quick)).toBe(1);
+    expect(quick.stderr, show(quick)).toContain("the Refs: footer of this commit names ABC-2");
+    // The last question to git before the evidence is read: is another operation under way?
+    const { env, fake } = broken("timeout", "CHERRY_PICK_HEAD");
+    const slow = await runHook(TDD_HOOK, repo, transcript, command, { ...PLAIN, ...env });
+    expect(fake!.sleepers().length, show(slow)).toBeGreaterThan(0);
+    expect({ exit: slow.exitCode, stdout: slow.stdout, stderr: slow.stderr }, show(slow)).toEqual({ exit: 0, stdout: "", stderr: "" });
+  }, 30_000);
 });
 
 // ------------------------------------------------------------ the grid

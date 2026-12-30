@@ -86,4 +86,12 @@ describe("AC-STE-970.14 — docs/retro-reference.md states the known limits", ()
   test("an old ledger row keeps its totals until its session is captured again", () => {
     expect(stated(/old(er)? (ledger )?row/i, /captured again|re-?captur/i)).toBe(true);
   });
+
+  test("a branch that holds another ticket's id counts as that ticket's, and an old claim can move to it", () => {
+    expect(stated(/another ticket['’]s id/i, /own prefix/i, /old row[^.]*captured again[^.]*claim[^.]*move/i)).toBe(true);
+  });
+
+  test("a project bound by its team's display name has no own prefix, so an id needs its FR file", () => {
+    expect(stated(/display name/i, /no own prefix[^.]*only when its FR file/i)).toBe(true);
+  });
 });

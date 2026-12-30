@@ -407,6 +407,8 @@ export interface AnnouncementMisread {
   count: number;
   /** Transcript line the result sits on. */
   line: number;
+  /** The run's command, so another gate's run never explains this gate's miss. */
+  command?: string;
 }
 
 /**
@@ -1095,6 +1097,7 @@ function scanSkillCalls(
       // Whatever it says, the transcript ANSWERED this call, so nothing below
       // may report it as still running.
       resolved.add(block.tool_use_id);
+      const { command, cwd } = minting.get(block.tool_use_id)!;
       if (block.is_error === true) {
         // The call came back errored — ESC during the mint, or one of the
         // front door's five named exit-1 refusals. There is no output to read
@@ -1102,7 +1105,7 @@ function scanSkillCalls(
         // whether a command was read as one. Recorded, for the same reason a
         // misread result is: the leg cannot otherwise tell this session from
         // one where the gate was never run.
-        incomplete.push({ outcome: "errored", line: index });
+        incomplete.push({ outcome: "errored", line: index, command });
         continue;
       }
       // The rule is graded per RESULT, not per run: THIS result is kept only
@@ -1119,11 +1122,10 @@ function scanSkillCalls(
       // this session, and only a record says so.
       const found = announcementsIn(resultText(block.content));
       if (found.length === 1) {
-        const { command, cwd } = minting.get(block.tool_use_id)!;
         announcements.push({ ...found[0]!, line: index, command, ...(cwd === undefined ? {} : { cwd }) });
         announced.add(block.tool_use_id);
       }
-      else misreads.push({ count: found.length, line: index });
+      else misreads.push({ count: found.length, line: index, command });
     }
   }
 
@@ -1707,10 +1709,13 @@ function pointsHere(call: PlacedCall, target: EvidenceTarget): boolean {
 
 /**
  * With a Skill call: whether the miss speaks of a receipt or run of this
- * checkout, so it is not one that means "no run here".
+ * checkout, so it is not one that means "no run here". `not-vouched` speaks of
+ * one: the store holds a receipt, whatever checkout the other runs were for.
  */
 const missSpeaksOfRun = (miss: EvidenceMiss | null, s: SkillCallScan): boolean =>
-  s.found && miss !== null && (miss.tampered === true || miss.reason === undefined || !NO_RUN_HERE.has(miss.reason));
+  s.found &&
+  miss !== null &&
+  (miss.tampered === true || miss.reason === undefined || miss.reason === "not-vouched" || !NO_RUN_HERE.has(miss.reason));
 
 /** Why the last placed call that points here did not count, as a sentence to add to a refusal; empty with none. */
 function uncountedRunNote(s: SkillCallScan, target: EvidenceTarget, miss: EvidenceMiss | null): string {

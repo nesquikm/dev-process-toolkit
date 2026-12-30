@@ -241,6 +241,34 @@ const COMBINATION = "the combination of ";
 /** Ends a printed reason when the output of the receipt call itself goes through a pipe. */
 const PIPED = "+piped";
 
+/** One shell word, quoted whole, in part or not at all. */
+const WORD = `(?:"[^"]*"|'[^']*'|\\\\.|[^\\s"'\\\\;&|<>()])+`;
+const RECEIPT_CALL = new RegExp(`(bun\\s+(?:run\\s+)?(${WORD})\\s+(${WORD}))(?:([ \\t]+)(${WORD}))?`, "y");
+
+/**
+ * The first receipt call in a command, cut into its parts: what stands before
+ * `bun`, the call up to its target, the gate word, the target (null with none),
+ * and the rest. `afterGate` is all that follows the gate word. Text only, so the quotes of a word make no difference.
+ */
+function receiptCallParts(
+  command: string,
+): { prefix: string; head: string; gate: string; target: string | null; end: string; afterGate: string } | null {
+  for (const at of command.matchAll(/(?<![^\s;&|(])bun\s/g)) {
+    RECEIPT_CALL.lastIndex = at.index;
+    const call = RECEIPT_CALL.exec(command);
+    if (call === null || !call[2]!.replace(/["']/g, "").includes("gate_receipt")) continue;
+    return {
+      prefix: command.slice(0, at.index),
+      head: `${call[1]}${call[4] ?? ""}`,
+      gate: call[3]!,
+      target: call[5] ?? null,
+      end: command.slice(at.index + call[0].length),
+      afterGate: command.slice(at.index + call[1]!.length),
+    };
+  }
+  return null;
+}
+
 /**
  * STE-990 — the reason a refusal prints. A receipt call has three parts: what
  * comes before it, its target, and what comes after it. When one of them alone
@@ -251,12 +279,11 @@ const PIPED = "+piped";
 function printedNearMiss(command: string, subject: string): string | null {
   const reason = gateReceiptNearMiss(command, subject);
   if (reason === null) return null;
-  const piped = /gate_receipt\.ts"?\s[^;&|\r\n]*(?:2>&1\s*)?\|(?!\|)/.test(command) ? PIPED : "";
-  // What stands before `bun`, the call up to its target, the target, and the rest.
-  const call =
-    /^((?:[\s\S]*?[\s;&|(])?)(bun\s+(?:run\s+)?(?:"[^"]*gate_receipt[^"]*"|[^\s"';&|<>()]*gate_receipt[^\s"';&|<>()]*)\s+([\w:-]+)\s+)("[^"]*"|'[^']*'|[^\s"';&|<>()]+)([\s\S]*)$/.exec(command);
-  if (call === null) return reason + piped;
-  const [, prefix, head, gate, target, end] = call as unknown as [string, string, string, string, string, string];
+  const call = receiptCallParts(command);
+  if (call === null) return reason;
+  const { prefix, head, gate, target, end } = call;
+  const piped = /^[^;&|\r\n]*(?:2>&1\s*)?\|(?!\|)/.test(call.afterGate) ? PIPED : "";
+  if (target === null) return reason + piped;
   const own = `bun run "${OWN_FRONT_DOOR}" ${gate} `;
   const before = `${prefix}${head}`;
   const refused = [`${before}/`, `${own}${target}`, `${own}/${end}`].filter((c) => !announcesGateReceipt(c));
@@ -1058,6 +1085,13 @@ export function announcesGateReceiptFor(command: string, subject: string): boole
   return name !== null && gateSubject(name) === subject;
 }
 
+/** Whether every front-door run in a command, an untrusted door's too, is one of another gate; false when none is read. */
+function runsOnlyAnotherGate(command: string, subject: string): boolean {
+  const name = gateReceiptSubcommand(command);
+  const names = name !== null ? [name] : frontDoorCalls(command, UNKNOWN_SESSION_CWD, true).map((c) => c.skill);
+  return names.length > 0 && names.every((n) => gateSubject(n) !== subject);
+}
+
 /**
  * Every refusal this front door can raise, named. A caller branches on the
  * reason rather than grepping the prose.
@@ -1778,6 +1812,8 @@ export interface AnnouncementMisread {
   count: number;
   /** Transcript line the result sits on. */
   line: number;
+  /** The run's command, so another gate's run never explains this gate's miss. */
+  command?: string;
 }
 
 /**
@@ -1999,17 +2035,44 @@ function doorStampDisagrees(bytes: Buffer, rawCommand: string | undefined, cwd?:
  */
 type AnnouncementDrop = "tampered" | "door-stamp" | "unreadable" | "foreign-store" | "unbound" | "unbound-variable";
 
+/** One announcement that survived; `subject` is the gate its receipt records. */
+interface AnnouncedReceipt {
+  root: string;
+  line: number;
+  digest: string;
+  path: string;
+  subject: unknown;
+}
+
+/** The gate a receipt's bytes record; null when they can't be parsed. */
+function recordedSubject(bytes: Buffer): unknown {
+  try {
+    return JSON.parse(bytes.toString("utf-8"))?.subject ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** One announcement that was rejected; `command` is the call that printed it, when recorded. */
+interface DroppedAnnouncement {
+  drop: AnnouncementDrop;
+  line: number;
+  path: string;
+  command?: string;
+  detail?: string;
+}
+
 /** What `announcedRoots` measured: what survived, and why the rest did not. */
 interface AnnouncedReading {
   /** The roots this session announced a still-intact receipt for, in order. */
-  kept: Array<{ root: string; line: number; digest: string; path: string }>;
+  kept: AnnouncedReceipt[];
   /**
    * One entry per announcement the filter rejected, with its cause AND the
    * file it named. The path is carried because a report that says a receipt
    * was rewritten and does not say WHICH sends the operator to a directory of
    * receipts with no way to tell them apart.
    */
-  dropped: Array<{ drop: AnnouncementDrop; line: number; path: string; detail?: string }>;
+  dropped: DroppedAnnouncement[];
 }
 
 /**
@@ -2023,38 +2086,38 @@ function announcedRoots(
   announcements: readonly ReceiptAnnouncement[],
   sessionId: string,
 ): AnnouncedReading {
-  const kept: Array<{ root: string; line: number; digest: string; path: string }> = [];
-  const dropped: Array<{ drop: AnnouncementDrop; line: number; path: string; detail?: string }> = [];
+  const kept: AnnouncedReceipt[] = [];
+  const dropped: DroppedAnnouncement[] = [];
   for (const a of announcements) {
     const root = announcedRoot(a.path, sessionId);
     if (root === null) {
-      dropped.push({ drop: "foreign-store", line: a.line, path: a.path });
+      dropped.push({ drop: "foreign-store", line: a.line, path: a.path, command: a.command });
       continue;
     }
     let bytes: Buffer;
     try {
       bytes = readFileSync(resolve(a.path));
     } catch {
-      dropped.push({ drop: "unreadable", line: a.line, path: a.path });
+      dropped.push({ drop: "unreadable", line: a.line, path: a.path, command: a.command });
       continue;
     }
     if (receiptDigest(bytes) !== a.digest) {
-      dropped.push({ drop: "tampered", line: a.line, path: a.path });
+      dropped.push({ drop: "tampered", line: a.line, path: a.path, command: a.command });
       continue;
     }
     const stampDetail = doorStampDisagrees(bytes, a.command, a.cwd);
     if (stampDetail !== null) {
-      dropped.push({ drop: "door-stamp", line: a.line, path: a.path, detail: stampDetail });
+      dropped.push({ drop: "door-stamp", line: a.line, path: a.path, command: a.command, detail: stampDetail });
       continue;
     }
     // STE-926: a line in the result of a non-plain command may have been printed beside the call.
     const bound = a.command === undefined ? null : receiptTargetRoots(a.command, a.cwd);
     if (bound !== null && !bound.has(root)) {
       const drop = a.command !== undefined && targetsOnlyVariable(a.command, a.cwd) ? "unbound-variable" : "unbound";
-      dropped.push({ drop, line: a.line, path: a.path });
+      dropped.push({ drop, line: a.line, path: a.path, command: a.command });
       continue;
     }
-    kept.push({ root, line: a.line, digest: a.digest, path: resolve(a.path) });
+    kept.push({ root, line: a.line, digest: a.digest, path: resolve(a.path), subject: recordedSubject(bytes) });
   }
   return {
     kept: kept.sort((x, y) => x.line - y.line),
@@ -2307,7 +2370,9 @@ export function gateReceiptEvidence(
   // announcements, because a store's contents are writable by any Bash call.
   void all;
   const reading = announcedRoots(vouch.announcements ?? [], sessionId);
-  const announced = reading.kept;
+  // A gate's run vouches for that gate only, so another gate's announcement
+  // neither opens a window here nor claims one.
+  const announced = reading.kept.filter((a) => a.subject === subject);
   // EVERY detected rewrite, kept for the verdict to carry out whichever branch
   // it leaves by. Read from the drop that recorded it, so it says which FILE.
   const tampered = reading.dropped.filter((d) => d.drop === "tampered").map((d) => d.path);
@@ -2318,7 +2383,7 @@ export function gateReceiptEvidence(
   // announced for this checkout anywhere in the transcript, whatever window it
   // sits in — a window another checkout opened still holds this checkout's
   // later runs, and their `pass` or `fail` is the newest word on it.
-  const ours = announced.filter((a) => a.root === real);
+  const ours = reading.kept.filter((a) => a.root === real);
   let vouching = false;
   for (const window of vouch.windows) {
     const inside = announced.filter(
@@ -2381,9 +2446,13 @@ export function gateReceiptEvidence(
     tampered,
     droppedCount,
   });
+  // Another gate's run that went wrong says nothing about this gate: its reason
+  // would end the wait for this gate's own result.
+  const ownOrUnknown = (r: { command?: string }): boolean => r.command === undefined || !runsOnlyAnotherGate(r.command, subject);
+  const dropped = reading.dropped.filter(ownOrUnknown);
   /** How many announcements this exact drop accounts for — measured, not assumed. */
   const countOf = (drop: AnnouncementDrop): number =>
-    reading.dropped.filter((d) => d.drop === drop).length;
+    dropped.filter((d) => d.drop === drop).length;
   if (announced.length > 0) {
     // An announcement SURVIVED and no window holds it. THREE different facts,
     // and the third used to be told as the first:
@@ -2409,12 +2478,12 @@ export function gateReceiptEvidence(
   // was announced is the one thing the digest binding exists to catch, and
   // folding it into "nothing ran" sends the operator to re-run the gate rather
   // than to the file that changed underneath them.
-  const drops = new Set(reading.dropped.map((d) => d.drop));
+  const drops = new Set(dropped.map((d) => d.drop));
   if (drops.has("tampered")) return miss("announcement-tampered", countOf("tampered"));
   if (drops.has("door-stamp")) {
     return {
       ...miss("announcement-door-stamp", countOf("door-stamp")),
-      stampDetail: reading.dropped.filter((d) => d.drop === "door-stamp").map((d) => d.detail ?? "").join("; "),
+      stampDetail: dropped.filter((d) => d.drop === "door-stamp").map((d) => d.detail ?? "").join("; "),
     };
   }
   if (drops.has("unreadable")) return miss("announcement-unreadable", countOf("unreadable"));
@@ -2424,14 +2493,14 @@ export function gateReceiptEvidence(
   // No announcement reached the filter at all. Upstream, a result read as a
   // front-door run that did not carry exactly one line announced nothing — and
   // that is not the same session as one where no command was read as a run.
-  const misreads = vouch.misreadRuns ?? [];
+  const misreads = (vouch.misreadRuns ?? []).filter(ownOrUnknown);
   if (misreads.some((m) => m.count > 1)) return miss("run-announced-many");
   if (misreads.some((m) => m.count === 0)) return miss("run-announced-none");
   // And the two states with no output at all to have failed a rule: the run
   // errored, or the transcript has not answered it yet. Both are sessions in
   // which a command WAS read as a run of the front door, so neither may be
   // told with the one sentence that is true only when none was.
-  const incomplete = vouch.incompleteRuns ?? [];
+  const incomplete = (vouch.incompleteRuns ?? []).filter(ownOrUnknown);
   if (incomplete.some((r) => r.outcome === "errored")) return miss("run-errored");
   if (incomplete.some((r) => r.outcome === "unresolved")) return miss("run-unresolved");
   return miss("nothing-announced");
@@ -2786,7 +2855,7 @@ const MISS_PROSE: Readonly<
   "nothing-announced": (w) =>
     `the ${w.subject} gate receipt under ${w.where} is vouched for by nothing: ` +
     `no command in this session was read as a run of the ${w.subject} receipt ` +
-    `front door, so no run announced a receipt for any checkout, ${NOTHING_SHOWS}`,
+    `front door, so no run of this gate announced a receipt for any checkout, ${NOTHING_SHOWS}`,
 
   // STE-825 — the run that vouches for this checkout recorded a `fail` outcome:
   // the gate ran, and it failed.
@@ -3212,7 +3281,7 @@ export function gateEvidenceTarget(
       const otherGate = command !== undefined && GATE_SKILL_NAMES.some((g) => gateSubject(g) !== subject && announcesGateReceiptFor(command, gateSubject(g)));
       return {
         here: root !== null && !otherGate && roots.some((r) => realOrSelf(r) === root),
-        counts: root !== null && announcedRoots([a], sessionId!).kept.length === 1,
+        counts: root !== null && announcedRoots([a], sessionId!).kept.some((k) => k.subject === subject),
       };
     },
     placeRun: (command, cwd) => {

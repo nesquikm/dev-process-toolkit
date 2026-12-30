@@ -177,8 +177,8 @@ const { found } = requireSkillToolUse(
     : {
         why:
           `the word \`${target.unreadWord}\` stands where a git command should be, so the hook can't ` +
-          `tell whether this command writes a commit. It is graded as one, and the gate evidence for that is not complete.`,
-        how: "write the git command out. If it writes a commit, then",
+          `tell what git runs there. The command is graded as a commit, and the gate evidence for that is not complete.`,
+        how: "write the git command out. If the command writes a commit, then",
       },
 );
 if (!found) {

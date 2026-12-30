@@ -476,11 +476,14 @@ function approvals(
     // The question is graded against the lines this result printed, never recomputed;
     // apply also checks its recomputed proposal prints the same lines.
     if (printed.length !== lines.length || printed.some((l, i) => l !== lines[i])) return;
+    if (latest.at === -1 && judged.some((q) => q.asked <= c.line)) {
+      latest.reason = `The question offering "${APPLY_LABEL}" was asked before the proposal was printed, so its answer does not count. Ask again with AskUserQuestion, offering "${APPLY_LABEL}".`;
+    }
     for (const { at, yes, reason } of judged) {
       if (!yes && at > c.line && at >= latest.at) Object.assign(latest, { at, reason });
     }
-    for (const { uuid, at } of standing) {
-      if (at <= c.line || uuid === null || seen.has(uuid)) continue;
+    for (const { uuid, asked, at } of standing) {
+      if (asked <= c.line || uuid === null || seen.has(uuid)) continue;
       seen.add(uuid);
       out.push({ answer: uuid, at });
     }
