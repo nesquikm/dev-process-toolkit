@@ -203,7 +203,7 @@ dev-process-toolkit/
 
 ## Release Notes
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.23.0 — "By the Book"** (M_be0bd0, best-practices documents outrank the spec: checked at design time, in the review of /implement, and named in the prompt of each /tdd writing fork, with approved departures on record; plus M_24ce48: hooks trust only the operator's own consent, no longer read a failed git as "nothing there", and count a /tdd run only for the right checkout)
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full release history. Latest: **v3.24.0 — "Proven Ground"** (M_fa0afa, firmer hooks: a commit or pull request is refused when its folder was set in a part of the command that may not run, a git command is refused when its hook crashes, only the operator's latest recorded answer counts as a yes, and refusals and reminders name the real reason)
 
 ## Core Philosophy
 

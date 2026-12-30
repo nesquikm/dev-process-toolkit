@@ -6,6 +6,7 @@ kickoff_branch: null
 frozen_at: null
 migration: none
 codename: Proven Ground
+shipped_in: v3.24.0
 ---
 
 # Implementation Plan
