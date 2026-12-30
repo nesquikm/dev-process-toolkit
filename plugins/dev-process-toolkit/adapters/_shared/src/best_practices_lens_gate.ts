@@ -111,12 +111,19 @@ function recordLines(project: string, record: OpenRecord, branchUnknown: string 
     ...(record.reopened ? ["- the last `finish` reopened a finding: when what its verdict relied on is back, run `finish` again"] : []),
     ...record.waiting.map((id) => `- ${id} is approved, but no FR is assigned to it: run \`assign --id ${id} --fr <FR>\``),
     ...(record.departuresBroken === null ? [] : [`- no departure counts: ${oneLine(record.departuresBroken)}`]),
+    ...(record.departuresUnread === null || record.departuresUnread === record.unchecked ? [] : [`- the departure rows could not be read, so each departure has the state it had at the last \`finish\`: ${oneLine(record.departuresUnread)}`]),
     ...(record.unchecked === null ? [] : [`- could not be checked again, so each finding has the state it had at the last \`finish\`${record.unchecked === branchUnknown ? "" : `: ${oneLine(record.unchecked)}`}`]),
   ];
 }
 
 /** So many records are written out; more than one count only when the branch is unknown. */
 const SHOWN = 10;
+
+const damagedReminder = ({ path, why }: { path: string; why: string }): string => {
+  const what = `the best-practices record \`${path}\` could not be fully read: ${why}`;
+  const wayOut = "Delete the file (its recorded findings are lost), then run `record` again.";
+  return `Reminder: ${oneLine(`${what}. ${wayOut}`)}\n`;
+};
 
 const unreadableRecords = (count: number): string => (count === 1 ? "1 record could not be read" : `${count} records could not be read`);
 
@@ -135,6 +142,7 @@ export async function openFindingsAnswer(roots: readonly string[], folders: read
   const projects = found.filter(({ has }) => has === true).map(({ project }) => project);
   const { recordsAtCommit } = projects.length === 0 ? { recordsAtCommit: null } : await import("./best_practices_lens");
   const answers = recordsAtCommit === null ? [] : projects.map((project) => ({ project, ...recordsAtCommit(project) }));
+  missed.push(...answers.flatMap(({ damaged }) => damaged.map(damagedReminder)));
   const refusal = refusalOf(answers);
   if (refusal !== null) return { refuse: true, text: [...missed, refusal].join("") };
   const skipped = answers
@@ -153,7 +161,7 @@ function refusalOf(answers: readonly Answer[]): string | null {
   const records = open.flatMap((answer) => answer.records);
   const findings = records.flatMap((record) => record.open);
   const unknown = open.find((answer) => answer.branchUnknown !== null)?.branchUnknown ?? null;
-  const gitFailed = unknown !== null || records.some((record) => record.unchecked?.startsWith("git failed"));
+  const gitFailed = unknown !== null || records.some((record) => record.unchecked?.startsWith("git failed") || record.departuresUnread !== null);
   const tool = (name: string) => `bun run ${quoted(join(import.meta.dir, name))}`;
   const remedies = [
     ...(gitFailed ? ["Repair git and commit again."] : []),

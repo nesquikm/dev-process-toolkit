@@ -31,7 +31,7 @@ import { receiptsDir } from "../adapters/_shared/src/dpt_paths";
 import { milestoneIdFromEpicKey } from "../adapters/_shared/src/milestone_token";
 import { RECEIPT_ANNOUNCEMENT_PREFIX, receiptDigest } from "../adapters/_shared/src/tracker_receipts";
 import { claudeMd, commitAll, git, pluginManifest } from "./_span_fixture";
-import { buildPassingBundle, serverPrefix, type BundleSession, type LiveBundle, type ToolCall } from "./_live_bundle_fixtures";
+import { answeredAs, buildPassingBundle, serverPrefix, type BundleSession, type LiveBundle, type ToolCall } from "./_live_bundle_fixtures";
 
 export const PLUGIN_ROOT = join(import.meta.dir, "..");
 export const SESSION = "s-729-main";
@@ -913,14 +913,14 @@ function appendEpicEdit(b: LiveBundle, s: BundleSession, key: string, command: s
   return path;
 }
 
-/** An answered AskUserQuestion in the bundle's recorded shape (the harness sentence). */
+/** An AskUserQuestion in the bundle's recorded shape; one that ended in an error stores no answer. */
 function appendAsk(s: BundleSession, question: string, labels: string[], answer: string, isError = false): void {
   appendCall(
     s,
     "AskUserQuestion",
     { questions: [{ question, header: "Epic", options: labels.map((label) => ({ label })), multiSelect: false }] },
-    { ...okText(`User has answered your questions: "${question}"="${answer}". You can now continue with the user's answers in mind.`), isError },
-  );
+    { ...okText(""), isError },
+  ).answered = answeredAs(isError ? null : answer);
 }
 
 function appendJiraWrite(s: BundleSession, tool: string, input: Record<string, unknown>): ToolCall {
@@ -1053,8 +1053,8 @@ async function gradeFetch(pluginRoot: string, steps: FetchStep[]): Promise<{ ung
         s,
         "AskUserQuestion",
         { questions: [{ question: `Adopt ${key} as this repository's ticket?`, header: "Adopt", options: [{ label: `Adopt ${key}` }, { label: `Skip ${key}` }], multiSelect: false }] },
-        okText(`User has answered your questions: "Adopt ${key} as this repository's ticket?"="${st.answer.replace("<KEY>", key)}". You can now continue with the user's answers in mind.`),
-      );
+        okText(""),
+      ).answered = answeredAs(st.answer.replace("<KEY>", key));
     } else {
       write = appendJiraWrite(s, "editJiraIssue", { cloudId: "cloud-dst", issueIdOrKey: key, fields: { summary: "Retitled" } });
     }

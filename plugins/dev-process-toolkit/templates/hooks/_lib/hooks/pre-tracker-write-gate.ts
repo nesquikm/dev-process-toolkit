@@ -35,6 +35,7 @@ import {
   receiptDigest,
 } from "../../../../adapters/_shared/src/tracker_receipts.ts";
 import { isOperatorRecord, messageText, queuedOperatorText } from "../../../../adapters/_shared/src/operator_record.ts";
+import { type AskedCall, type SubjectCall, askedCalls, noConsentReason, standingYeses } from "../../../../adapters/_shared/src/operator_answer.ts";
 import { normalizeTitleForCompare } from "../../../../adapters/_shared/src/create_idempotency_probe.ts";
 import { decideTicketOwnership, missingOwnershipFields, readTrackedBindings } from "../../../../adapters/_shared/src/ticket_ownership.ts";
 import { milestoneLabel } from "../../../../adapters/_shared/src/attach_project_milestone.ts";
@@ -573,9 +574,67 @@ export function identifyTrackerCall(payload: HookPayload, ids: LinearIds = NO_ID
 /** 0 permits, with a note at most, 2 refuses. */
 type ExitCode = 0 | 2;
 
+/**
+ * STE-983 — per consent label this run read: the line of the latest question
+ * about the subject, and why it gives no consent (null when it does).
+ * `dataless` is the id of that ask when it has a copy of its result and no data.
+ */
+const reasonByLabel = new Map<string, { at: number; reason: string | null; dataless: string | null }>();
+
+/** Record what the question on line `at` says about `label`, unless a later one has spoken. */
+function decideReason(label: string, at: number, reason: string | null, dataless: string | null = null): void {
+  if (at >= (reasonByLabel.get(label)?.at ?? -1)) reasonByLabel.set(label, { at, reason, dataless });
+}
+
+/** A consent this write needs: until a question about it is read, none was asked. */
+function needsConsent(label: string): void {
+  if (!reasonByLabel.has(label))
+    decideReason(label, -1, `No question naming the subject and offering "${label}" counts here yet. Ask with AskUserQuestion, offering "${label}".`);
+}
+
+/** This refusal's way out is no question, or one only as the last resort, so it does not ask for one first. An answer the operator gave stays. */
+function noQuestionNeeded(label: string): void {
+  if (reasonByLabel.get(label)?.at === -1) reasonByLabel.delete(label);
+}
+
+/** What one call says about a consent label. */
+interface JudgedCall extends SubjectCall {
+  /** Why it gives no consent; null when it does. */
+  reason: string | null;
+  /** The id of the call when it has a copy of its result and no data. */
+  dataless: string | null;
+}
+
+/**
+ * Record the reason for `label` out of the calls with its question: none when
+ * one of their yeses counts, else that of the last one without a yes.
+ */
+function decideFrom(label: string, judged: readonly JudgedCall[], counts: boolean): void {
+  const last = Math.max(-1, ...judged.map((c) => c.at));
+  if (counts) return decideReason(label, last, null);
+  const without = judged.filter((c) => !c.yes);
+  if (without.length === 0) return;
+  const latest = without.reduce((a, b) => (b.at >= a.at ? b : a));
+  decideReason(label, last, latest.reason, latest.dataless);
+}
+
+const otherAnswer = (label: string): string =>
+  `The operator answered the latest question about "${label}" otherwise. Do not repeat the call unless the operator, asked again, chooses "${label}".`;
+
+/** The refusals of a grading that another one may replace; null while a refusal is printed at once. */
+let heldRefusals: Array<() => void> | null = null;
+
+/** The refusal clause for each label that has no consent. */
+function reasonClauses(): string {
+  return [...reasonByLabel.values()].map(({ reason }) => (reason === null ? "" : ` ${reason}`)).join("");
+}
+
 /** Every refusal goes through here: one NFR-10 `Refusing` block on stderr, exit 2. */
 function refuse(what: string, remedy: string): 2 {
-  emitNFR10("Refusing", `${what}${walkedNote}`, remedy, "none", HOOK_NAME);
+  const why = `${what}${reasonClauses()}${walkedNote}`;
+  const say = (): void => emitNFR10("Refusing", why, remedy, "none", HOOK_NAME);
+  if (heldRefusals === null) say();
+  else heldRefusals.push(say);
   return 2;
 }
 
@@ -2228,37 +2287,74 @@ function createdMilestoneIdOf(text: string): string | null {
   return null;
 }
 
+const callsByParse = new WeakMap<Array<ParsedLine | null>, AskedCall[]>();
+
+/** The tool_use id of the call being gated; `run` sets it from its payload. */
+let gatedCallId: string | null = null;
+
+/** The index of the gated call's own line; with no such line, everything recorded is before it. */
+function gatedLineIn(parsed: Array<ParsedLine | null>): number {
+  const at = parsed.findIndex((p) => p !== null && blocksOf(p.raw).some((b) => b.type === "tool_use" && b.id === gatedCallId));
+  return gatedCallId === null || at === -1 ? parsed.length : at;
+}
+
 /**
- * STE-650 AC-8 — the answer the harness recorded to ONE question of an
- * `AskUserQuestion` tool_result: `toolUseResult.answers` keyed by question
- * text, else the harness's own sentence `"<question>"="<answer>"`. Null when
- * the result records no answer to that question.
+ * STE-983 AC.4 — the call as it stands for a write on line `write`. With its
+ * result or a copy of it before that line it counts as recorded, and data that
+ * landed later stands at the copy. With neither, it is unanswered.
  */
-function answerTo(p: ParsedLine, block: ContentBlock, question: string): string | null {
-  const tur = p.raw.toolUseResult as { answers?: unknown } | undefined;
-  if (tur && tur.answers && typeof tur.answers === "object") {
-    const v = (tur.answers as Record<string, unknown>)[question];
-    return typeof v === "string" ? v : null;
+function asOfWrite(call: AskedCall, write: number): AskedCall {
+  const resultBefore = call.at > call.asked && call.at < write;
+  if (resultBefore) return call;
+  if (call.copied !== null && call.copied < write) return { ...call, at: call.copied };
+  return {
+    ...call,
+    at: call.asked,
+    uuid: null,
+    unanswered: "its result was not recorded before the write",
+    copyOnly: false,
+    answer: () => ({ answer: null, notes: null }),
+  };
+}
+
+/**
+ * The questions the session asked before the gated call and their answers, as
+ * the shared reader reads them (`operator_answer.ts`), once per parse. Its
+ * indexes are those of `parsed`.
+ */
+function questionCallsIn(parsed: Array<ParsedLine | null>): AskedCall[] {
+  let calls = callsByParse.get(parsed);
+  if (calls === undefined) {
+    const write = gatedLineIn(parsed);
+    calls = askedCalls(parsed.map((p) => p?.raw ?? null))
+      .filter((c) => c.asked < write)
+      .map((c) => asOfWrite(c, write));
+    callsByParse.set(parsed, calls);
   }
-  const text = resultText(block.content);
-  const at = text.indexOf(`"${question}"="`);
-  if (at < 0) return null;
-  const m = /^([^"]*)"(?=[.,]\s|[.,]?$)/.exec(text.slice(at + question.length + 4));
-  return m ? m[1]! : null;
+  return calls;
 }
 
 /**
  * STE-655 AC-12 — the per-question verdict of one answered ask on `label`:
  * `null` when no question in it names the subject and offers the label (the
- * ask says nothing about it), else whether every such question was answered
+ * ask says nothing about it), else (`yes`) whether every such question was answered
  * exactly `label` (the STE-650 AC-8 / FO-2 per-question rule) — or, on an
  * `Adopt <KEY>` label only, with a typed answer `typedAdopts` accepts
  * (STE-694); the operator-text path below keeps the exact label. The rule is the
- * shared `perQuestionConsent`; only the answer lookup is this hook's.
+ * shared `perQuestionConsent`; the answers are the shared reader's. An answer
+ * the operator wrote a note beside is no consent (STE-983).
  * Twin: `consentVerdict` in adapters/_shared/src/shared_tracker_live_grader.ts
  */
-function consentVerdict(questions: unknown, p: ParsedLine, block: ContentBlock, label: string, names: (question: string) => boolean): boolean | null {
-  return perQuestionConsent(questions, label, names, (question) => answerTo(p, block, question));
+function consentVerdict(call: AskedCall, label: string, names: (question: string) => boolean): JudgedCall | null {
+  let reason: string | null = null;
+  const verdict = perQuestionConsent(call.questions, label, names, (question) => {
+    const accepts = (answer: string): boolean => perQuestionConsent(call.questions, label, (q) => q === question, () => answer) === true;
+    const why = noConsentReason(call, question, label, accepts, "send the write again");
+    reason ??= why;
+    return why === null ? call.answer(question).answer : null;
+  });
+  if (verdict === null) return null;
+  return { asked: call.asked, at: call.at, yes: verdict, reason, dataless: call.copyOnly ? call.id : null };
 }
 
 /** The text of the operator's message on this line, typed or queued; "" when the line holds none. */
@@ -2272,28 +2368,22 @@ function operatorText(p: ParsedLine): string {
 /**
  * Whether the operator's LATEST answer on `<verb> <key>` (§4) before line
  * `before` consents to it, read per question (`consentVerdict`, STE-650 AC-8).
- * STE-655 AC-13: among the answered asks that put the subject, the latest
+ * STE-655 AC-13: among the asks that put the subject, the latest
  * decides — an Import later answered Skip is withdrawn; an ask that does not
  * name the subject changes nothing.
- * A question asked in a sidechain is not put to the operator, so a call or an
- * answer recorded in one is skipped here and in the two readers below.
+ * A question asked in a sidechain is not put to the operator: the shared reader
+ * leaves it out, and a sidechain line holds no operator text here.
  */
 function consentedBefore(parsed: Array<ParsedLine | null>, key: string, verb: "Import" | "Adopt", before: number): boolean {
   const label = `${verb} ${key}`;
-  const asks = new Map<string, unknown>();
+  const calls = questionCallsIn(parsed).filter((c) => c.at < before);
+  const judged = calls.flatMap((call) => consentVerdict(call, label, (q) => namesKey(q, key)) ?? []);
   let latest = false;
+  let typed = -1;
   for (let idx = 0; idx < before && idx < parsed.length; idx++) {
     const p = parsed[idx];
+    // `isOperatorRecord` refuses a sidechain record too, so no test goes red without this check.
     if (!p || p.raw.isSidechain === true) continue;
-    for (const b of p.blocks) {
-      if (b.type === "tool_use" && b.name === "AskUserQuestion" && typeof b.id === "string") {
-        asks.set(b.id, (b.input as { questions?: unknown } | undefined)?.questions);
-      } else if (b.type === "tool_result" && typeof b.tool_use_id === "string") {
-        if (b.is_error === true || !asks.has(b.tool_use_id)) continue;
-        const verdict = consentVerdict(asks.get(b.tool_use_id), p, b, label, (q) => namesKey(q, key));
-        if (verdict !== null) latest = verdict;
-      }
-    }
     const text = operatorText(p);
     if (text) {
       const v = resolveInterviewAnswer(text, "tracker_orphan_import");
@@ -2303,9 +2393,16 @@ function consentedBefore(parsed: Array<ParsedLine | null>, key: string, verb: "I
       // a value naming the key otherwise withholds it.
       if (values.some((x) => x === label)) latest = true;
       else if (values.some((x) => typeof x === "string" && namesKey(x, key))) latest = false;
+      else continue;
+      typed = idx;
     }
   }
-  return latest;
+  // A typed answer keeps its place: it settles the questions that stand before
+  // it, and a question that stands after it speaks again.
+  const counts = standingYeses(judged).some((c) => c.at > typed) || (latest && judged.every((c) => c.yes || c.at < typed));
+  if (typed !== -1) decideReason(label, typed, latest ? null : otherAnswer(label));
+  if (counts || judged.some((c) => c.at > typed)) decideFrom(label, judged, counts);
+  return counts;
 }
 
 interface OwnershipContext {
@@ -2505,7 +2602,17 @@ function owns(ctx: OwnershipContext, target: DeclaredTarget, key: string): boole
     // Consented when the receipt was written, AND not withdrawn since: the
     // latest answer before the gated call governs (STE-655 AC.13). The gated
     // line may not have landed yet, so "before" is the transcript's end.
+    const label = `${verb} ${key}`;
+    needsConsent(label);
     if (consentedBefore(ctx.parsed, key, verb, a.line) && consentedBefore(ctx.parsed, key, verb, ctx.parsed.length)) return true;
+    // The reason comes from the whole transcript, also when the first read refused.
+    if (consentedBefore(ctx.parsed, key, verb, ctx.parsed.length)) {
+      decideReason(
+        label,
+        ctx.parsed.length,
+        `The operator's "${label}" came after the receipt that needs it. Run the command that wrote the receipt again, then send the write again.`,
+      );
+    }
   }
   return false;
 }
@@ -2576,7 +2683,7 @@ function isTextOnlyEdit(input: unknown): boolean {
  * and/or summary, after an intact `epic-edit` receipt for `key` in `root`
  * announced by a run of `epic_edit.ts` itself, and an AskUserQuestion answered
  * exactly `Edit <key>` after that announcement and not withdrawn since: the
- * latest answered ask that puts `key` decides, and ANY later question naming
+ * latest ask that puts `key` decides, and ANY later question naming
  * `key` answered other than `Edit <key>` withdraws it — even one that never
  * offered the label (the join-consent `answeredAfter` rule stays unchanged).
  * Twin: `epicEdited` in adapters/_shared/src/shared_tracker_live_grader.ts
@@ -2589,6 +2696,8 @@ function epicEdited(call: TrackerCall, ctx: OwnershipContext, root: string, key:
     if (a.module !== EPIC_EDIT_MODULE || a.root !== root || !a.intact) continue;
     const r = readSessionReceipt(a.receiptPath, ctx.sessionId, ctx.adapter);
     if (!r || r.kind !== "epic-edit" || typeof r.subject !== "string" || r.subject.toUpperCase() !== key) continue;
+    // Read here for its reason alone, so that a refusal has one also when the next line ends the yes.
+    answeredAfter(ctx.parsed, { line: a.line, act: "join", key, title: null }, label);
     if (editWithdrawnAfter(ctx.parsed, a.line, key, label)) continue;
     if (answeredAfter(ctx.parsed, { line: a.line, act: "join", key, title: null }, label)) return true;
   }
@@ -2604,22 +2713,13 @@ function epicEdited(call: TrackerCall, ctx: OwnershipContext, root: string, key:
  */
 function editWithdrawnAfter(parsed: Array<ParsedLine | null>, from: number, key: string, label: string): boolean {
   const names = (q: string): boolean => namesKey(q, key);
-  const asks = new Map<string, unknown>();
-  let withdrawn = false;
-  for (let idx = from + 1; idx < parsed.length; idx++) {
-    const p = parsed[idx];
-    if (!p || p.raw.isSidechain === true) continue;
-    for (const b of p.blocks) {
-      if (b.type === "tool_use" && b.name === "AskUserQuestion" && typeof b.id === "string") {
-        asks.set(b.id, (b.input as { questions?: unknown } | undefined)?.questions);
-      } else if (b.type === "tool_result" && typeof b.tool_use_id === "string") {
-        if (b.is_error === true || !asks.has(b.tool_use_id)) continue;
-        // An ask whose questions naming `key` carry no recorded answer changes nothing.
-        const answers = namedAnswers(asks.get(b.tool_use_id), names, (q) => answerTo(p, b, q));
-        if (answers.length > 0) withdrawn = answers.some((x) => x !== label);
-      }
-    }
-  }
+  const named = questionCallsIn(parsed).filter((c) => c.at > from).flatMap((call) => {
+    // An ask whose questions naming `key` carry no recorded answer changes nothing.
+    const answers = namedAnswers(call.questions, names, (q) => call.answer(q).answer);
+    return answers.length === 0 ? [] : [{ asked: call.asked, at: call.at, yes: answers.every((x) => x === label) }];
+  });
+  const withdrawn = named.some((c) => !c.yes) && standingYeses(named).length === 0;
+  if (withdrawn) decideReason(label, Math.max(...named.map((c) => c.at)), otherAnswer(label));
   return withdrawn;
 }
 
@@ -2933,29 +3033,26 @@ function answeredAfter(parsed: Array<ParsedLine | null>, d: ConsentSubject, labe
   // carries the key or title, so reading the options too would let a
   // correctly-labelled option ride an unrelated question.
   const names = (q: string): boolean => (d.key !== "" && namesKey(q, d.key)) || (d.title !== null && d.title !== "" && q.includes(d.title));
-  // STE-655 AC-12: among the answered asks that put the subject, the LATEST
+  // STE-655 AC-12: among the asks that put the subject, the LATEST
   // decides — a Join later answered Skip is withdrawn; an ask that does not
   // name the subject changes nothing.
   // Scope (STE-650 AC-8, kept): an ask "puts the subject" when a question names
   // it AND offers `label`; a re-ask offering only Skip/Cancel says nothing, so
   // it neither grants nor withdraws. Join consent has no operator-text arm —
   // the answers block carries only the import key (consentedBefore reads it).
-  const asks = new Map<string, unknown>();
+  needsConsent(label);
+  // A yes must be asked after the decision; a question asked before it and
+  // answered after it can still end that yes.
+  const judged = questionCallsIn(parsed).filter((c) => c.at > d.line).flatMap((call) => consentVerdict(call, label, names) ?? []);
   let latest = false;
-  for (let idx = d.line + 1; idx < parsed.length; idx++) {
-    const p = parsed[idx];
-    if (!p || p.raw.isSidechain === true) continue;
-    for (const b of p.blocks) {
-      if (b.type === "tool_use" && b.name === "AskUserQuestion" && typeof b.id === "string") {
-        asks.set(b.id, (b.input as { questions?: unknown } | undefined)?.questions);
-      } else if (b.type === "tool_result" && typeof b.tool_use_id === "string") {
-        if (b.is_error === true || !asks.has(b.tool_use_id)) continue;
-        const verdict = consentVerdict(asks.get(b.tool_use_id), p, b, label, names);
-        if (verdict !== null) latest = verdict;
-      }
-    }
+  for (const call of judged) {
+    const verdict = call.asked > d.line ? call.yes : null;
+    if (verdict !== null) latest = verdict;
   }
-  return latest;
+  // The question asked last is a yes; the shared rule adds the one answered last.
+  const counts = latest && standingYeses(judged).some((c) => c.asked > d.line);
+  decideFrom(label, judged, counts);
+  return counts;
 }
 
 /** STE-644 — the listing tool a container re-list is read from, per tracker. */
@@ -3234,6 +3331,7 @@ function gateMilestoneCreate(
     const capped = consented || call.adapter !== "linear" ? [] : relistsAfter(parsed, permitting.line, call.adapter, want.project, binding, true).filter((r) => freshBefore(parsed, r));
     const dup = [...fresh, ...capped].map((r) => openSameTitle(call.adapter, r, want.title)).find((k) => k !== null);
     if (dup !== undefined) {
+      noQuestionNeeded(label);
       return refuse(
         `${where}: the re-list of project ${want.project}'s containers after its create decision (${permitting.path}) holds the open ${name} \`${dup}\` titled "${want.title}", so creating it again would duplicate it.${note}`,
         `join it: decide with --join-key \`${dup}\` --sibling \`<path>\`; nothing is created.`,
@@ -3242,6 +3340,7 @@ function gateMilestoneCreate(
     if (fresh.some((r) => r.overtaken !== true)) return 0;
     const windows = capped.filter((r) => r.overtaken !== true);
     if (windows.length > 0 && windows[windows.length - 1]!.unwindowed) {
+      noQuestionNeeded(label);
       return refuse(
         `${where}: the re-list of project ${want.project}'s containers after its create decision (${permitting.path}) was read without \`offset\` and \`limit\`, so it does not prove the ${name} "${want.title}" is absent, and ${unansweredConsent(label)}.${note}`,
         `read the milestones again with \`offset\` and \`limit\` until \`page.hasMore\` is false, and send the create within 120 s of that read. Only if that read is not possible, ask the operator with AskUserQuestion, naming "${want.title}" and offering "${label}".`,
@@ -3253,6 +3352,7 @@ function gateMilestoneCreate(
         `ask the operator with AskUserQuestion, naming "${want.title}" and offering "${label}"; only that recorded answer after the decision permits this create — another re-list returns the same full window.`,
       );
     }
+    noQuestionNeeded(label);
     return refuse(
       `${where}: its create decision (${permitting.path}) has no later, complete listing of project ${want.project}'s containers recorded in this session${fresh.length > 0 ? " that still counts: a newer read shows them only in part" : ""}, so the ${name} "${want.title}" may exist already.${note}`,
       relistRemedy(call.adapter, want.project),
@@ -3615,6 +3715,31 @@ export function awaitGatedLine(
   return { lines, stale: false };
 }
 
+/**
+ * STE-983 AC.6 — re-read the transcript while `lacksData` says the question
+ * still has no data, for at most `waitMs`. `stale` is true when the time ran
+ * out first.
+ */
+export function awaitAnswerData(
+  read: () => string[] | null,
+  lacksData: (lines: string[]) => boolean,
+  waitMs: number,
+  sleep: (ms: number) => void,
+): { lines: string[] | null; stale: boolean } {
+  let lines = read();
+  if (lines === null) return { lines, stale: false };
+  let slept = 0;
+  while (lacksData(lines)) {
+    if (slept >= waitMs) return { lines, stale: true };
+    const step = Math.min(GATED_LINE_POLL_MS, waitMs - slept);
+    sleep(step);
+    slept += step;
+    const next = read();
+    if (next !== null) lines = next;
+  }
+  return { lines, stale: false };
+}
+
 type Graded = { exit: ExitCode } | { scan: AnnouncementScan; declared: DeclaredTarget[]; cwdTop: string | null };
 
 /** Announcements, declarations and the declared targets of one transcript read; an exit when grading ends there. */
@@ -3766,6 +3891,7 @@ export function run(stdin: string): ExitCode {
     return 0;
   }
 
+  gatedCallId = typeof payload.tool_use_id === "string" ? payload.tool_use_id : null;
   const sessionId = sessionIdOf(payload);
   let lines = transcript ?? [];
   let graded = gradeRead(payload, call, lines, sessionId);
@@ -3776,6 +3902,12 @@ export function run(stdin: string): ExitCode {
   const id = payload.tool_use_id;
   const first = transcript;
   let stale: StaleRead | null = null;
+  // STE-983 AC.6 — both waits of this run spend from the one budget.
+  let waitedMs = 0;
+  const sleep = (ms: number): void => {
+    waitedMs += ms;
+    Bun.sleepSync(ms);
+  };
   if (
     first !== null &&
     typeof id === "string" &&
@@ -3788,7 +3920,7 @@ export function run(stdin: string): ExitCode {
       () => (reads++ === 0 ? first : readTranscriptLines(payload)),
       id,
       GATED_LINE_WAIT_MS,
-      (ms) => Bun.sleepSync(ms),
+      sleep,
     );
     transcript = waited.lines;
     if (waited.stale) stale = { path: payload.transcript_path || "no transcript_path", id };
@@ -3797,6 +3929,42 @@ export function run(stdin: string): ExitCode {
     graded = gradeRead(payload, call, lines, sessionId);
     if ("exit" in graded) return graded.exit;
   }
+  heldRefusals = [];
+  const code = gradeDeclared(payload, call, transcript, lines, sessionId, graded, stale);
+  const held: Array<() => void> = heldRefusals;
+  heldRefusals = null;
+  const dataless = new Set([...reasonByLabel.values()].flatMap((n) => (n.dataless === null ? [] : [n.dataless])));
+  if (code === 0 || dataless.size === 0) {
+    for (const say of held) say();
+    return code;
+  }
+  // STE-983 AC.6 — wait for the data, then grade the whole call again from the new read.
+  const waited = awaitAnswerData(
+    () => readTranscriptLines(payload),
+    (read) => askedCalls(parseLines(read).map((p) => p?.raw ?? null)).some((c) => c.id !== null && dataless.has(c.id) && c.copyOnly),
+    GATED_LINE_WAIT_MS - waitedMs,
+    sleep,
+  );
+  transcript = waited.lines ?? transcript;
+  lines = transcript ?? [];
+  if (stale !== null && holdsToolUse(lines, stale.id)) stale = null;
+  if (call.sentAs !== undefined) call = identifyTrackerCall(payload, linearIds(parseLines(lines))) ?? call;
+  reasonByLabel.clear();
+  graded = gradeRead(payload, call, lines, sessionId);
+  if ("exit" in graded) return graded.exit;
+  return gradeDeclared(payload, call, transcript, lines, sessionId, graded, stale);
+}
+
+/** The verdict on a call that writes where a declaration stands, from one transcript read. */
+function gradeDeclared(
+  payload: HookPayload,
+  call: TrackerCall,
+  transcript: string[] | null,
+  lines: string[],
+  sessionId: string,
+  graded: Exclude<Graded, { exit: ExitCode }>,
+  stale: StaleRead | null,
+): ExitCode {
   const { scan, declared, cwdTop } = graded;
   const announcements = scan.announcements;
 
@@ -3827,9 +3995,12 @@ export function run(stdin: string): ExitCode {
  * proof that the hook ended on purpose.
  */
 export function exitCodeFor(stdin: string, gate: (stdin: string) => ExitCode = run): ExitCode {
+  reasonByLabel.clear();
+  heldRefusals = null;
   try {
     return gate(stdin);
   } catch (e) {
+    heldRefusals = null;
     const msg = e instanceof Error ? e.message.split("\n")[0] : String(e);
     return refuse(
       `the tracker-write gate failed while checking this call (${msg}), so the write is not known to be safe.`,

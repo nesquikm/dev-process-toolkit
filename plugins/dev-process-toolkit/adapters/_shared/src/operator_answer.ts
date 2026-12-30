@@ -1,4 +1,5 @@
-// STE-977 — the operator's answer to one question, read from a transcript.
+// STE-977, STE-983 — the operator's answers to questions, read from a
+// transcript. The one reader of them: every consent is read through it.
 //
 // Only what the harness recorded as the operator's answer counts: never the
 // call, which the agent writes, and never the sentence in the result's text.
@@ -29,6 +30,16 @@ export interface OperatorAnswer {
   at: number;
   /** The record that holds the answer; null when there is none. */
   source: { at: number; uuid: string | null } | null;
+}
+
+/**
+ * A note as a refusal prints it: one line, without control characters, cut
+ * after 300 characters. Null when the operator wrote nothing beside the answer.
+ */
+export function printableNote(note: string | null): string | null {
+  if (note === null || note.trim() === "") return null;
+  const line = note.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, " ").trim();
+  return Array.from(line).slice(0, 300).join("");
 }
 
 /** One question of one call, as it was asked, and what came of it. */
@@ -62,6 +73,28 @@ function mainRecords(records: readonly unknown[]): { record: Json; at: number }[
   return main;
 }
 
+/** One AskUserQuestion call of the session, and what came of it. */
+export interface AskedCall {
+  id: string | null;
+  /** The index of the record that asks. */
+  asked: number;
+  /**
+   * The index the call stands at: its data; without data, the result without
+   * data, or else its first copy; with none of them, the record that asks.
+   */
+  at: number;
+  /** The index of the first copy of the result written without data. */
+  copied: number | null;
+  questions: unknown;
+  /** The `uuid` of the record that holds the answers; null when unanswered. */
+  uuid: string | null;
+  /** Why no answer of this call counts; null when the call is answered. */
+  unanswered: string | null;
+  /** The call has a copy of its result, and no record with its data. */
+  copyOnly: boolean;
+  answer: (question: string) => { answer: string | null; notes: string | null };
+}
+
 /** The AskUserQuestion calls, each with the index of its record. */
 function questionCalls(main: { record: Json; at: number }[]): { record: Json; call: Json; input: Json; questions: unknown[]; at: number }[] {
   return main.flatMap(({ record, at }) =>
@@ -83,7 +116,6 @@ interface Result {
 function resultsByCall(main: { record: Json; at: number }[]): Map<unknown, Result[]> {
   const results = new Map<unknown, Result[]>();
   for (const { record, at } of main) {
-    if (record.type !== "user") continue;
     for (const block of blocksOf(record, "tool_result")) {
       const known = results.get(block.tool_use_id);
       if (known) known.push({ record, block, at });
@@ -93,20 +125,151 @@ function resultsByCall(main: { record: Json; at: number }[]): Map<unknown, Resul
   return results;
 }
 
-/** The operator's answers to one call, as the harness recorded them; null when it recorded none that counts. */
-function answersTo(input: Json, results: Result[]): { record: Json; at: number; answers: Json; annotations: unknown } | null {
+/** A result the harness wrote as the operator's turn; any other record of it is a copy without data. */
+const isResult = ({ record }: Result): boolean => record.type === "user";
+
+interface Given {
+  record: Json;
+  at: number;
+  answers: Json;
+  annotations: unknown;
+}
+
+/**
+ * The operator's answers to one call, as the harness recorded them, or why it
+ * recorded none that counts. `results` are those of the call, without copies;
+ * records that are `same` count as one.
+ */
+function answersTo(input: Json, results: Result[], same: (a: Json, b: Json) => boolean): Given | { unanswered: string } {
   const answersItself = "answers" in input; // mutation: own-answers
-  if (answersItself || results.some(({ block }) => block.is_error === true)) return null;
+  if (answersItself) return { unanswered: "the call carries its own answers" };
+  if (results.some(({ block }) => block.is_error === true)) return { unanswered: "the question was dismissed or ended in an error" };
   // The harness may write a copy of the result without its data.
   const dataOf = (record: Json): unknown => record.toolUseResult; // mutation: recorded-only
   const [found, ...more] = results.filter(({ record }) => dataOf(record) !== undefined);
-  if (found === undefined || more.length > 0) return null;
+  if (found === undefined) {
+    return { unanswered: results.length > 0 ? "its result records no data" : "the data of its result is not in the transcript" };
+  }
+  if (more.some(({ record }) => !same(record, found.record))) return { unanswered: "its result records hold differing data" };
   const { record, at } = found;
   const allowed = byUser(record.permissionDecision); // mutation: answered-by-user
+  if (!allowed) return { unanswered: "the record does not say the operator answered it" };
   const result = dataOf(record);
-  if (!allowed || !isObject(result) || !isObject(result.answers)) return null;
-  if (!isDeepStrictEqual(result.questions, input.questions)) return null;
+  if (!isObject(result) || !isObject(result.answers)) return { unanswered: "its data holds no answers" };
+  if (!isDeepStrictEqual(result.questions, input.questions)) {
+    return {
+      unanswered:
+        "its data names other questions than the call asked, as it does when a question holds a key the harness does not know; ask with only `question`, `header`, `multiSelect` and `options` (`label`, `description`, `preview`)",
+    };
+  }
   return { record, at, answers: result.answers, annotations: result.annotations };
+}
+
+/** The answer to one question of a call, and the note beside it. */
+function answerOf(given: Given | null, questions: unknown[], text: string | null): { answer: string | null; notes: string | null } {
+  const once = questions.filter((q) => isObject(q) && q.question === text).length === 1; // mutation: asked-once
+  if (given === null || text === null || !once || !Object.hasOwn(given.answers, text)) return { answer: null, notes: null };
+  const beside = isObject(given.annotations) ? given.annotations[text] : null;
+  return { answer: textOrNull(given.answers[text]), notes: isObject(beside) ? textOrNull(beside.notes) : null };
+}
+
+/**
+ * What the operator wrote beside the answer to `text`. A note, or an
+ * annotation, in a shape this reader does not know is returned as its JSON
+ * text, so that it is never taken for no note.
+ */
+function noteBeside(annotations: unknown, text: string): string | null {
+  const shown = (value: unknown): string | null => (typeof value === "string" ? value : JSON.stringify(value));
+  if (annotations === undefined || annotations === null) return null;
+  if (!isObject(annotations)) return shown(annotations);
+  const beside = Object.hasOwn(annotations, text) ? annotations[text] : null;
+  if (beside === undefined || beside === null) return null;
+  if (!isObject(beside)) return shown(beside);
+  return beside.notes === undefined || beside.notes === null ? null : shown(beside.notes);
+}
+
+/** What one call says about a subject: where it asked, where it stands, and whether it is a yes. */
+export interface SubjectCall {
+  asked: number;
+  at: number;
+  yes: boolean;
+}
+
+/**
+ * STE-983 AC.4 — the yeses that count. `calls` are the calls with the subject
+ * question, in the order they were asked. A yes counts only when no other call
+ * that was asked later, or answered later, is without a yes.
+ */
+export function standingYeses<T extends SubjectCall>(calls: readonly T[]): T[] {
+  return calls.filter((call, i) => call.yes && !calls.some((other, j) => !other.yes && (j > i || other.at >= call.at)));
+}
+
+/**
+ * STE-983 AC.7 — why the answer to `question` of `call` gives no consent on
+ * `label`, with what to do next; null when it gives it. `accepts` says whether
+ * an answer consents; `retry` is what to repeat when only the data is missing.
+ */
+export function noConsentReason(call: AskedCall, question: string, label: string, accepts: (answer: string) => boolean, retry: string): string | null {
+  const subject = `the question offering "${label}"`;
+  const again = `Ask again with AskUserQuestion, offering "${label}"`;
+  if (call.unanswered !== null) {
+    const next = call.copyOnly ? `To go on, ${retry}, or ask again with AskUserQuestion, offering "${label}", if that does not help.` : `${again}.`;
+    return `No answer to ${subject} counts: ${call.unanswered}. ${next}`;
+  }
+  const asked = Array.isArray(call.questions) ? call.questions.filter((q) => isObject(q) && q.question === question).length : 0;
+  if (asked > 1) return `One call asked ${subject} twice, so neither answer counts. ${again}, once in the call.`;
+  const given = call.answer(question);
+  if (given.answer === null) return `The recorded data holds no answer to ${subject}. ${again}.`;
+  if (!accepts(given.answer)) return `The operator answered ${subject} otherwise. Do not repeat the call unless the operator, asked again, chooses "${label}".`;
+  const note = printableNote(given.notes);
+  return note === null ? null : `The operator wrote a note beside the answer to ${subject}, so it is no consent; the note: "${note}". ${again}.`;
+}
+
+/** Whether two records hold the same data; a record's own id and time are not data. */
+const sameData = (a: Json, b: Json): boolean =>
+  isDeepStrictEqual(a.toolUseResult, b.toolUseResult) && isDeepStrictEqual(a.permissionDecision, b.permissionDecision);
+
+/**
+ * Every AskUserQuestion call of the main session, in the order they were asked.
+ * A call whose only results are in a sidechain was asked there, and is left out.
+ * `records` are the parsed lines of one session's transcript.
+ */
+export function askedCalls(records: readonly unknown[]): AskedCall[] {
+  const main = mainRecords(records);
+  const byCall = resultsByCall(main);
+  const inSidechain = new Set(
+    records.flatMap((record) => (isObject(record) && record.isSidechain === true ? blocksOf(record, "tool_result").map((block) => block.tool_use_id) : [])),
+  );
+  const seen = new Set<string>();
+  return questionCalls(main).flatMap(({ call, input, questions, at: asked }) => {
+    const id = textOrNull(call.id);
+    // The harness may write one call twice; the first record of it asks.
+    if (id !== null && seen.has(id)) return [];
+    if (id !== null) seen.add(id);
+    const all = id === null ? [] : (byCall.get(id) ?? []);
+    if (all.length === 0 && id !== null && inSidechain.has(id)) return [];
+    const results = all.filter(isResult);
+    const judged = answersTo(input, results, sameData);
+    const given = "unanswered" in judged ? null : judged;
+    const data = results.find(({ record }) => record.toolUseResult !== undefined);
+    const copied = all.find((r) => !isResult(r))?.at ?? null;
+    return [
+      {
+        id,
+        asked,
+        at: given?.at ?? data?.at ?? results[0]?.at ?? copied ?? asked,
+        copied,
+        questions,
+        uuid: given === null ? null : textOrNull(given.record.uuid),
+        unanswered: "unanswered" in judged ? judged.unanswered : null,
+        copyOnly: results.length === 0 && all.length > 0 && !("answers" in input),
+        answer: (question: string) => {
+          const { answer } = answerOf(given, questions, question);
+          return { answer, notes: given === null || answer === null ? null : noteBeside(given.annotations, question) };
+        },
+      },
+    ];
+  });
 }
 
 /**
@@ -118,21 +281,20 @@ export function operatorQuestions(records: readonly unknown[]): OperatorQuestion
   const main = mainRecords(records);
   const byCall = resultsByCall(main);
   return questionCalls(main).flatMap(({ record: asking, call, input, questions, at }) => {
-    const results = byCall.get(call.id) ?? [];
-    const given = answersTo(input, results);
+    const results = (byCall.get(call.id) ?? []).filter(isResult);
+    // These consents take exactly one record with data, identical ones too.
+    const judged = answersTo(input, results, () => false);
+    const given = "unanswered" in judged ? null : judged;
     const record = given?.record ?? results.at(-1)?.record ?? asking;
     return questions.map((question) => {
       const text = isObject(question) ? textOrNull(question.question) : null;
-      const once = questions.filter((q) => isObject(q) && q.question === text).length === 1; // mutation: asked-once
-      const answered = given !== null && text !== null && once && Object.hasOwn(given.answers, text);
-      const beside = answered && isObject(given.annotations) ? given.annotations[text] : null;
-      const answer = answered ? textOrNull(given.answers[text]) : null;
+      const { answer, notes } = answerOf(given, questions, text);
       return {
         question,
         call: textOrNull(call.id),
         answer,
         time: textOrNull(record.timestamp),
-        notes: isObject(beside) ? textOrNull(beside.notes) : null,
+        notes,
         cwd: textOrNull(record.cwd),
         at: Math.max(at, ...results.map((r) => r.at)),
         source: answer !== null && given !== null ? { at: given.at, uuid: textOrNull(given.record.uuid) } : null,

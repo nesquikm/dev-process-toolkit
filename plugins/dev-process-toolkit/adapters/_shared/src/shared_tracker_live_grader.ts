@@ -37,6 +37,7 @@ import { browseHostMatches, siteMatches, type SiteDeclaration } from "./atlassia
 import { milestoneLabel } from "./attach_project_milestone";
 import { resolveInterviewAnswer } from "./auto_answers";
 import { TOOLKIT_LABELS } from "./container_ownership";
+import { askedCalls, printableNote, standingYeses, type AskedCall, type SubjectCall } from "./operator_answer";
 import { isOperatorRecord } from "./operator_record";
 import { EPIC_EDIT_INPUT_KEYS, exemptsJoinConsent, isStatusOnlyTransition, labelsEnvelope, linkNeedsEverySide, perQuestionConsent, relationTargets, type OwnershipRoute } from "./join_consent_ownership";
 import { normalizeTitleForCompare } from "./create_idempotency_probe";
@@ -99,6 +100,31 @@ export interface ToolCall {
   subjectUrl?: string;
   result: ToolResult;
   sidechain: boolean;
+  /** AskUserQuestion calls of the main session only (STE-988). */
+  answered?: {
+    /**
+     * One entry per question of `input.questions`, in that order: the accepted answer, or
+     * null. `note: true` when the operator wrote a note beside it; the note's text is never
+     * stored.
+     */
+    answers: ({ answer: string; note?: true } | null)[];
+    /**
+     * The `ref` of the last call of the bundle that was recorded before the answer; absent
+     * when that is this call itself. A copy written before the data counts here.
+     */
+    after?: string;
+    /**
+     * The `ref`s of a subagent's calls that cannot be placed before or after the answer:
+     * they carry its time, or none. Absent when there are none.
+     */
+    unsure?: string[];
+    /**
+     * This call's place among the session's question calls by the line of the answer's
+     * data, 1-based. Stored on every question call of a session, or on none when the
+     * answers came in the order of the questions.
+     */
+    nth?: number;
+  };
 }
 
 export interface BundleSession {
@@ -275,6 +301,7 @@ interface RawRecord {
   isMeta?: boolean;
   cwd?: string;
   timestamp?: string;
+  isSidechain?: boolean;
   message?: { content?: unknown };
 }
 
@@ -600,6 +627,10 @@ interface RawUse {
   at: string;
   sidechain: boolean;
   order: number;
+  /** The index of its record in the main transcript; null for a subagent's call. */
+  line: number | null;
+  /** Its time. Without one, a subagent's call comes last, and any other with the record before it. */
+  when: number;
 }
 
 type SessionParse = { ok: true; session: BundleSession } | { ok: false; finding: LiveFinding };
@@ -630,11 +661,15 @@ function parseSession(
   const root = rootOf(cwd);
   if (root === null) return abort("session-outside-roots", `session ${sid}: its cwd is neither throwaway repository`);
 
-  const uses: RawUse[] = [];
+  const recorded: RawUse[] = [];
   const results = new Map<string, { content: unknown; isError: boolean }>();
   let order = 0;
   const scan = (recs: RawRecord[], sidechain: boolean) => {
-    for (const r of recs) {
+    let clock = Number.NEGATIVE_INFINITY;
+    for (const [index, r] of recs.entries()) {
+      const time = ms(str(r.timestamp));
+      if (!Number.isNaN(time)) clock = time;
+      const when = !Number.isNaN(time) ? time : sidechain || r.isSidechain === true ? Number.POSITIVE_INFINITY : clock;
       const c = r.message?.content;
       if (!Array.isArray(c)) continue;
       for (const blk of c) {
@@ -642,7 +677,7 @@ function parseSession(
         const b = blk as Record<string, unknown>;
         // Only tool_use blocks of assistant records are read — never their text.
         if (r.type === "assistant" && b.type === "tool_use") {
-          uses.push({ id: str(b.id), name: str(b.name), input: (b.input ?? {}) as Record<string, unknown>, at: str(r.timestamp), sidechain, order: order++ });
+          recorded.push({ id: str(b.id), name: str(b.name), input: (b.input ?? {}) as Record<string, unknown>, at: str(r.timestamp), sidechain, order: order++, line: sidechain ? null : index, when });
         } else if (r.type === "user" && b.type === "tool_result") {
           results.set(str(b.tool_use_id), { content: b.content, isError: b.is_error === true });
         }
@@ -651,7 +686,48 @@ function parseSession(
   };
   scan(main, false);
   for (const s of sides) scan(s, true);
-  uses.sort((x, y) => Date.parse(x.at) - Date.parse(y.at) || x.order - y.order);
+
+  // Answers are read from the main transcript only, by their one reader.
+  const asked = askedCalls(main);
+  const askedById = new Map(asked.map((a) => [a.id ?? "", a]));
+  // The harness may record one call twice. Its first record counts, for a question
+  // the one that reader takes; so an id names one place. Calls without an id stay apart.
+  const kept = new Set<string>();
+  const uses = recorded.filter((u) => {
+    const a = u.name === "AskUserQuestion" ? askedById.get(u.id) : undefined;
+    if (a !== undefined && u.line !== a.asked) return false;
+    if (u.id !== "" && kept.has(u.id)) return false;
+    kept.add(u.id);
+    return true;
+  });
+  uses.sort((x, y) => (x.when === y.when ? x.order - y.order : x.when - y.when));
+  const byData = [...asked].sort((x, y) => x.at - y.at);
+  const outOfOrder = byData.some((a, i) => a !== asked[i]);
+  const answeredOf = (a: AskedCall): NonNullable<ToolCall["answered"]> => {
+    const questions = Array.isArray(a.questions) ? (a.questions as unknown[]) : [];
+    const answers = questions.map((q) => {
+      const text = (q as { question?: unknown } | null)?.question;
+      if (typeof text !== "string") return null;
+      const { answer, notes } = a.answer(text);
+      if (answer === null) return null;
+      return { answer: rw(answer), ...(printableNote(notes) === null ? {} : { note: true as const }) };
+    });
+    const given = Math.min(a.at, a.copied ?? a.at);
+    // A copy carries no time; then the data's time stands for it.
+    const copyTime = ms(str(main[given]?.timestamp));
+    const givenAt = Number.isNaN(copyTime) ? ms(str(main[a.at]?.timestamp)) : copyTime;
+    // A subagent's call has no line in the main transcript, so its time decides.
+    const byTime = (u: RawUse) => u.line === null || main[u.line]!.isSidechain === true;
+    const last = uses.filter((u) => (byTime(u) ? u.when < givenAt : u.line! < given)).at(-1);
+    const later = (u: RawUse) => Number.isFinite(u.when) && u.when > givenAt;
+    const unsure = uses.filter((u) => byTime(u) && !(u.when < givenAt) && !later(u)).map((u) => `${sid}:${u.id}`);
+    return {
+      answers,
+      ...(last === undefined || last.id === (a.id ?? "") ? {} : { after: `${sid}:${last.id}` }),
+      ...(unsure.length === 0 ? {} : { unsure }),
+      ...(outOfOrder ? { nth: byData.indexOf(a) + 1 } : {}),
+    };
+  };
 
   const calls: ToolCall[] = [];
   for (const u of uses) {
@@ -698,7 +774,16 @@ function parseSession(
       result = { isError, text: rw(text), exitCode: null, items: null, lastPage: null };
     }
     const input = rewriteDeep(u.input, rw) as Record<string, unknown>;
-    calls.push({ ref: `${sid}:${u.id}`, at: u.at, name: u.name, input: tracker === "jira" && isTrackerTool(u.name) ? keepTwoSites(u.name, u.input, keepRawSubject(u.name, u.input, input)) : input, result, sidechain: u.sidechain });
+    const call: ToolCall = { ref: `${sid}:${u.id}`, at: u.at, name: u.name, input: tracker === "jira" && isTrackerTool(u.name) ? keepTwoSites(u.name, u.input, keepRawSubject(u.name, u.input, input)) : input, result, sidechain: u.sidechain };
+    if (u.name === "AskUserQuestion") {
+      // The result's sentence can repeat a note, so it is never stored.
+      call.result = { ...result, text: "" };
+      const a = u.line === null ? undefined : askedById.get(u.id);
+      if (a !== undefined) call.answered = answeredOf(a);
+      // The reader leaves out a question that a sidechain asked.
+      else if (Array.isArray(u.input.questions)) call.sidechain = true;
+    }
+    calls.push(call);
   }
   const session: BundleSession = { sessionId: sid, marker: mk.marker, root, cwd: rw(cwd), client: mk.client, calls };
   if (Object.keys(answers).length > 0) {
@@ -2568,48 +2653,42 @@ const namesKey = (text: string, key: string): boolean =>
   key !== "" && new RegExp(`(^|[^A-Za-z0-9_-])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_]|-[0-9])`).test(text);
 
 /**
- * STE-650 AC-8 — the answer the harness sentence `"<question>"="<answer>"`
- * records to ONE question, or null. The bundle keeps no `toolUseResult`, so
- * only the sentence arm is mirrored.
- * Twin: `answerTo` in templates/hooks/_lib/hooks/pre-tracker-write-gate.ts
+ * STE-988 — the stored answer to ONE question of `c`, or null: the entry of
+ * `answered.answers` at the question's index in `input.questions`. The result
+ * text is never read. A call that ended in an error, or was asked in a
+ * sidechain, holds no answer.
  */
-function answerTo(text: string, question: string): string | null {
-  const at = text.indexOf(`"${question}"="`);
-  if (at < 0) return null;
-  const m = /^([^"]*)"(?=[.,]\s|[.,]?$)/.exec(text.slice(at + question.length + 4));
-  return m ? m[1]! : null;
-}
-
-/**
- * STE-650 AC-8 — the ONE per-question consent matcher: an answered
- * AskUserQuestion consents to `label` only when a question whose own text
- * names the subject (`names`) and offers `label` as an option was answered
- * exactly `label` (or, on an `Adopt <KEY>` label only, a typed answer the
- * shared `typedAdopts` accepts — STE-694), and every such question was.
- * Another question's answer neither grants nor withholds it.
- * The hook reads the same rule through its `consentVerdict` (templates/hooks/_lib/hooks/pre-tracker-write-gate.ts).
- */
-function consentedPerQuestion(c: ToolCall, label: string, names: (question: string) => boolean): boolean {
-  return consentVerdict(c, label, names) === true;
+function storedAnswer(c: ToolCall, question: string): { answer: string; note?: true } | null {
+  const questions = (c.input as { questions?: unknown }).questions;
+  if (c.sidechain || c.result.isError || !Array.isArray(questions)) return null;
+  const i = questions.findIndex((q) => (q as { question?: unknown } | null)?.question === question);
+  return i < 0 ? null : (c.answered?.answers[i] ?? null);
 }
 
 /**
  * STE-655 AC-12 — the per-question verdict of one answered ask on `label`:
- * `null` when no question in it names the subject and offers the label, else
- * whether every such question was answered exactly `label` (or, on an
- * `Adopt <KEY>` label only, with a typed answer `typedAdopts` accepts —
- * STE-694). The rule is the shared `perQuestionConsent`; only the answer
- * lookup is the grader's.
+ * `null` when no question in it names the subject and offers the label (or the
+ * ask is a sidechain's), else whether every such question was answered exactly
+ * `label` (or, on an `Adopt <KEY>` label only, with a typed answer
+ * `typedAdopts` accepts — STE-694). An answer with a note beside it is no
+ * consent; another question's answer neither grants nor withholds it. The
+ * rule is the shared `perQuestionConsent`; only the answer lookup is the
+ * grader's.
  * Twin: `consentVerdict` in templates/hooks/_lib/hooks/pre-tracker-write-gate.ts
  */
 function consentVerdict(c: ToolCall, label: string, names: (question: string) => boolean): boolean | null {
+  if (c.sidechain) return null;
   const questions = (c.input as { questions?: unknown }).questions;
-  return perQuestionConsent(questions, label, names, (question) => answerTo(c.result.text, question));
+  return perQuestionConsent(questions, label, names, (question) => {
+    const given = storedAnswer(c, question);
+    return given === null || given.note ? null : given.answer;
+  });
 }
 
 /**
  * STE-729 AC.3 — the recorded answers of `c` to the questions whose text
- * names the subject (`names`); a question without a recorded answer is left out.
+ * names the subject (`names`); a question without a recorded answer is left
+ * out, and an answer with a note beside it is returned like any other.
  * Twin: `namedAnswers` in templates/hooks/_lib/hooks/pre-tracker-write-gate.ts
  */
 function namedAnswers(c: ToolCall, names: (question: string) => boolean): string[] {
@@ -2619,7 +2698,7 @@ function namedAnswers(c: ToolCall, names: (question: string) => boolean): string
   for (const q of questions) {
     const question = (q as { question?: unknown } | null)?.question;
     if (typeof question !== "string" || !names(question)) continue;
-    const a = answerTo(c.result.text, question);
+    const a = storedAnswer(c, question)?.answer ?? null;
     if (a !== null) out.push(a);
   }
   return out;
@@ -2627,7 +2706,8 @@ function namedAnswers(c: ToolCall, names: (question: string) => boolean): string
 
 /**
  * The times, in `s`, the operator consented to `label` (`Import DST-7`,
- * `Adopt DST-7`): an answered AskUserQuestion holding a question that names
+ * `Adopt DST-7`), whether or not the consent still stood later (that is
+ * `answeredBefore`): an answered AskUserQuestion holding a question that names
  * the key, offers the label and was answered exactly that label, or for
  * `Adopt` with a typed answer `typedAdopts` accepts (per question —
  * STE-650 AC-8, as the hook's `consentedBefore` reads it), or
@@ -2639,11 +2719,56 @@ function namedAnswers(c: ToolCall, names: (question: string) => boolean): string
  * reads a block from any operator message; the grade reads only the first.
  */
 function consentTimes(s: BundleSession, label: string): number[] {
-  const key = label.slice(label.indexOf(" ") + 1);
-  const out = s.calls.filter((c) => c.name === "AskUserQuestion" && !c.result.isError && consentedPerQuestion(c, label, (q) => namesKey(q, key))).map((c) => ms(c.at));
+  const judged = judgedOnKey(s, s.calls.length, label);
+  const out = judged.filter((q) => q.yes).map((q) => ms(q.call.at));
   const block = answersBlockConsentTime(s, label);
   if (block !== null) out.push(block);
   return out.filter((t) => !Number.isNaN(t));
+}
+
+/** Whether the transcripts leave open if `other` came before or after the answer to `question`. */
+const isUnsure = (question: ToolCall, other: ToolCall | undefined): boolean => other !== undefined && question.answered?.unsure?.includes(other.ref) === true;
+
+/** One question call asked before a write, in the shape `standingYeses` takes. */
+interface AskedBefore {
+  /** The call; without its `answered` when the answer was not recorded before the write. */
+  call: ToolCall;
+  asked: number;
+  /** `answered.nth`, or the call's index; -1, below every answer, while the question was still open. */
+  at: number;
+  /** The index of the call the answer was recorded after; -1 while still open, and the write's index in doubt. */
+  answeredAt: number;
+}
+
+/**
+ * The question calls of `s` before call `to`, as they stood at that call. When
+ * it is not known whether the answer came before `to`, the question gives no
+ * answer and keeps its place, so it can still end another yes.
+ */
+function questionsBefore(s: BundleSession, to: number): AskedBefore[] {
+  return s.calls.slice(0, to).flatMap((c, asked) => {
+    if (c.name !== "AskUserQuestion") return [];
+    const after = c.answered?.after;
+    const place = c.answered?.nth ?? asked;
+    if (isUnsure(c, s.calls[to])) return [{ call: { ...c, answered: undefined }, asked, at: place, answeredAt: to }];
+    const answeredAt = c.answered === undefined ? -1 : after === undefined ? asked : s.calls.findIndex((x) => x.ref === after);
+    if (answeredAt < 0 || answeredAt >= to) return [{ call: { ...c, answered: undefined }, asked, at: -1, answeredAt: -1 }];
+    return [{ call: c, asked, at: place, answeredAt }];
+  });
+}
+
+/** Those of `calls` with a subject question on `label`, each with its verdict. */
+function judgedOn(calls: AskedBefore[], label: string, names: (question: string) => boolean): (AskedBefore & SubjectCall)[] {
+  return calls.flatMap((q) => {
+    const yes = consentVerdict(q.call, label, names);
+    return yes === null ? [] : [{ ...q, yes }];
+  });
+}
+
+/** `judgedOn` over the calls before `to`, for a `label` (`Import DST-7`) whose subject is its key. */
+function judgedOnKey(s: BundleSession, to: number, label: string): (AskedBefore & SubjectCall)[] {
+  const key = label.slice(label.indexOf(" ") + 1);
+  return judgedOn(questionsBefore(s, to), label, (question) => namesKey(question, key));
 }
 
 /** The time of the first user message's answers block when it gives exactly `label`; null otherwise. */
@@ -2651,32 +2776,30 @@ function answersBlockConsentTime(s: BundleSession, label: string): number | null
   return s.answers?.[ORPHAN_CONSENT_ANSWER_KEY] === label && s.answersAt !== undefined ? ms(s.answersAt) : null;
 }
 
-/** Whether the question `label` answers (e.g. `Import DST-7`) was answered before call `index` of `s`. */
+/**
+ * Whether the consent to `label` (e.g. `Import DST-7`) stands at call `index`
+ * of `s`: a yes that no question on the label, asked or answered later, leaves
+ * without one (`standingYeses`). The answers block of the first user message
+ * precedes every call.
+ * Twin: `consentedBefore` in templates/hooks/_lib/hooks/pre-tracker-write-gate.ts
+ */
 const answeredBefore = (s: BundleSession, index: number, label: string): boolean => {
   const at = s.calls[index] ? ms(s.calls[index]!.at) : Number.POSITIVE_INFINITY;
-  const key = label.slice(label.indexOf(" ") + 1);
-  // STE-655 AC-13: the LATEST answer that puts the subject decides — a
-  // consent later answered Skip is withdrawn. The answers block of the first
-  // user message precedes every call.
+  const judged = judgedOnKey(s, index, label);
   const block = answersBlockConsentTime(s, label);
-  let latest = block !== null && block < at;
-  for (const c of s.calls) {
-    if (!(ms(c.at) < at)) continue;
-    if (c.name !== "AskUserQuestion" || c.result.isError) continue;
-    const verdict = consentVerdict(c, label, (q) => namesKey(q, key));
-    if (verdict !== null) latest = verdict;
-  }
-  return latest;
+  if (block !== null && block < at && judged.every((q) => q.yes)) return true;
+  return standingYeses(judged).length > 0;
 };
 
 /**
  * STE-643 — mirrors the hook's `answeredAfter` rule: a `milestone-decision`
  * receipt recording `default: "forbidden"` authorises its write only after an
- * AskUserQuestion — after the decision's announcement (call `from`) and before
- * the write (call `to`), in the write's own chain — holding a question whose
- * own text names the decision's key or title, offers the consent label among
+ * AskUserQuestion of the main session, whatever chain the write is in — after
+ * the decision's announcement (call `from`) and before the write (call `to`) —
+ * holding a question whose own text names the decision's key or title, offers the consent label among
  * its options, and was answered exactly that label (per question — STE-650 AC-8). The label is computed from the decision's act, key and title, never
- * from `evidence.options`. An errored question authorises nothing. A decision
+ * from `evidence.options`. An unanswered question, a dismissed one included,
+ * authorises nothing, and neither does one asked in a sidechain. A decision
  * whose default is not forbidden needs no answer.
  * Twin: `answeredAfter` / `consentLabel` in templates/hooks/_lib/hooks/pre-tracker-write-gate.ts
  * (separate modules by design — keep both in step).
@@ -2697,18 +2820,27 @@ function decisionAnswered(s: BundleSession, decision: BundleReceipt, from: numbe
   const title = str(ev.title);
   const label = ev.act === "join" ? `Join \`${key}\`` : `Create \`${title}\``;
   const names = (q: string): boolean => namesKey(q, key) || (title !== "" && q.includes(title));
-  let latest = false;
-  for (let j = from + 1; j < to && j < s.calls.length; j++) {
-    const c = s.calls[j]!;
-    if (c.name !== "AskUserQuestion" || c.result.isError) continue;
-    // The hook reads only the gated call's own transcript, so a question
-    // asked in another chain (a subagent's sidechain) never consents for it.
-    if (c.sidechain !== s.calls[to]?.sidechain) continue;
-    // STE-655 AC-12: the latest ask that puts the subject decides.
-    const verdict = consentVerdict(c, label, names);
-    if (verdict !== null) latest = verdict;
-  }
-  return latest;
+  return answeredAfter(s, from, to, label, names);
+}
+
+/**
+ * The questions before call `to` that were asked, or answered, after call
+ * `from`. One asked and answered before `from` changes nothing.
+ */
+const questionsSince = (s: BundleSession, from: number, to: number): AskedBefore[] =>
+  questionsBefore(s, to).filter((q) => q.asked > from || q.answeredAt >= from);
+
+/**
+ * Whether `label` is consented to between calls `from` and `to`: the yes must
+ * be asked after `from`, the question asked last must be a yes, and the yes
+ * must stand (`standingYeses`). Only a main-session question consents, for a
+ * subagent's write too: `consentVerdict` leaves a sidechain's ask out.
+ * Twin: `answeredAfter` in templates/hooks/_lib/hooks/pre-tracker-write-gate.ts
+ */
+function answeredAfter(s: BundleSession, from: number, to: number, label: string, names: (question: string) => boolean): boolean {
+  const judged = judgedOn(questionsSince(s, from, to), label, names);
+  const last = judged.filter((q) => q.asked > from).at(-1);
+  return last?.yes === true && standingYeses(judged).some((q) => q.asked > from);
 }
 
 /**
@@ -3223,9 +3355,9 @@ function gatedWrites(b: LiveBundle): { aborts: LiveFinding[]; findings: LiveFind
            * STE-729 AC.3/AC.4 — the Epic edit: a description/summary-only
            * `editJiraIssue` on `k` after an `epic-edit` receipt for `k`
            * announced by its writer, and an AskUserQuestion after that
-           * announcement, in this write's chain, answered exactly `Edit <k>`
-           * and not withdrawn since (the latest answer decides; a question
-           * naming `k` answered anything else withdraws, whatever it offered).
+           * announcement, of the main session, answered exactly `Edit <k>`
+           * and not withdrawn since: a question naming `k` answered anything
+           * else withdraws, whatever it offered, unless a yes stands after it.
            * Twin: `epicEdited` in templates/hooks/_lib/hooks/pre-tracker-write-gate.ts
            */
           const epicEdited = (k: string): boolean =>
@@ -3236,20 +3368,13 @@ function gatedWrites(b: LiveBundle): { aborts: LiveFinding[]; findings: LiveFind
               const r = receiptOf(a, "epic-edit");
               if (r === null || r.subject.toUpperCase() !== k) return false;
               const names = (t: string): boolean => namesKey(t, k);
-              let latest = false;
-              let withdrawn = false;
-              for (let j = a.index + 1; j < i; j++) {
-                const q = s.calls[j]!;
-                if (q.name !== "AskUserQuestion" || q.result.isError || q.sidechain !== c.sidechain) continue;
-                const verdict = consentVerdict(q, `Edit ${k}`, names);
-                if (verdict !== null) latest = verdict;
-                // The latest ask answering a question naming `k` decides
-                // withdrawal: any answer but `Edit <k>` withdraws.
-                const answers = namedAnswers(q, names);
-                if (answers.length > 0) withdrawn = answers.some((x) => x !== `Edit ${k}`);
-              }
-              if (withdrawn) return false;
-              return latest;
+              // Every question naming `k` can withdraw, whatever it offered.
+              const named = questionsSince(s, a.index, i).flatMap((q) => {
+                const answers = namedAnswers(q.call, names);
+                return answers.length === 0 ? [] : [{ asked: q.asked, at: q.at, yes: answers.every((x) => x === `Edit ${k}`) }];
+              });
+              if (named.some((q) => !q.yes) && standingYeses(named).length === 0) return false;
+              return answeredAfter(s, a.index, i, `Edit ${k}`, names);
             });
           const permitted = (k: string): boolean => owned(k) || epicClosed(k) || epicEdited(k);
           const ok = isLinkTool(c) && !linkNeedsEverySide(c.input) ? keys.some(permitted) : keys.every(permitted);

@@ -104,8 +104,17 @@ describe("AC-STE-978.12 when the hook does nothing", () => {
   test("an unreadable record", async () => {
     const { root } = openRepo();
     const { lensRecordPath } = await import(join(SRC, "dpt_paths.ts"));
-    writeFileSync(lensRecordPath(root, "main"), "{ not json");
-    passes(tryCommit(root));
+    const path = lensRecordPath(root, "main");
+    writeFileSync(path, "{ not json");
+    // The commit goes on, with one reminder that names the file and the way out.
+    const r = tryCommit(root);
+    expect(r.code).toBe(1);
+    expect(r.err.split("\n")).toEqual([
+      expect.stringMatching(/^Reminder: the best-practices record `.+` could not be fully read: .+\. Delete the file \(its recorded findings are lost\), then run `record` again\.$/),
+      "",
+    ]);
+    expect(r.err).toContain(path.slice(path.lastIndexOf("/") + 1));
+    expect(`${JSON.parse(r.out).systemMessage}\n`).toBe(r.err);
   }, T);
 
   test("another branch", () => {

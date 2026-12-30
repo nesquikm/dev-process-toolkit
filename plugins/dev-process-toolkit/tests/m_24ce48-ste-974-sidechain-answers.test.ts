@@ -16,7 +16,6 @@ import {
   editInput,
   EPIC,
   gate,
-  hookModuleRel,
   JIRA,
   LINEAR,
   makeWorld,
@@ -184,25 +183,26 @@ describe.each(KINDS)("the tracker gate, %s question", (kind) => {
   });
 });
 
-describe("MUTATION: each of the three answer readers needs its own sidechain rule", () => {
-  /** A copy of the plugin whose reader `fn` counts sidechain records. */
-  function mutant(fn: string): string {
-    const root = tempDir(`mutant-${fn}`);
+describe("MUTATION: the shared reader's one sidechain rule holds for all three consents", () => {
+  /** A copy of the plugin whose shared reader counts sidechain records. */
+  function mutant(): string {
+    const root = tempDir("mutant-sidechain");
     cpSync(PLUGIN_ROOT, root, { recursive: true, filter: (p) => !["tests", "node_modules", ".git"].includes(basename(p)) });
-    const path = join(root, hookModuleRel);
-    const source = readFileSync(path, "utf-8");
-    const from = source.indexOf(`function ${fn}(`);
-    const rule = "if (!p || p.raw.isSidechain === true) continue;";
-    const at = source.indexOf(rule, from);
-    if (from < 0 || at < 0 || at > source.indexOf("\n}\n", from)) throw new Error(`no sidechain rule in ${fn}`);
-    writeFileSync(path, `${source.slice(0, at)}if (!p) continue;${source.slice(at + rule.length)}`);
+    const path = join(root, moduleRel("operator_answer.ts"));
+    const lines = readFileSync(path, "utf-8").split("\n");
+    const marked = lines.flatMap((l, i) => (l.trimEnd().endsWith("// mutation: sidechain") ? [i] : []));
+    if (marked.length !== 1) throw new Error(`expected one sidechain rule in operator_answer.ts, found ${marked.length}`);
+    const rule = "record.isSidechain !== true";
+    if (!lines[marked[0]!]!.includes(rule)) throw new Error("the marked line does not hold the sidechain rule");
+    lines[marked[0]!] = lines[marked[0]!]!.replace(rule, "true");
+    writeFileSync(path, lines.join("\n"));
     return root;
   }
 
   // The receipts were announced by this checkout's modules, so a mutant trusts
   // them only when the transcript names its own copy.
-  async function onMutant(fn: string, kind: string, asks: Array<["yes" | "no", Mark]>): Promise<Run> {
-    const root = mutant(fn);
+  async function onMutant(kind: string, asks: Array<["yes" | "no", Mark]>): Promise<Run> {
+    const root = mutant();
     const s = built.get(kind)!;
     const own = (lines: string[]) => lines.map((l) => l.replaceAll(PLUGIN_ROOT, root));
     built.set("mutant", { ...s, before: own(s.before), after: own(s.after) });
@@ -212,16 +212,25 @@ describe("MUTATION: each of the three answer readers needs its own sidechain rul
   }
 
   test("consentedBefore: a sidechain yes would import", async () => {
-    const r = await onMutant("consentedBefore", "import", [["yes", "both"]]);
+    const r = await onMutant("import", [["yes", "both"]]);
     expect(permitProblem(r), show(r)).toBeNull();
   });
   test("answeredAfter: a sidechain yes would join", async () => {
-    const r = await onMutant("answeredAfter", "join", [["yes", "both"]]);
+    const r = await onMutant("join", [["yes", "both"]]);
     expect(permitProblem(r), show(r)).toBeNull();
   });
   test("editWithdrawnAfter: a sidechain Skip would withdraw an edit", async () => {
-    const r = await onMutant("editWithdrawnAfter", "edit", [["yes", "none"], ["no", "both"]]);
+    const r = await onMutant("edit", [["yes", "none"], ["no", "both"]]);
     expect(refusalProblem(r), show(r)).toBeNull();
+  });
+
+  test("the one rule decides import, join and edit: a sidechain yes gives nothing, a sidechain Skip takes nothing", async () => {
+    const said = (r: Run) => (permitProblem(r) === null ? "permitted" : refusalProblem(r) === null ? "refused" : show(r));
+    expect({
+      import: said(await verdict("import", [["yes", "both"]])),
+      join: said(await verdict("join", [["yes", "both"]])),
+      edit: said(await verdict("edit", [["yes", "none"], ["no", "both"]])),
+    }).toEqual({ import: "refused", join: "refused", edit: "permitted" });
   });
 });
 

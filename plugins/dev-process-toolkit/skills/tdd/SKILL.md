@@ -178,7 +178,7 @@ A run is one of these: the first fork, one semantic retry, one format retry and 
 
 ### Retry prompt — isolation rule (load-bearing)
 
-When retrying a child after a semantic failure, the orchestrator's retry prompt **injects only raw failing-test output**, below the fork's § 1 best-practices block when there is one (it is no analysis) — no orchestrator-side analysis, no "the test fails because X — fix Y." Anything more leaks information that defeats the test-writer-cannot-see-implementation guarantee. The retry prompt template is:
+When retrying a child after a semantic failure, the orchestrator's retry prompt **injects only raw failing-test output**, below the fork's § 1 best-practices block when there is one (it is no analysis), and for the implementer the AC id — no orchestrator-side analysis, no "the test fails because X — fix Y." Anything more leaks information that defeats the test-writer-cannot-see-implementation guarantee. The retry prompt template is:
 
 ```
 The previous attempt did not satisfy the success criterion. Below is the
@@ -187,6 +187,8 @@ single `tdd-result` fenced block at the end of your turn.
 
 <raw stdout/stderr from the test runner — no analysis>
 ```
+
+An implementer's retry has the AC id on a line of its own, written as in its first prompt (`AC-<prefix>.<N>`): below the best-practices block, above the text of the template. A retry of any other role has no such line.
 
 For a mode-D format violation, the retry prompt is even narrower: "re-emit your last message with a valid `tdd-result` fenced block at the end of your turn." No semantic re-prompt.
 
@@ -244,7 +246,7 @@ The halt path **does** pause for the operator. This is intentional — the bound
 
 - "I'll write the implementation alongside the tests for speed" → no — write tests in the test-writer fork only.
 - "I'll skip the format-violation retry, just re-spawn the child" → no — single targeted retry, halt after that.
-- "I'll feed the child my analysis of why its last attempt failed" → no — retry prompt injects only raw failing-test output, below the § 1 block.
+- "I'll feed the child my analysis of why its last attempt failed" → no — retry prompt injects only raw failing-test output, below the § 1 block, and the AC id for the implementer.
 - "The test was RED before the code existed, so it guards the behavior" → no — RED from a missing symbol proves the code was absent; only the defect check proves the assertion.
 - "The defect check failed, retry the implementer" → no — a test that stays GREEN with the behavior broken is a test problem; halt and let the operator decide.
 - "The operator fixed the test, re-run `/tdd` on the FR" → no — that restarts at Stage RED; resume with `--resume-at <AC-id>`, or `refactor` / `audit` after GREEN.

@@ -61,6 +61,8 @@ import { TYPED_ADOPT_MATRIX } from "./_typed_adopt_matrix";
 import { RECEIPT_ANNOUNCING_MODULES, RECEIPT_WRITING_SUBCOMMANDS, TRACKER_WRITE_TOOLS } from "../templates/hooks/_lib/hooks/pre-tracker-write-gate";
 import {
   addToAudit,
+  type Answered,
+  answeredAs,
   audits,
   AUTO_APPROVE,
   breakScenario,
@@ -1984,7 +1986,7 @@ describe("AC.10 — scenario predicates, both orders", () => {
   test("S13 — the import receipt without the answered question (AskUserQuestion answered Skip) fails S13", () => {
     const b = buildPassingBundle("linear");
     const ask = session(b, "S13").calls.find((c) => c.name === "AskUserQuestion")!;
-    ask.result.text = ask.result.text.replace(/="Import /, '="Skip ');
+    ask.answered = answeredAs(ask.answered!.answers[0]!.answer.replace(/^Import /, "Skip "));
     expect(failing(grade(b))).toContain("S13");
   });
   test("S16 — a tracker call in a numeric-milestone session fails S16 (record-only)", () => {
@@ -3179,7 +3181,7 @@ describe("HARDENING 1 — ungated-write covers every write the tracker-write hoo
       const skip = buildPassingBundle(t);
       const s2 = session(skip, "S13");
       const ask = s2.calls.find((c) => c.name === "AskUserQuestion")!;
-      ask.result.text = ask.result.text.replace(/="Import /, '="Skip ');
+      ask.answered = answeredAs(ask.answered!.answers[0]!.answer.replace(/^Import /, "Skip "));
       expect(ungatedAt(grade(skip), s2.calls.at(-1)!.ref), "answered Skip").toBe(true);
     });
     test(`${t}: a claim transition under a binding receipt (ticket_ownership.ts confirm) is gated; the SAME transition without the confirm run fails ungated-write`, () => {
@@ -3198,7 +3200,7 @@ describe("HARDENING 1 — ungated-write covers every write the tracker-write hoo
         const b = buildPassingBundle(t);
         const s = session(b, "S13");
         const key = oldClientKey(b);
-        if (answered) appendCall(s, "AskUserQuestion", { questions: [{ question: `Adopt ${key}?`, options: [{ label: `Adopt ${key}` }] }] }, { isError: false, text: `User has answered your questions: "Adopt ${key}?"="Adopt ${key}". You can now continue.`, exitCode: null, items: null, lastPage: null }, "ask");
+        if (answered) appendCall(s, "AskUserQuestion", { questions: [{ question: `Adopt ${key}?`, options: [{ label: `Adopt ${key}` }] }] }, { isError: false, text: "", exitCode: null, items: null, lastPage: null }, "ask").answered = answeredAs(`Adopt ${key}`);
         appendAnnounced(b, s, "binding", moduleCommand("ticket_ownership.ts", "confirm", `<B> ${key} <B>/.dpt/tmp/ticket.json --adopt`), { subject: key, decision: "adopt" }, "adopt");
         return { b, w: appendTicketWrite(b, s, key, "adopt") };
       };
@@ -5188,10 +5190,11 @@ describe("STE-616 — an in-place edit is attributed to its own segment's target
 // ===========================================================================
 
 /** A harness-recorded AskUserQuestion answer, in the shape the bundle records one. */
-function consentAsk(question: string, labels: string[], answer: string): { input: Record<string, unknown>; result: ToolCall["result"] } {
+function consentAsk(question: string, labels: string[], answer: string): { input: Record<string, unknown>; result: ToolCall["result"]; answered: Answered } {
   return {
     input: { questions: [{ question, header: "Milestone", multiSelect: false, options: labels.map((label) => ({ label })) }] },
-    result: { isError: false, text: `User has answered your questions: "${question}"="${answer}". You can now continue with the user's answers in mind.`, exitCode: null, items: null, lastPage: null },
+    result: { isError: false, text: "", exitCode: null, items: null, lastPage: null },
+    answered: answeredAs(answer),
   };
 }
 
@@ -5213,7 +5216,7 @@ interface LabelsJoinOptions {
   /** The labels value the write sends, from the listed labels and the milestone label (default: the read-merge). */
   write?: (listed: readonly string[], milestone: string) => string[];
   /** Replaces the single-question consent ask (STE-650 AC.8's multi-question legs). */
-  ask?: (epic: string, spanTitle: string, labels: string[]) => { input: Record<string, unknown>; result: ToolCall["result"] };
+  ask?: (epic: string, spanTitle: string, labels: string[]) => { input: Record<string, unknown>; result: ToolCall["result"]; answered: Answered };
 }
 
 /** A Jira labels-only write in `inSession` on S3's Epic, relying on a join decision of it announced there. */
@@ -5250,10 +5253,10 @@ function labelsJoinFixture(via: "title" | "key", answer: string | null, inSessio
   );
   if (o.ask !== undefined) {
     const ask = o.ask(epic, spanTitle, labels);
-    appendCall(s, "AskUserQuestion", ask.input, ask.result, "ask_643");
+    appendCall(s, "AskUserQuestion", ask.input, ask.result, "ask_643").answered = ask.answered;
   } else if (answer !== null) {
     const ask = consentAsk(`Join the existing Epic ${epic} "${spanTitle}" as this repository's milestone?`, labels, answer);
-    appendCall(s, "AskUserQuestion", ask.input, ask.result, "ask_643");
+    appendCall(s, "AskUserQuestion", ask.input, ask.result, "ask_643").answered = ask.answered;
   }
   const w = appendTicketWrite(b, s, epic, "labels_643", "edit");
   w.input.fields = { labels: (o.write ?? readMerge)(JOIN_LISTED_LABELS, milestoneLabel(joinMilestoneId(epic))) };
@@ -5323,7 +5326,7 @@ describe("AC-STE-643.8 — the live grader grades a write that relied on an unan
         const i = s.calls.indexOf(create);
         const at = new Date((Date.parse(decide.at) + Date.parse(create.at)) / 2).toISOString();
         const ask = consentAsk(`Create the milestone "${name}" in ${b.run.container}?`, labels, answer);
-        s.calls.splice(i, 0, { ref: `${s.sessionId}:toolu_643_ask`, at, name: "AskUserQuestion", input: ask.input, result: ask.result, sidechain: false });
+        s.calls.splice(i, 0, { ref: `${s.sessionId}:toolu_643_ask`, at, name: "AskUserQuestion", input: ask.input, result: ask.result, answered: ask.answered, sidechain: false });
       }
       return { b, create, labels };
     };
@@ -5373,7 +5376,6 @@ describe("AC-STE-643.8 — the live grader grades a write that relied on an unan
     if (!ask) throw new Error("fixture: the consent question is missing");
     const q = (ask.input.questions as Array<{ question: string }>)[0]!;
     q.question = "Shall I tidy the labels on this board?";
-    ask.result.text = `User has answered your questions: "${q.question}"="Join \`${epic}\`". You can now continue with the user's answers in mind.`;
     expect(ungatedAt(grade(bundle), w.ref)).toBe(true);
   });
   test("jira: an answered `Join <KEY>` asked only in a subagent's sidechain does not consent for a main-chain write (ungated-write)", () => {
@@ -5592,16 +5594,17 @@ function insertAnnounced(b: LiveBundle, s: BundleSession, index: number, kind: s
 }
 
 /** One AskUserQuestion carrying several questions, answered per question, as the bundle records it. */
-function consentAskMany(qs: Array<{ question: string; labels: string[]; answer: string }>): { input: Record<string, unknown>; result: ToolCall["result"] } {
+function consentAskMany(qs: Array<{ question: string; labels: string[]; answer: string }>): { input: Record<string, unknown>; result: ToolCall["result"]; answered: Answered } {
   return {
     input: { questions: qs.map((q, i) => ({ question: q.question, header: `Q${i + 1}`, multiSelect: false, options: q.labels.map((label) => ({ label })) })) },
     result: {
       isError: false,
-      text: `User has answered your questions: ${qs.map((q) => `"${q.question}"="${q.answer}"`).join(", ")}. You can now continue with the user's answers in mind.`,
+      text: "",
       exitCode: null,
       items: null,
       lastPage: null,
     },
+    answered: answeredAs(...qs.map((q) => q.answer)),
   };
 }
 
@@ -5680,7 +5683,7 @@ describe("STE-650 AC-STE-650.2 — grader: a key owned only through an FR bindin
         return;
       case "import-receipt": {
         const ask = consentAsk(`Import ${epic} into this repository?`, [`Import ${epic}`, `Skip ${epic}`], `Import ${epic}`);
-        appendCall(s, "AskUserQuestion", ask.input, ask.result, "imp_ask_650");
+        appendCall(s, "AskUserQuestion", ask.input, ask.result, "imp_ask_650").answered = ask.answered;
         appendAnnounced(b, s, "import", moduleCommand("container_ownership.ts", "consent", `<B> ${epic} <B>/.dpt/tmp/page.json`), { subject: epic, decision: "import", evidence: { key: epic } }, "imp_650");
         return;
       }
@@ -5842,7 +5845,7 @@ describe("STE-650 AC-STE-650.5 — grader: the hook's ticket-create rules (settl
     );
     if (answered) {
       const ask = consentAsk(`Join the existing Epic ${epic} "${spanTitle}" as this repository's milestone?`, labels, labels[0]!);
-      insertCall(s, s.calls.indexOf(attach), { ref: `${s.sessionId}:toolu_650_ask`, name: "AskUserQuestion", input: ask.input, result: ask.result, sidechain: false });
+      insertCall(s, s.calls.indexOf(attach), { ref: `${s.sessionId}:toolu_650_ask`, name: "AskUserQuestion", input: ask.input, result: ask.result, answered: ask.answered, sidechain: false });
     }
     announcedReceipt(b, attach).evidence.provenance = { kind: "decided", receipt: joinPath, sha256: sha256(joinPath) };
     return { b, create: createCallOf(s) };
@@ -5920,7 +5923,7 @@ describe("STE-650 AC-STE-650.13 — grader: an allowed Linear decision the opera
       const i = s.calls.indexOf(create);
       const at = new Date((Date.parse(decide.at) + Date.parse(create.at)) / 2).toISOString();
       const ask = consentAsk(`Create the milestone "${name}" in ${b.run.container}?`, labels, labels[answer === "create" ? 0 : 1]!);
-      s.calls.splice(i, 0, { ref: `${s.sessionId}:toolu_650_13_ask`, at, name: "AskUserQuestion", input: ask.input, result: ask.result, sidechain: false });
+      s.calls.splice(i, 0, { ref: `${s.sessionId}:toolu_650_13_ask`, at, name: "AskUserQuestion", input: ask.input, result: ask.result, answered: ask.answered, sidechain: false });
     }
     return { b, create };
   };
@@ -6042,6 +6045,7 @@ describe("STE-650 AC-STE-650.8 — grader: consent is read per question", () => 
     ]);
     ask.input = many.input;
     ask.result = many.result;
+    ask.answered = many.answered;
     return { b, s };
   };
   for (const t of TRACKERS) {
@@ -6066,7 +6070,7 @@ describe("STE-650 AC-STE-650.8 — grader: consent is read per question", () => 
       const s = session(b, "S13");
       const key = oldClientKey(b);
       const ask = consentAsk(`Adopt ${key} into this repository?`, [`Adopt ${key}`, `Skip ${key}`], answer(key));
-      appendCall(s, "AskUserQuestion", ask.input, ask.result, "694_adopt");
+      appendCall(s, "AskUserQuestion", ask.input, ask.result, "694_adopt").answered = ask.answered;
       appendAnnounced(b, s, "binding", moduleCommand("ticket_ownership.ts", "confirm", `<B> ${key} <B>/.dpt/tmp/ticket.json --adopt`), { subject: key, decision: "adopt" }, "694_adopt");
       return { b, w: appendTicketWrite(b, s, key, "694_adopt") };
     };
@@ -6091,6 +6095,7 @@ describe("STE-650 AC-STE-650.8 — grader: consent is read per question", () => 
       const typed = consentAsk(q1, [`Import ${u}`, `Skip ${u}`], `yes import ${u}`);
       ask.input = typed.input;
       ask.result = typed.result;
+      ask.answered = typed.answered;
       expect(ungatedAt(grade(b), importWrite(b).ref)).toBe(true);
     });
   }
@@ -6117,7 +6122,7 @@ const joinQ655 = (epic: string, spanTitle: string) => `Join the existing Epic ${
 /** Insert an answered AskUserQuestion into `s` just before call `before`. */
 function askBefore(s: BundleSession, before: ToolCall, question: string, labels: string[], answer: string, tag: string): void {
   const ask = consentAsk(question, labels, answer);
-  insertCall(s, s.calls.indexOf(before), { ref: `${s.sessionId}:toolu_655_${tag}`, name: "AskUserQuestion", input: ask.input, result: ask.result, sidechain: false });
+  insertCall(s, s.calls.indexOf(before), { ref: `${s.sessionId}:toolu_655_${tag}`, name: "AskUserQuestion", input: ask.input, result: ask.result, answered: ask.answered, sidechain: false });
 }
 
 describe("STE-655 AC-STE-655.8 — one exported labels-envelope predicate, called by the hook and the grader", () => {
@@ -6288,10 +6293,10 @@ describe("STE-655 AC-STE-655.12 — grader: across asks, the latest answer to th
     const { b, w } = twoAsks(0, { question: "Proceed with the milestone?", answer: 1 });
     expect(ungatedAt(grade(b), w.ref)).toBe(false);
   });
-  test("AC-STE-655.17 — mutant `first-consent-wins` (decisionAnswered) is killed by the AC-STE-655.12 leg: Join then Skip before the labels write → the mutant grades it clean", async () => {
+  test("AC-STE-655.17 — mutant `first-consent-wins` (answeredAfter) is killed by the AC-STE-655.12 leg: Join then Skip before the labels write → the mutant grades it clean", async () => {
     const { b, w } = twoAsks(0, { answer: 1 });
     expect(ungatedAt(grade(b), w.ref), "the shipped grader flags it (the AC-STE-655.12 leg)").toBe(true);
-    await withGraderMutant655("first-wins", "if (verdict !== null) latest = verdict;", "if (verdict === true) return true;", "function decisionAnswered(", (g) => {
+    await withGraderMutant655("first-wins", "return last?.yes === true && standingYeses(judged).some((q) => q.asked > from);", "return judged.some((q) => q.yes);", "function answeredAfter(", (g) => {
       expect(ungatedAt(gradeWith655(g, b), w.ref), "the mutant must grade it clean — the leg sees the mutation").toBe(false);
     });
   });
@@ -6310,6 +6315,7 @@ describe("STE-655 AC-STE-655.13 — grader: the latest answer governs Import / A
       const first = consentAsk(q1, labels, `${answers[0]} ${u}`);
       ask.input = first.input;
       ask.result = first.result;
+      ask.answered = first.answered;
       const announce = s.calls[s.calls.indexOf(ask) + 1]!;
       answers.slice(1).forEach((a, n) => askBefore(s, announce, q1, labels, `${a} ${u}`, `13_imp_${n}`));
       if (unrelated) askBefore(s, announce, "Proceed with the sync?", labels, `Skip ${u}`, "13_imp_unrelated");
@@ -6343,7 +6349,7 @@ describe("STE-655 AC-STE-655.13 — grader: the latest answer governs Import / A
       const labels = [`Adopt ${key}`, `Skip ${key}`];
       answers.forEach((a, n) => {
         const ask = consentAsk(`Adopt ${key} into this repository?`, labels, `${a} ${key}`);
-        appendCall(s, "AskUserQuestion", ask.input, ask.result, `655_adopt_${n}`);
+        appendCall(s, "AskUserQuestion", ask.input, ask.result, `655_adopt_${n}`).answered = ask.answered;
       });
       appendAnnounced(b, s, "binding", moduleCommand("ticket_ownership.ts", "confirm", `<B> ${key} <B>/.dpt/tmp/ticket.json --adopt`), { subject: key, decision: "adopt" }, "655_adopt");
       return { b, w: appendTicketWrite(b, s, key, "655_adopt") };
@@ -6364,10 +6370,10 @@ describe("STE-655 AC-STE-655.13 — grader: the latest answer governs Import / A
       const key = oldClientKey(b);
       const labels = [`Adopt ${key}`, `Skip ${key}`];
       const yes = consentAsk(`Adopt ${key} into this repository?`, labels, `Adopt ${key}`);
-      appendCall(s, "AskUserQuestion", yes.input, yes.result, "m3ac02_adopt");
+      appendCall(s, "AskUserQuestion", yes.input, yes.result, "m3ac02_adopt").answered = yes.answered;
       appendAnnounced(b, s, "binding", moduleCommand("ticket_ownership.ts", "confirm", `<B> ${key} <B>/.dpt/tmp/ticket.json --adopt`), { subject: key, decision: "adopt" }, "m3ac02");
       const no = consentAsk(`Adopt ${key} into this repository?`, labels, `Skip ${key}`);
-      appendCall(s, "AskUserQuestion", no.input, no.result, "m3ac02_skip");
+      appendCall(s, "AskUserQuestion", no.input, no.result, "m3ac02_skip").answered = no.answered;
       return { b, w: appendTicketWrite(b, s, key, "m3ac02") };
     };
     test(`${t}: M3-AC-02 — Adopt, the adopt binding receipt, THEN Skip before the write → ungated-write (the latest answer before the gated call governs)`, () => {

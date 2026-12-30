@@ -250,14 +250,16 @@ describe("what the hook re-checks", () => {
   test.each([
     ["a list of reopened findings that holds a number", (finished: any) => (finished.reopened = [1])],
     ["a verdict with a blank text", (finished: any) => (finished.findings.find((f: any) => f.verdict).verdict.text = " ")],
-  ])("%s is a damaged record: `finish` refuses, and the hook skips it with its open finding", (_name, damage) => {
+  ])("%s is a damaged record: `finish` refuses, and the hook names the file and refuses for its open finding", (_name, damage) => {
     const root = lensRepo();
     const [closed, open] = recorded(root, [finding(), finding({ what: "has no type" })]) as [string, string];
     ok(root, ["verdict", closed, "claim-false", "No."]);
     ok(root, ["finish"]);
     expect(refused(commit(root), open)).toEqual([2, true]);
     stored(root, damage);
-    expect(commit(root)).toEqual(PASSES);
+    const r = commit(root);
+    expect(refused(r, open)).toEqual([2, true]);
+    expect(r.err).toMatch(/^Reminder: the best-practices record `.+\.json` could not be fully read: .+ Delete the file .+ then run `record` again\.$/m);
     const again = run(join(SRC, "best_practices_lens.ts"), ["finish"], root);
     expect([again.code, again.err.includes("does not have the shape of a record")]).toEqual([1, true]);
   }, T);

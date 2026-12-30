@@ -21,6 +21,7 @@ import { receiptsRoot } from "./dpt_paths";
 import { checkRegisterPreconditions, registerCapture } from "./capture_registration";
 import { sessionTranscriptPath } from "./find_current_session";
 import { perQuestionConsent } from "./join_consent_ownership";
+import { askedCalls, noConsentReason, standingYeses } from "./operator_answer";
 import { loadProjectSection, SETTINGS_FILE, SettingsShapeError, settingsSectionValue, settingsWriteSource } from "./project_settings";
 import { writeProjectSettings } from "./project_settings_writer";
 import { OPTIMIZATION_KNOBS } from "./optimizations_config";
@@ -377,26 +378,6 @@ function resultText(content: unknown): string {
     .join("\n");
 }
 
-/**
- * The answer the harness recorded to ONE question of an `AskUserQuestion`
- * tool_result: the record's `toolUseResult.answers[question]`, else the
- * harness sentence `"<question>"="<answer>"` in the result text. Null when the
- * result records no answer to that question.
- * Twin: `answerTo` in templates/hooks/_lib/hooks/pre-tracker-write-gate.ts
- */
-export function askAnswerTo(record: unknown, block: unknown, question: string): string | null {
-  const tur = (record as { toolUseResult?: { answers?: unknown } } | null)?.toolUseResult;
-  if (tur && tur.answers && typeof tur.answers === "object") {
-    const v = (tur.answers as Record<string, unknown>)[question];
-    return typeof v === "string" ? v : null;
-  }
-  const text = resultText((block as { content?: unknown } | null)?.content);
-  const at = text.indexOf(`"${question}"="`);
-  if (at < 0) return null;
-  const m = /^([^"]*)"(?=[.,]\s|[.,]?$)/.exec(text.slice(at + question.length + 4));
-  return m ? m[1]! : null;
-}
-
 function textLines(text: string): string[] {
   return text
     .split("\n")
@@ -407,8 +388,14 @@ function textLines(text: string): string[] {
 interface Approval {
   /** The approving answer record's `uuid`. */
   answer: string;
-  /** Its position in the first-copy list. */
+  /** The transcript line it stands at. */
   at: number;
+}
+
+/** The latest question put about a proposal: the line that asked it, and why it approves nothing (null when it approves). */
+interface LatestAsk {
+  at: number;
+  reason: string | null;
 }
 
 /** Read the session transcript's records (one parsed value per line; null for a line that does not parse). */
@@ -446,20 +433,40 @@ function bashCommand(use: Block | undefined): string | undefined {
 /**
  * Steps 1 and 2 of the gate: every answer, in transcript order, that approves
  * `digest` after a real propose whose result printed `lines` (digest last).
+ * The answers are the shared reader's, over the same transcript `records`.
+ * An answer the operator wrote a note beside approves nothing (STE-983), and
+ * `standingYeses` says which approvals a question without a yes ends;
+ * `latest` receives why the latest question without a yes approves nothing.
  */
 function approvals(
+  records: readonly unknown[],
   copies: FirstCopy[],
   uses: ReadonlyMap<string, Block>,
   lines: readonly string[],
   digest: string,
   verb: "propose" | "propose-revert" = "propose",
+  latest: LatestAsk = { at: -1, reason: null },
 ): Approval[] {
   const useOf = (c: FirstCopy) =>
     c.block.type === "tool_result" && c.block.tool_use_id !== "" ? uses.get(c.block.tool_use_id as string) : undefined;
   const digestLine = `digest=${digest}`;
+  const names = (question: string) => {
+    const own = new Set(textLines(question));
+    return lines.every((l) => own.has(l));
+  };
+  const judged = askedCalls(records).flatMap((call) => {
+    const reasons: string[] = [];
+    const yes = perQuestionConsent(call.questions, APPLY_LABEL, names, (q) => {
+      const why = noConsentReason(call, q, APPLY_LABEL, (answer) => answer === APPLY_LABEL, "run apply again");
+      if (why !== null) reasons.push(why);
+      return why === null ? call.answer(q).answer : null;
+    });
+    return yes === null ? [] : [{ asked: call.asked, at: call.at, uuid: call.uuid, yes, reason: reasons[0] ?? null }];
+  });
+  const standing = standingYeses(judged);
   const out: Approval[] = [];
-  const seen = new Set<number>();
-  copies.forEach((c, p) => {
+  const seen = new Set<string>();
+  copies.forEach((c) => {
     const use = useOf(c);
     if (c.block.is_error === true) return;
     const command = bashCommand(use);
@@ -469,19 +476,13 @@ function approvals(
     // The question is graded against the lines this result printed, never recomputed;
     // apply also checks its recomputed proposal prints the same lines.
     if (printed.length !== lines.length || printed.some((l, i) => l !== lines[i])) return;
-    const names = (question: string) => {
-      const own = new Set(textLines(question));
-      return printed.every((l) => own.has(l));
-    };
-    for (let i = p + 1; i < copies.length; i++) {
-      const a = copies[i]!;
-      const ask = useOf(a);
-      if (ask === undefined || ask.name !== "AskUserQuestion" || a.block.is_error === true || seen.has(i)) continue;
-      const questions = (ask.input as { questions?: unknown } | undefined)?.questions;
-      const verdict = perQuestionConsent(questions, APPLY_LABEL, names, (q) => askAnswerTo(a.record, a.block, q));
-      if (verdict !== true || typeof a.record.uuid !== "string") continue;
-      seen.add(i);
-      out.push({ answer: a.record.uuid, at: i });
+    for (const { at, yes, reason } of judged) {
+      if (!yes && at > c.line && at >= latest.at) Object.assign(latest, { at, reason });
+    }
+    for (const { uuid, at } of standing) {
+      if (at <= c.line || uuid === null || seen.has(uuid)) continue;
+      seen.add(uuid);
+      out.push({ answer: uuid, at });
     }
   });
   return out.sort((x, y) => x.at - y.at);
@@ -498,9 +499,8 @@ function consumed(
   if (receiptAnswers.has(approval.answer)) return true;
   const hex = digest.replace(/^sha256:/, "");
   const consumedLine = `${CONSUMED_PREFIX}${digest}`;
-  for (let i = approval.at + 1; i < copies.length; i++) {
-    const c = copies[i]!;
-    if (c.block.type !== "tool_result") continue;
+  for (const c of copies) {
+    if (c.line <= approval.at || c.block.type !== "tool_result") continue;
     if (textLines(resultText(c.block.content)).includes(consumedLine)) return true;
     const command = bashCommand(uses.get(c.block.tool_use_id as string));
     if (command !== undefined && command.includes("retro_proposal") && command.includes(hex)) return true;
@@ -546,17 +546,20 @@ function consumeApproval(
   if (transcript === null) {
     throw RetroApplyRefusal.of("this session's transcript was not found, so no approval can be verified.", "run apply from the Claude Code session that asked the question.", `${ctx}, session=${session}`);
   }
+  let records: unknown[];
   let copies: FirstCopy[];
   try {
-    copies = firstCopies(readRecords(transcript));
+    records = readRecords(transcript);
+    copies = firstCopies(records);
   } catch (e) {
     throw asRefusal(e, "the session transcript could not be read", reask, ctx);
   }
   const uses = toolUses(copies);
-  const found = approvals(copies, uses, lines, digest, verb);
+  const latest: LatestAsk = { at: -1, reason: `No question repeating every printed line and offering "${APPLY_LABEL}" was asked. Ask with AskUserQuestion, offering "${APPLY_LABEL}".` };
+  const found = approvals(records, copies, uses, lines, digest, verb, latest);
   if (found.length === 0) {
     throw RetroApplyRefusal.of(
-      `the transcript holds no real propose printing digest=${digest} followed by a question repeating every printed line answered "${APPLY_LABEL}".`,
+      `the transcript holds no real propose printing digest=${digest} followed by a question repeating every printed line answered "${APPLY_LABEL}".${latest.reason === null ? "" : ` ${latest.reason}`}`,
       reask,
       `${ctx}, transcript=${transcript}`,
     );

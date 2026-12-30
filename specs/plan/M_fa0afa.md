@@ -12,7 +12,7 @@ codename: Proven Ground
 
 ## M_fa0afa — Hooks trust only a folder the command is sure to reach {#M_fa0afa}
 
-**Goal:** The commit, PR, tracker and fork hooks give an answer they can prove: about the folder, about the run, about git and about their own end. Refusals and reminders name the real reason and reach the one who can act on it.
+**Goal:** The commit, PR, tracker and fork hooks give an answer they can prove: about the folder, about the run, about git and about their own end. Refusals and reminders name the real reason and reach the one who can act on it. An answer counts as the operator's only when the harness recorded it so, and the best-practices checks say what they could not verify.
 
 **Prerequisites:** the release that ships M_24ce48 is on main.
 
@@ -32,6 +32,8 @@ codename: Proven Ground
 - When a blocking hook crashes, commands with `git` or `gh` and tracker writes are refused, with a way out (STE-982).
 - The agent sees the reminders of the commit and PR hooks, and gets a new one when a commit names another ticket than the /tdd calls did (STE-989).
 - Some refusals have a new text (STE-990).
+- An answer to a question counts only when the harness recorded it as given by the operator. A note beside a yes, or the same question asked again without a yes, means that the operator is asked once more (STE-983).
+- A best-practices review record that was damaged by hand is refused by the review commands, and the commit hook prints a reminder. Both name the file (STE-984).
 
 ### FRs
 
@@ -41,8 +43,11 @@ codename: Proven Ground
 | STE-976 | A folder set in a part that may not run is not trusted | linear:`STE-976` |
 | STE-981 | A /tdd run that did not count keeps the lines shut | linear:`STE-981` |
 | STE-982 | Every blocking hook ends with a proven answer | linear:`STE-982` |
+| STE-983 | One reader decides what counts as the operator's answer | linear:`STE-983` |
+| STE-984 | The best-practices checks name what failed and what they could not verify | linear:`STE-984` |
 | STE-986 | A fork that stops at its turn limit is continued before it counts as failed | linear:`STE-986` |
 | STE-987 | Moving a repository works on Linear's renamed server | linear:`STE-987` |
+| STE-988 | The live grader reads the operator's answers by the same rule as the tracker write gate | linear:`STE-988` |
 | STE-989 | A reminder reaches the agent | linear:`STE-989` |
 | STE-990 | A refusal names the real reason | linear:`STE-990` |
 
@@ -72,3 +77,9 @@ codename: Proven Ground
   verify: the whole repoint command passes on renamed answers and refuses with a page missing
 - [ ] Refusals name an unreadable git word, or a combination of receipt-call forms (STE-990)
   verify: the message cases green; exit codes equal over the grid
+- [ ] The tracker write gate and `retro_proposal.ts apply` read answers through `operator_answer.ts`, and a refusal names its reason (STE-983)
+  verify: the shared table of answers gives one verdict for all five questions and retro; both ends of the wait are tested
+- [ ] The best-practices checks report a git failure, lock the record, and refuse a damaged one; the TDD report says `not verified` where it could not tell (STE-984)
+  verify: each point has a test that is red before the change; no assertion is loosened
+- [ ] The live grader stores and reads the answers that the shared reader accepts; it is built after STE-983 (STE-988)
+  verify: the shared table passes through extraction and grading; the committed bundles keep their grades

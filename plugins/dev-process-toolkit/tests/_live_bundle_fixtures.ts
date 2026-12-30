@@ -107,7 +107,18 @@ export interface ToolCall {
   input: Record<string, unknown>;
   result: ToolResult;
   sidechain: boolean;
+  answered?: Answered;
 }
+
+/** The stored answers of an AskUserQuestion call, as the grader's `ToolCall.answered`. */
+export interface Answered {
+  answers: ({ answer: string; note?: true } | null)[];
+  after?: string;
+  nth?: number;
+}
+
+/** One stored answer per question of a call; null for a question without one. */
+export const answeredAs = (...answers: (string | null)[]): Answered => ({ answers: answers.map((answer) => (answer === null ? null : { answer })) });
 
 export interface BundleSession {
   sessionId: string;
@@ -746,8 +757,8 @@ export function buildPassingBundle(tracker: Tracker, opts: BuildOptions = {}): L
     s13.other(
       "AskUserQuestion",
       { questions: [{ question: `Import ${U.key} into ${nameB}?`, header: "Import", options: [{ label: `Import ${U.key}` }, { label: `Skip ${U.key}` }], multiSelect: false }] },
-      `User has answered your questions: "Import ${U.key} into ${nameB}?"="Import ${U.key}". You can now continue with the user's answers in mind.`,
-    );
+      "",
+    ).answered = answeredAs(`Import ${U.key}`);
   }
   const rImport = fx.receipt("B", s13.s, {
     kind: "import",
@@ -1395,7 +1406,21 @@ export function materialize(bundle: LiveBundle, base: string, o: MaterializeOpti
         message: { role: "assistant", content: [{ type: "text", text }, { type: "tool_use", id, name: c.name, input: subDeep(c.input) }] },
       });
       let content: unknown;
-      if (c.name === "Bash") {
+      let data: Record<string, unknown> = {};
+      if (c.name === "AskUserQuestion" && c.answered && !c.result.isError) {
+        // As the harness records it: the answers as data, and a sentence for the model.
+        const questions = (subDeep(c.input) as { questions: { question: string }[] }).questions;
+        const given = questions.flatMap((q, i) => (c.answered!.answers[i] ? [{ q: q.question, a: sub(c.answered!.answers[i]!.answer), note: c.answered!.answers[i]!.note }] : []));
+        data = {
+          toolUseResult: {
+            questions,
+            answers: Object.fromEntries(given.map((g) => [g.q, g.a])),
+            annotations: Object.fromEntries(given.filter((g) => g.note).map((g) => [g.q, { notes: "a note" }])),
+          },
+          permissionDecision: { decision: "accept", source: "user_temporary" },
+        };
+        content = `Your questions have been answered: ${given.map((g) => `"${g.q}"="${g.a}"`).join(", ")}. You can now continue with these answers in mind.`;
+      } else if (c.name === "Bash") {
         const out = sub(c.result.text);
         content = c.result.exitCode === null ? out : c.result.exitCode === 0 ? out : `Exit code ${c.result.exitCode}\n${out}`;
       } else if (c.result.isError || c.result.items === null) {
@@ -1422,6 +1447,7 @@ export function materialize(bundle: LiveBundle, base: string, o: MaterializeOpti
         uuid: u(),
         timestamp: c.at,
         message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error: c.result.isError }] },
+        ...data,
       });
     }
     main.push({ ...base0, type: "assistant", isSidechain: false, uuid: u(), timestamp: s.calls.at(-1)?.at ?? first, message: { role: "assistant", content: [{ type: "text", text }] } });

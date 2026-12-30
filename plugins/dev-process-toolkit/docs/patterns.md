@@ -537,7 +537,7 @@ The per-AC implementer dispatch is the load-bearing isolation: the implementer s
 - Mode D (format violation — no/multiple/wrong-role/missing-field tdd-result): single targeted retry, then halt.
 - Mode not-load-bearing (two different plants of the implementer's defect check left the AC's test GREEN with the behavior broken): no retry, halt at once — the implementer may not edit tests, so a retry cannot change the outcome. The operator fixes the test and resumes with `--resume-at <AC-id>`, which skips Stage RED.
 
-The retry prompt **injects only raw failing-test output** — no orchestrator-side analysis. Anything more leaks information that defeats the test-writer-cannot-see-implementation guarantee.
+The retry prompt **injects only raw failing-test output**, and the AC id for the implementer — no orchestrator-side analysis. Anything more leaks information that defeats the test-writer-cannot-see-implementation guarantee.
 
 **Halt path** via `formatHaltReport` from `tdd_halt_report.ts`: emits failure mode, retry count, last `tdd-result` block (or raw output), and exits non-zero. Halt is a real failure surfacing — it pauses for the operator. Routine cycles (no retries) run end-to-end without operator interaction; this composes cleanly with `/implement`'s "don't pause between phases" pacing memory because the halt is the bounded-cap signal (or a failed defect check), not a routine gate.
 
