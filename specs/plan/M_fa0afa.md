@@ -12,7 +12,7 @@ codename: Proven Ground
 
 ## M_fa0afa — Hooks trust only a folder the command is sure to reach {#M_fa0afa}
 
-**Goal:** A commit or PR command whose folder was set in a part that may never run is refused, with the plain form to use instead.
+**Goal:** The commit, PR, tracker and fork hooks give an answer they can prove: about the folder, about the run, about git and about their own end. Refusals and reminders name the real reason and reach the one who can act on it.
 
 **Prerequisites:** the release that ships M_24ce48 is on main.
 
@@ -20,23 +20,45 @@ codename: Proven Ground
 
 **Ruling (2026-12-29):** decided by the release orchestrator. STE-976 moved here from M_24ce48. A trial of the reader change came to about 200 lines in a parser that several hooks share. The trial was a measurement, not the build.
 
-**Open question:** does `cd X |& cat; git commit` have to be refused like `cd X | cat`? Today's reader treats `|&` as a subshell and keeps the commit in the session's folder. Check real bash and zsh before the build. The leaning is to refuse it.
+**Ruling (2026-12-29):** decided by the release orchestrator. STE-981, STE-982, STE-989 and STE-990 join the milestone. Build order: the exit codes and the launcher (STE-982), then STE-981, the rest of STE-982 with STE-989, STE-976, STE-990. A folder the hooks can't read keeps its reminder.
 
-**Migration:** none; no setting and no file changes. One behaviour changes for consumers:
+**Settled:** `cd X |& cat; git commit` is refused like `cd X | cat`. In zsh the last part of such a pipe moves the shell, in bash it doesn't.
+
+**Migration:** none; no setting and no file changes. These behaviours change for consumers:
 
 - A commit or PR command whose folder was set in a part that may not run is refused, with the plain form to use instead (STE-976). Two honest forms are refused too; AC-STE-976.8 pins them.
+- A /tdd receipt call whose target the hook can't read counts as one for this checkout (STE-981).
+- When a blocking hook crashes, commands with `git` or `gh` and tracker writes are refused, with a way out (STE-982).
+- The agent sees the reminders of the commit and PR hooks, and gets a new one when a commit names another ticket than the /tdd calls did (STE-989).
+- Some refusals have a new text (STE-990).
 
 ### FRs
 
 | FR | Title | Tracker |
 |----|-------|---------|
 | STE-976 | A folder set in a part that may not run is not trusted | linear:`STE-976` |
+| STE-981 | A /tdd run that did not count keeps the lines shut | linear:`STE-981` |
+| STE-982 | Every blocking hook ends with a proven answer | linear:`STE-982` |
+| STE-989 | A reminder reaches the agent | linear:`STE-989` |
+| STE-990 | A refusal names the real reason | linear:`STE-990` |
 
 ### Tasks
 
+- [ ] One function ends every blocking hook and prints its reminders as one JSON object, and the shared launcher accepts only a proven end (STE-982, STE-989)
+  verify: the table of hook ends green for all five launchers; the existing exit-code assertions unchanged
+- [ ] The tracker gate carries `onFailure`, and the docs state the launcher's limits (STE-982)
+  verify: the hooks.json shape test and the docs tests green
+- [ ] The session scan places every /tdd receipt and outcome call, and one answer opens the lines and the merge door (STE-981)
+  verify: the table over the shipped /tdd hook green
+- [ ] The remote is compared by its git common directory, the staged tree is read from a copy of the index, and the change list is judged before contents (STE-982)
+  verify: the git rows green; equal numbers of git calls for 1 and 500 staged files
+- [ ] The reminder for a commit that names another ticket than the /tdd calls (STE-989)
+  verify: the footer cases green; the live check is recorded in the FR
 - [ ] The shell reader marks a folder or variable set in a part that may not be reached (STE-976)
   verify: the reader rows green; no old field changes over the existing reader corpus
 - [ ] The three hooks refuse a marked command and show the plain form, and `docs/hooks-reference.md` lists the refused and the placed forms (STE-976)
   verify: the two-checkout cases green, and red before the fix; the placed forms unchanged
 - [ ] Recount the refusals over recent real commit commands with the finished reader (STE-976)
   verify: the two numbers are reported before the merge
+- [ ] Refusals name an unreadable git word, or a combination of receipt-call forms (STE-990)
+  verify: the message cases green; exit codes equal over the grid
