@@ -131,7 +131,14 @@ const commit = (fr?: string): string => `git commit -m "test: stronger"${fr ? ` 
 
 // --------------------------------------------------------------- outcomes
 
-type Outcome = "silent" | "line reminder" | "merge reminder" | "refused" | "refused, three parts";
+type Outcome = "silent" | "ticket reminder" | "line reminder" | "merge reminder" | "refused" | "refused, three parts";
+
+/** STE-981: a refusal that names a /tdd run with the checkout root written out, and the red-before line. */
+function expectBothWaysOn(r: Run, repo: string): void {
+  expect(r.stderr, show(r)).toMatch(/Remedy: [^\n]*run \/dev-process-toolkit:tdd/);
+  expect(r.stderr, show(r)).toContain(`write the checkout root out: ${repo}.`);
+  expect(r.stderr, show(r)).toContain(`dpt-red-before-proof: repo=${repo} `);
+}
 
 function expectOutcome(r: Run, outcome: Outcome, repo: string): void {
   const reminders = r.stderr.split("Reminder:").length - 1;
@@ -140,6 +147,10 @@ function expectOutcome(r: Run, outcome: Outcome, repo: string): void {
   switch (outcome) {
     case "silent":
       expect({ ...got, stderr: r.stderr }, show(r)).toEqual({ exit: 0, reminders: 0, refusals: 0, stderr: "" });
+      return;
+    case "ticket reminder": // STE-989
+      expect(got, show(r)).toEqual({ exit: 1, reminders: 1, refusals: 0 });
+      expect(r.stderr, show(r)).toContain("names STE-2, but the /tdd calls of this session named STE-1");
       return;
     case "line reminder":
       expect(got, show(r)).toEqual({ exit: 1, reminders: 1, refusals: 0 });
@@ -185,7 +196,7 @@ const elsewhere = (): unknown[] => ran("tdd", codeRepo(), "STE-1");
 
 const ROWS: Row[] = [
   { n: 1, name: "this checkout, same FR, no line", session: (r) => ran("tdd", r, "STE-1"), fr: "STE-1", line: "none", want: "silent" },
-  { n: 2, name: "this checkout, other FR, no line", session: (r) => ran("tdd", r, "STE-1"), fr: "STE-2", line: "none", want: "silent" },
+  { n: 2, name: "this checkout, other FR, no line", session: (r) => ran("tdd", r, "STE-1"), fr: "STE-2", line: "none", want: "ticket reminder" },
   { n: 3, name: "this checkout, no FR, no line", session: (r) => ran("tdd", r, "STE-1"), line: "none", want: "silent" },
   { n: 4, name: "this checkout, valid line", session: (r) => ran("tdd", r, "STE-1"), line: "valid", want: "silent" },
   { n: 5, name: "other checkout only, valid line", session: elsewhere, line: "valid", want: "line reminder" },
@@ -673,7 +684,10 @@ describe("AC-STE-975.4, .5 — only \"no run for this checkout\" opens the lines
       if (c.says) expect(r.stderr, show(r)).toMatch(c.says);
       // The refusal must not offer a line that this hook does not read here.
       expect(r.stderr, show(r)).not.toContain("dpt-mutation-proof:");
-      expect(r.stderr, show(r)).not.toContain("pre-change bytes");
+      expect(r.stderr, show(r)).not.toContain("dpt-wiring-change:");
+      expect(r.stderr, show(r)).not.toContain("dpt-test-retired:");
+      // STE-981: the red-before line is read here, so the refusal names it.
+      expect(r.stderr, show(r)).toContain(`dpt-red-before-proof: repo=${repo} `);
     });
 
     test(`${c.name}: the merge door stays shut`, async () => {
@@ -708,21 +722,25 @@ describe("AC-STE-975.4, .5 — only \"no run for this checkout\" opens the lines
       });
     }
 
-    test(`${session}: a variable target whose receipt was for another checkout: the retry passes with the line`, async () => {
+    test(`${session}: a variable target whose receipt was for another checkout: the retry is refused and names both ways on`, async () => {
       const repo = here();
       const foreign = codeRepo();
       const { call, result } = receiptRun("tdd", foreign);
       const records = [...earlier(), ...skillCall("tdd"), mutation(repo), retarget(call, foreign, '"$TARGET"')];
       expectOutcome(await runHook(TDD_HOOK, repo, writeTranscript(records), commit()), "refused", repo);
-      expectOutcome(await runHook(TDD_HOOK, repo, writeTranscript([...records, result]), commit()), "line reminder", repo);
+      const r = await runHook(TDD_HOOK, repo, writeTranscript([...records, result]), commit());
+      expectOutcome(r, "refused", repo);
+      expectBothWaysOn(r, repo);
     });
 
-    test(`${session}: a variable target whose receipt for another checkout lands during the wait: the line is graded`, async () => {
+    test(`${session}: a variable target whose receipt for another checkout lands during the wait: the commit is refused and names both ways on`, async () => {
       const repo = here();
       const foreign = codeRepo();
       const { call, result } = receiptRun("tdd", foreign);
       const records = [...earlier(), ...skillCall("tdd"), mutation(repo), retarget(call, foreign, '"$TARGET"')];
-      expectOutcome(await runLate(repo, records, result), "line reminder", repo);
+      const r = await runLate(repo, records, result);
+      expectOutcome(r, "refused", repo);
+      expectBothWaysOn(r, repo);
     });
 
     // Nobody is stuck: three ways out of a run here that never finished or failed.
@@ -775,17 +793,19 @@ describe("AC-STE-975.4, .5 — only \"no run for this checkout\" opens the lines
     const transcript = writeTranscript(failedRun(foreign));
     const open = (t: EvidenceTarget): boolean => answerDoorOne("dev-process-toolkit:tdd", { transcript_path: transcript }, t, []).linesOpen;
     expect(open(target)).toBe(true);
-    expect(open({ ...target, placeRun: undefined })).toBe(false);
+    expect(open({ ...target, placeRun: undefined, placeCalls: undefined })).toBe(false);
   });
 
-  test("a run for `.` is placed by the directory it ran in", async () => {
+  test("a run for `.` counts as this checkout, whichever directory it ran in", async () => {
     const [repo, foreign] = [here(), codeRepo()];
     const at = (cwd: string): unknown[] => {
       const [skill, answer, call, result] = failedRun(cwd, ".");
       return [...elsewhere(), skill, answer, { ...(call as object), cwd }, result, mutation(repo)];
     };
     expectOutcome(await runHook(TDD_HOOK, repo, writeTranscript(at(repo)), commit()), "refused", repo);
-    expectOutcome(await runHook(TDD_HOOK, repo, writeTranscript(at(foreign)), commit()), "line reminder", repo);
+    const r = await runHook(TDD_HOOK, repo, writeTranscript(at(foreign)), commit());
+    expectOutcome(r, "refused", repo);
+    expectBothWaysOn(r, repo);
   });
 
   test("CONTROL a gate-check run here that failed or is pending is no /tdd run", async () => {

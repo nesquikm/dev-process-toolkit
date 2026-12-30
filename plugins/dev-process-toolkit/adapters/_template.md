@@ -16,7 +16,8 @@ capabilities:
 # Opt-in: set true if your tracker has a native "release milestone" or
 # "project milestone" field that migration should populate from the FR's
 # `milestone: M<N>` frontmatter. See adapters/linear.md for the shipped
-# reference implementation (Linear Project Milestone → save_issue).
+# reference implementation (Linear Project Milestone → save_issue; on the
+# renamed Linear server, CreateIssue / UpdateIssue).
 project_milestone: false
 ticket_description_template: |
   {fr_body}
@@ -94,7 +95,7 @@ type AcceptanceCriterion = { id: string; text: string; completed: boolean };
 type AcList = AcceptanceCriterion[];
 ```
 
-**MCP tool:** *(replace with your tracker's tool, e.g., `mcp__linear__get_issue`)*
+**MCP tool:** *(replace with your tracker's tool, e.g., `mcp__linear__get_issue`, or `RetrieveEntities` on Linear's renamed server)*
 
 **Parser:** extract AC lines per `ac_storage_convention`; discard description
 preamble, comments, history, and attachments (FR-35). Normalize output via

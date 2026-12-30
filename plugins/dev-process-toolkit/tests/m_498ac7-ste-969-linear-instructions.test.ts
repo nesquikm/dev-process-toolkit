@@ -102,18 +102,10 @@ describe("AC-STE-969.5 — no line sends a session to an older tool alone", () =
     ...readdirSync(join(REAL_PLUGIN_ROOT, "skills")).map((d) => `skills/${d}/SKILL.md`),
     "docs/resolver-entry.md", "docs/implement-tracker-mode.md", "docs/spec-write-tracker-mode.md", "docs/setup-reference.md", "docs/setup-tracker-mode.md",
   ];
-  const WARNING = "On Linear's renamed server this command cannot read the project and status lists yet. Do not rebuild them by hand; stop and tell the operator.";
   for (const file of files) {
     test(file, () => {
-      let text = page(file);
-      if (file === "docs/setup-reference.md") {
-        const from = text.indexOf("### Repoint preconditions");
-        const to = text.indexOf("\n## ", from);
-        expect(from).toBeGreaterThan(0);
-        expect(text.slice(from, to).split("\n")).toContain(WARNING);
-        text = text.slice(0, from) + text.slice(to);
-      }
-      expect(bad(text)).toEqual([]);
+      // Amended by AC-STE-987.10 (M_fa0afa): § Repoint preconditions names the tools of both servers now, so it is graded like every other line.
+      expect(bad(page(file))).toEqual([]);
     });
   }
   test("CONTROL — a line with an older name alone is found; one that names both, or speaks of Jira alone, is not", () => {

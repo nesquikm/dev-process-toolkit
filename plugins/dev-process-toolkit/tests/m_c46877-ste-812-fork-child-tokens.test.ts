@@ -96,9 +96,10 @@ const STARTS: RunStartRow[] = [start(TDD, "STE-901", at(10, 0)), start(IMPL, "ST
 // What STE-811 writes for the fixture's parent transcript under STARTS, spelled out
 // literally: the three orchestrator lines (usage ×1, ×2, ×3) claimed by STE-901 and the
 // main-loop line (×4) unattributed. The two Skill-result user lines carry no usage.
+// Amended by AC-STE-970.1 (M_fa0afa): each row carries the mark `by_branch`.
 const PARENT_ROWS_STARTS = [
-  { schema: "token-ledger/v1", ts: at(10, 1), session_id: SID, git_branch: BRANCH, skill: TDD, model: OPUS, input_tokens: 60, output_tokens: 6, cache_read_input_tokens: 600, cache_creation_input_tokens: 6000, message_count: 3, claimed_by: "STE-901", claim_source: "run" },
-  { schema: "token-ledger/v1", ts: at(10, 20), session_id: SID, git_branch: BRANCH, skill: MAIN, model: OPUS, input_tokens: 40, output_tokens: 4, cache_read_input_tokens: 400, cache_creation_input_tokens: 4000, message_count: 1 },
+  { schema: "token-ledger/v1", ts: at(10, 1), session_id: SID, git_branch: BRANCH, skill: TDD, model: OPUS, input_tokens: 60, output_tokens: 6, cache_read_input_tokens: 600, cache_creation_input_tokens: 6000, message_count: 3, by_branch: true, claimed_by: "STE-901", claim_source: "run" },
+  { schema: "token-ledger/v1", ts: at(10, 20), session_id: SID, git_branch: BRANCH, skill: MAIN, model: OPUS, input_tokens: 40, output_tokens: 4, cache_read_input_tokens: 400, cache_creation_input_tokens: 4000, message_count: 1, by_branch: true },
 ];
 const PARENT_BYTES = PARENT_ROWS_STARTS.map((r) => JSON.stringify(r)).join("\n") + "\n";
 

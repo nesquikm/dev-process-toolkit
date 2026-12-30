@@ -522,6 +522,12 @@ function verdict(r: { notes: string[]; violations: unknown[] }): string {
   return r.notes.length > 0 ? "GATE PASSED WITH NOTES" : "GATE PASSED";
 }
 
+/** The hook entry without `onFailure: "block"`, for the pre-tracker-write-gate entry only. */
+function withoutTrackerOnFailure<T extends { command?: string }>(h: T): T {
+  const { onFailure, ...rest } = h as T & { onFailure?: unknown };
+  return onFailure === "block" && (h.command ?? "").endsWith("/pre-tracker-write-gate.sh") ? (rest as unknown as T) : h;
+}
+
 /**
  * Amended by AC-STE-810.4 (M_c46877): hooks.json with the `run-start-snapshot`
  * entries (PreToolUse `Skill`, UserPromptSubmit) removed, and any group that
@@ -544,6 +550,8 @@ function withoutRunStart(raw: string): unknown {
     json.hooks[ev] = groups
       // Amended by AC-STE-916.2 (M_c11bba): the pre-fork-git-guard entry is taken out too.
       .map((g) => ({ ...g, hooks: g.hooks.filter((h) => !(h.command ?? "").endsWith("/run-start-snapshot.sh") && !(h.command ?? "").endsWith("/pre-fork-git-guard.sh")) }))
+      // Amended by AC-STE-982.4 (M_fa0afa): `onFailure: "block"` is taken out of the pre-tracker-write-gate entry, and of no other.
+      .map((g) => ({ ...g, hooks: g.hooks.map(withoutTrackerOnFailure) }))
       .filter((g) => g.hooks.length > 0);
   }
   return json;
@@ -610,4 +618,20 @@ describe("AC-STE-716.21 the teammate row", () => {
       expect(fr).toContain("GATE PASSED WITH NOTES");
     });
   }
+});
+
+// AC-STE-982.4 — the amendment is as narrow as the field: any other `onFailure` still shows.
+describe("AC-STE-982.4 the onFailure amendment of withoutRunStart", () => {
+  const entry = (name: string, onFailure?: string) =>
+    JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: `x/${name}.sh`, ...(onFailure ? { onFailure } : {}) }] }] } });
+  const same = (name: string, onFailure: string): boolean =>
+    JSON.stringify(withoutRunStart(entry(name, onFailure))) === JSON.stringify(withoutRunStart(entry(name)));
+
+  test("block on the tracker gate is taken out; another value or another entry is not", () => {
+    expect({
+      tracker: same("pre-tracker-write-gate", "block"),
+      otherValue: same("pre-tracker-write-gate", "allow"),
+      otherEntry: same("pre-commit-gate-check", "block"),
+    }).toEqual({ tracker: true, otherValue: false, otherEntry: false });
+  });
 });

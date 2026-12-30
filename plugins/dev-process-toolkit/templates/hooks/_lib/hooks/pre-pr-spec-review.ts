@@ -23,6 +23,7 @@
 
 import {
   emitNFR10,
+  endHook,
   findSkillToolUse,
   harnessAbsent,
   oneLine,
@@ -45,6 +46,7 @@ import {
   isRemoteHeadEqualToHead,
 } from "../../../../adapters/_shared/src/archive_only_change.ts";
 import { anotherSessionHoldsReceipt, relayPermits } from "../../../../adapters/_shared/src/pr_relay.ts";
+import { unreachedRefusal } from "../../../../adapters/_shared/src/unreached_folder.ts";
 
 // The Skill this gate demands and the gate's own registered name are spelled
 // out at every use, as both commit gates spell theirs. `tests/_blocking_gates.ts`
@@ -62,7 +64,7 @@ function remind(sentence: string, remedy: string): never {
     "dev-process-toolkit:spec-review",
     "pre-pr-spec-review",
   );
-  process.exit(1);
+  endHook(1);
 }
 
 const RELAY_REMEDY =
@@ -78,14 +80,21 @@ const payload = parseHookPayload(stdin);
 // other verdict: empty or unparseable stdin, or a `transcript_path` naming a
 // file that is not there.
 if (!payload || harnessAbsent(payload)) {
-  process.exit(0);
+  endHook(0);
 }
 // The shared gh grammar, not a regex: `pr create` and `pr new` in every shape
 // the shell can carry them, and nothing that merely reads a request or asks for
 // help.
 const target = resolvePrTargetFromPayload(payload);
 if (!target.isPr) {
-  process.exit(0);
+  endHook(0);
+}
+// A folder chosen by a part that may not be reached is refused before any pass
+// or evidence is read.
+if (target.unreached !== undefined) {
+  const { what, remedy } = unreachedRefusal(target.unreached);
+  emitNFR10("Refusing", what, remedy, "dev-process-toolkit:spec-review", "pre-pr-spec-review");
+  process.exit(2);
 }
 // AC-STE-615.3 — a KNOWN-FOREIGN target is refused EVEN WITH THE EVIDENCE. A
 // spec-review run here reviewed this checkout; the request lands in another
@@ -125,7 +134,7 @@ if (archiveOnly &&
   // branch must hold exactly the checked-out commit. Asked last: it is the one
   // network call, paid only by a branch that is otherwise archive-only.
   isRemoteHeadEqualToHead(target.repoRoots[0]!)) {
-  process.exit(0);
+  endHook(0);
 }
 // STE-733 AC.3 — the relay, asked only when this session holds no spec-review
 // evidence of its own, and only for a request placed in exactly one checkout
@@ -135,7 +144,7 @@ if (
   !target.unplaced && !target.headNamed && target.repoRoots.length === 1 &&
   relayPermits(target.repoRoots[0]!, payload.session_id, payload.transcript_path)
 ) {
-  process.exit(0);
+  endHook(0);
 }
 // STE-614 AC.9 — WHERE this request is opened from, described for the one rule
 // to grade. Which roots that becomes, and which count as vouching peers, is
@@ -160,7 +169,7 @@ if (!found) {
   const local = archiveOnly ? branchTrackingLocal(target.repoRoots[0]!) : null;
   if (local !== null) {
     process.stderr.write(
-      `Note: ${oneLine(local)} tracks a local branch, so the hook cannot tell what is pushed. ` +
+      `Note: ${oneLine(local)} tracks a local branch, or a remote that is this same repository, so the hook cannot tell what is pushed. ` +
         `Run git push -u <remote> ${oneLine(local)}, naming the real remote, then try again.\n`,
     );
   }
@@ -181,4 +190,4 @@ if (target.unplaced) {
       "/dev-process-toolkit:spec-review for that checkout if the gate has not seen it.",
   );
 }
-process.exit(0);
+endHook(0);

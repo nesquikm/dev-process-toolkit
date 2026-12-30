@@ -217,7 +217,7 @@ Side-by-side per-adapter behaviour:
 
 | Adapter | `project_milestone` | FR `milestone:` → tracker field | Missing-milestone handling |
 |---------|---------------------|---------------------------------|----------------------------|
-| Linear  | `true`              | `save_issue.milestone` — matched by name starting with `M<N>` (case-sensitive, exact-prefix) on the configured project. | Prompt once per missing `M<N>`: `[1] Create it / [2] Skip milestone binding for these N FRs / [3] Cancel migration`. |
+| Linear  | `true`              | `save_issue.milestone` (on Linear's renamed server, the `milestone` field of `CreateIssue` / `UpdateIssue`) — matched by name starting with `M<N>` (case-sensitive, exact-prefix) on the configured project. | Prompt once per missing `M<N>`: `[1] Create it / [2] Skip milestone binding for these N FRs / [3] Cancel migration`. |
 | Jira    | `true`              | Epic-first: `adapters/jira.md` declares `milestone_binding: epic`, so the milestone is the parent **Epic** and the ticket binds to it via its `parent` key. It reaches the legacy binding by TWO routes — always for a grandfathered numeric `M<N>` token, whose reader looks there, and for an Epic-keyed one where the Epic-availability probe reports the project cannot hold an Epic — the `milestone-<M-token>` label (e.g. `milestone-M86`), attached via `editJiraIssue` read-merge-write (fetch the issue's current `labels`, union in the milestone label, write the merged set back) so no existing label is clobbered. | Epic path: **binding never creates.** An Epic-keyed milestone names an Epic that must already exist — the token was derived from that Epic's key — so a miss refuses and names the key it looked for. Minting is a separate, named step (`mintMilestoneEpic`), and it runs the arrow this row once disclaimed: create the Epic with the human title, read the allocated key back, derive `M_<KEY>` from it. There is no flow in which an Epic is named from a milestone token that already exists locally; an Epic so named could never be found, because the token encodes a DIFFERENT key. A grandfathered numeric `M<N>` milestone never reaches this path at all — it routes to the label surface. Legacy label path: N/A (create-on-write) — the label is created implicitly the first time it is attached; no pre-existing tracker milestone object is required. |
 | Custom (`_template`) | `false` (default) | Opt in by flipping to `true`; use the Linear section below as the reference implementation. | Implementer's choice — follow the Linear 3-way prompt shape if adding support. |
 
@@ -252,7 +252,8 @@ these bounds should document the slow path here so users aren't surprised.
 
 ## Silent no-op trap (cross-adapter)
 
-Some tracker MCP tools — notably Linear's `mcp__linear__save_issue` —
+Some tracker MCP tools — notably Linear's `mcp__linear__save_issue` (on the renamed
+server, `CreateIssue` and `UpdateIssue`) —
 accept unknown parameter names without raising a validation error and
 return a successful-looking payload even when nothing mutated. If an
 adapter driver passes the wrong key (`status` instead of `state`,

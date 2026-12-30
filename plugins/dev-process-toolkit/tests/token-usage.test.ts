@@ -511,8 +511,32 @@ describe("AC-STE-344.3(b) — no-attributionSkill lines land in the (main-loop) 
 });
 
 describe("AC-STE-344.3(c) — degradation: no attributionSkill anywhere → single (main-loop) bucket, no data dropped", () => {
-  test("older-Claude-Code fixture parses to exactly one (main-loop) row carrying ALL tokens", () => {
+  test("the same fixture parses to one main-loop row per branch, and the rows together carry all tokens", () => {
     const rows = parseTranscriptTokenUsage(NO_ATTRIBUTION_FIXTURE);
+    expect(rows.map((r) => r.git_branch).sort()).toEqual([
+      "feat/m97-milestone-label-enforcement",
+      "main",
+    ]);
+    for (const row of rows) {
+      expect(row.skill).toBe(MAIN_LOOP);
+      expect(row.model).toBe("claude-fable-5");
+    }
+    for (const field of TOKEN_FIELDS) {
+      expect(rows.reduce((sum, r) => sum + r[field], 0)).toBe(
+        PARENT[field] + CHILDREN[field] + MAIN[field],
+      );
+    }
+    expect(rows.reduce((sum, r) => sum + r.message_count, 0)).toBe(
+      PARENT.message_count + CHILDREN.message_count + MAIN.message_count,
+    );
+  });
+
+  test("older-Claude-Code fixture parses to exactly one (main-loop) row carrying ALL tokens", () => {
+    const oneBranch = readFileSync(NO_ATTRIBUTION_FIXTURE, "utf-8")
+      .split("\n")
+      .filter((l) => l.trim() !== "")
+      .map((l) => JSON.stringify({ ...JSON.parse(l), gitBranch: "main" }));
+    const rows = parseTranscriptTokenUsage(writeTranscript(oneBranch));
     expect(rows.length).toBe(1);
     const only = rows[0]!;
     expect(only.skill).toBe(MAIN_LOOP);

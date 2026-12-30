@@ -35,6 +35,12 @@ export interface HaltReport {
    */
   testsProvided?: string[];
   /**
+   * STE-986 AC.10 — the files that are new or changed since Stage RED started.
+   * Rendered only for a test-writer halt without a result block, outside the
+   * audit round.
+   */
+  leftFiles?: string[];
+  /**
    * STE-296 AC.7 — unresolved missing ACs from the second audit. Set when
    * `mode === "spec-gap"`. Each entry is rendered in the report body so
    * the operator can see which ACs the spec-reviewer flagged as still
@@ -57,13 +63,18 @@ const MODE_DESCRIPTIONS: Record<FailureMode, string> = {
     "Stage RED — every provided test passed, so no test fails for the code to make pass",
 };
 
+/** The command that runs the FR again, through the skill that started the run. */
+function runCommand(report: HaltReport): string {
+  return `/dev-process-toolkit:${report.entry ?? "tdd"} ${report.fr ?? "<FR-id>"}`;
+}
+
 /**
  * The resume command for a halt: the skill that started the run, the FR, and
  * the point to resume at — an AC, `refactor` or `audit`. Placeholders stand in
  * for what the report lacks.
  */
 function resumeCommand(report: HaltReport, at: string = report.ac ?? "<AC-id>"): string {
-  return `/dev-process-toolkit:${report.entry ?? "tdd"} ${report.fr ?? "<FR-id>"} --resume-at ${at}${providedFlag(report)}`;
+  return `${runCommand(report)} --resume-at ${at}${providedFlag(report)}`;
 }
 
 /** A path as one shell word: bare when it is plain, single-quoted otherwise. */
@@ -115,6 +126,21 @@ function resumeSentence(report: HaltReport): string {
     return `The ACs before this one are GREEN: fix what stopped the implementer, then resume at its AC with ${resumeCommand(report)}.`;
   }
   return "";
+}
+
+/**
+ * The remedy for a halt whose report lists left files (STE-986): run them as
+ * provided tests, but only after checking them. The check and the command are
+ * one string, so the command never appears without the check.
+ */
+function leftFilesRemedy(report: HaltReport, files: string[]): string {
+  const run = runCommand(report);
+  return (
+    "Remedy: check first that every criterion has a test and that the files are the writer's. " +
+    "Leave every file that isn't a test out of the command. " +
+    `Then run \`${run}${providedFlag({ ...report, testsProvided: files })}\`. ` +
+    `If a test is missing, do a plain re-run instead: \`${run}\`.`
+  );
 }
 
 /**
@@ -183,14 +209,30 @@ export function formatHaltReport(report: HaltReport): string {
     }
   }
   lines.push("");
-  if (report.lastBlock && report.lastBlock.trim().length > 0) {
+  const block = report.lastBlock?.trim() ? report.lastBlock : undefined;
+  if (block) {
     lines.push("Last tdd-result block:");
-    lines.push(report.lastBlock.trimEnd());
+    lines.push(block.trimEnd());
   } else {
     lines.push("Last raw output (no parseable tdd-result block emitted):");
     lines.push((report.rawOutput ?? "").trimEnd());
   }
   lines.push("");
+  const listedFiles =
+    report.role === "test-writer" && !report.auditRound && !block
+      ? report.leftFiles ?? []
+      : [];
+  if (listedFiles.length > 0) {
+    lines.push(
+      "Files that are new or changed since Stage RED started. " +
+        "They are known by comparing `git status` with the record taken before the first test writer. " +
+        "Files that were already changed before are not listed.",
+    );
+    for (const file of listedFiles) {
+      lines.push(`  - ${file}`);
+    }
+    lines.push("");
+  }
   if (report.mode === "not-load-bearing") {
     // The test-writer is not user-invocable, so the one remedy the operator can
     // act on is a hand fix to the test. A plain re-run of the FR restarts at
@@ -236,9 +278,11 @@ export function formatHaltReport(report: HaltReport): string {
       ? falseRed
       : resume
       ? `Remedy: inspect the report above. ${resume}`
+      : listedFiles.length > 0
+      ? leftFilesRemedy(report, listedFiles)
       : "Remedy: inspect the report above and resume manually. " +
           `Re-run /dev-process-toolkit:${report.entry ?? "tdd"} against the FR ` +
-          `(\`/dev-process-toolkit:${report.entry ?? "tdd"} ${report.fr ?? "<FR-id>"}${providedFlag(report)}\`) after fixing the ` +
+          `(\`${runCommand(report)}${providedFlag(report)}\`) after fixing the ` +
           "identified failure mode (test-writer false-RED, implementer GREEN " +
           "miss, refactorer regression, format drift, subagent maxTurns, or " +
           "spec-review reporting unimplemented acceptance criteria).",

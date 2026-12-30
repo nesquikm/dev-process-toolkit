@@ -20,7 +20,7 @@ import { join } from "node:path";
 // Amended by AC-STE-788.1 (M_870603): line 102's step-11 gate-check line is undone by undoSte788.
 // Amended by AC-STE-878.5 (M_43bc84): line 125's lens-read bullet is undone by undoSte878.
 // Amended by AC-STE-884.4 / AC-STE-884.5 (M_6802bc): lines 270 and 282's matrix wording is undone by undoSte884 first.
-import { ADMITTED_INDEXES, LENS_READ_INDEX, LENS_READ_OLD, STEP_11_INDEX, STEP_11_OLD, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, undoSte920, undoSte957, STE_969_IMPLEMENT_EDITS, undoSte969, undoSte978, STE_978_LENS_LINES, undoSte921, STE_884_PROCEDURE_INDEX, STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD, STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD } from "./_m_5f3c43_ste738_implement_admissions";
+import { ADMITTED_INDEXES, LENS_READ_INDEX, LENS_READ_OLD, STEP_11_INDEX, STEP_11_OLD, undoAdmissions, undoSte788, undoSte745, undoSte835, undoSte878, undoSte884, undoSte900, undoSte920, undoSte957, STE_969_IMPLEMENT_EDITS, undoSte969, STE_970_EDITS, TOKEN_STATS_INDEX, undoSte970, undoSte978, STE_978_LENS_LINES, undoSte921, STE_884_PROCEDURE_INDEX, STE_884_PROCEDURE_NEW, STE_884_PROCEDURE_OLD, STE_884_HYGIENE_NEW, STE_884_HYGIENE_OLD } from "./_m_5f3c43_ste738_implement_admissions";
 import { undoSte929 } from "./_m_29ab3f_ste929_clause"; // Amended by AC-STE-929.3 (M_29ab3f)
 
 // Amended by AC-STE-774.4 (M_4daa6e): line 213 (index 212), Phase 3 step i, carries one exact append — the
@@ -70,7 +70,10 @@ describe("AC-STE-738.4 — /implement SKILL.md is main's bytes", () => {
     // Amended by AC-STE-929.3 (M_29ab3f): the STE-929 clause sentence (line 282) is undone before everything.
     // Amended by AC-STE-969.11 (M_498ac7): lines 51 and 345's renamed Linear tool names are undone before everything.
     // Amended by AC-STE-978.13 (M_be0bd0): the lens section's five lines are undone before everything.
-    const s978 = undoSte978(undoSte929(body).split("\n"));
+    // RULING (STE-970, M_fa0afa): the release orchestrator's, 2026-12-29. Line 268's Token Stats wording is undone before everything.
+    const s970 = undoSte970(undoSte929(body).split("\n"));
+    if ("error" in s970) return `REFUSED: ${s970.error}`;
+    const s978 = undoSte978(s970.lines);
     if ("error" in s978) return `REFUSED: ${s978.error}`;
     const s969 = undoSte969(s978.lines);
     if ("error" in s969) return `REFUSED: ${s969.error}`;
@@ -130,6 +133,30 @@ describe("AC-STE-738.4 — /implement SKILL.md is main's bytes", () => {
         edited[n] = `x${edited[n]}`;
         expect({ n, same: undone(edited.join("\n")) === then }).toEqual({ n, same: false });
       }
+    }
+  });
+
+  // RULING (STE-970, M_fa0afa): the release orchestrator's, 2026-12-29. Kills: the line-268 admission widened to any wording, or not required exactly once.
+  test("AC-STE-970.14 control: the Token Stats line with an edit undone, doubled or reworded, or with a changed neighbour, is rejected", () => {
+    const lines = readFileSync(join(PLUGIN, SKILL_REL), "utf8").split("\n");
+    const then = atMain(SKILL_REL);
+    expect(undone(lines.join("\n"))).toBe(then);
+    const line = lines[TOKEN_STATS_INDEX]!;
+    const variants: [string, number, string][] = [
+      ...STE_970_EDITS.flatMap(([before, after], i): [string, number, string][] => [
+        [`edit ${i + 1} undone`, TOKEN_STATS_INDEX, line.replace(after, () => before)],
+        [`edit ${i + 1} doubled`, TOKEN_STATS_INDEX, `${line} ${after}`],
+      ]),
+      ["reworded", TOKEN_STATS_INDEX, line.replace("never moves", "seldom moves")],
+      ["other words on the line", TOKEN_STATS_INDEX, `${line}x`],
+      ["line above", TOKEN_STATS_INDEX - 1, `${lines[TOKEN_STATS_INDEX - 1]}x`],
+      ["line below", TOKEN_STATS_INDEX + 1, `${lines[TOKEN_STATS_INDEX + 1]}x`],
+    ];
+    for (const [name, i, text] of variants) {
+      expect(text).not.toBe(lines[i]);
+      const edited = [...lines];
+      edited[i] = text;
+      expect({ name, same: undone(edited.join("\n")) === then }).toEqual({ name, same: false });
     }
   });
 

@@ -4,7 +4,7 @@
 //
 // Usage:
 //   bun tdd_documents.ts prompt [--file <path>]... [--root <dir>]
-//   bun tdd_documents.ts report [--file <path>]... [--root <dir>] [--transcript <path>]
+//   bun tdd_documents.ts report [--root <dir>] [--transcript <path>]
 
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -307,6 +307,23 @@ function namesDocument(prompt: string, documents: BestPracticesEntry[]): boolean
   });
 }
 
+const MAX_ALTERNATIVES = 100;
+
+/** A pattern with each `{a,b}` written out; null when that gives more than `MAX_ALTERNATIVES`. */
+function alternatives(pattern: string): string[] | null {
+  let written = [pattern];
+  while (written.length <= MAX_ALTERNATIVES) {
+    // Every entry has the same groups, so the first one shows whether any is left.
+    if (!/\{[^{}]*\}/.test(written[0]!)) return written;
+    written = written.flatMap((one) => {
+      const braces = /\{([^{}]*)\}/.exec(one);
+      if (braces === null) return [one];
+      return braces[1]!.split(",").map((part) => `${one.slice(0, braces.index)}${part}${one.slice(braces.index + braces[0].length)}`);
+    });
+  }
+  return null;
+}
+
 /**
  * How a fork's calls opened one document. Opened only on clear evidence, "none"
  * only when nothing names the document, "unverified" for everything between.
@@ -329,6 +346,14 @@ function opening(calls: ToolCall[], root: string, path: string): Opening {
       const { glob } = input;
       const named = typeof input.path === "string" && holds(target(cwd, input.path));
       if (named || (typeof glob === "string" && [path, basename(path)].some((name) => canName(glob, name)))) found.add("unverified");
+    }
+    if (call.name === "Glob" && typeof input.pattern === "string") {
+      const base = target(cwd, typeof input.path === "string" ? input.path : ".");
+      const named = typeof input.path === "string" && holds(base);
+      // A pattern without a folder reaches only what lies below the folder of the search.
+      const reaches = input.pattern.includes("/") || real.startsWith(`${base}${sep}`);
+      const patterns = alternatives(input.pattern);
+      if (named || (reaches && (patterns === null || patterns.some((pattern) => hints(pattern, base))))) found.add("unverified");
     }
     if (call.name !== "Bash") continue;
     const parts = shellParts(String(input.command));
@@ -369,6 +394,8 @@ const knownShape = (r: Json): boolean => (r.type === "user" || r.type === "assis
 /** A prompt that only asks for the last message again, as the format retry of `/tdd` does. */
 const FORMAT_RETRY = /^\s*(?:AC-[A-Za-z0-9_-]+\.\d+\W*)?["'`]?re-emit your last message with a valid (`?)tdd-result\1(?: fenced)? block(?: at the end of your turn)?\.?["'`]?\s*$/i;
 
+/** The transcript is readable, so what the fork's prompt held is certain. */
+const NO_RESULT = "no readable tdd-result block";
 /** One fork's odd input must not take away the lines of the others. */
 const UNEXPECTED = "unexpected error";
 
@@ -381,7 +408,7 @@ function childOf(root: string, transcript: string): Pick<Fork, "own" | "calls" |
   const written = wrote.map((c) => inProject(root, resolve(c.cwd || root, String(c.input.file_path))));
   let unchecked: string | undefined;
   if (!child.some(knownShape)) unchecked = "its transcript is missing, unreadable or of an unknown layout";
-  else if (own === null) unchecked = "no readable tdd-result block";
+  else if (own === null) unchecked = NO_RESULT;
   return { own: [...(own ?? []), ...written], calls: childCalls, unchecked };
 }
 
@@ -455,7 +482,8 @@ function forkLine(
   fork: Fork,
 ): { text: string; verdict: Verdict } {
   const label = `${fork.role}${fork.ac}`;
-  if (!fork.named) return { text: `${label}: its prompt did not name the documents`, verdict: "not-named" };
+  // A fork whose transcript says nothing is `not verified`, also when its prompt named nothing.
+  if (!fork.named && (fork.unchecked === undefined || fork.unchecked === NO_RESULT)) return { text: `${label}: its prompt did not name the documents`, verdict: "not-named" };
   const unchecked = fork.unchecked ?? (block === null ? "the block that names its documents is not in the transcript" : undefined);
   if (block === null || unchecked !== undefined) return { text: `${label}: not verified (${unchecked})`, verdict: "unverified" };
   const documents = manifest.best_practices;

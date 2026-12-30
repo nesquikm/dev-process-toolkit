@@ -25,7 +25,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { receiptsDir } from "./dpt_paths";
+import { receiptsDir, receiptsRoot } from "./dpt_paths";
 import { nfr10Message } from "./dpt_version";
 import { trustedRootSpellings } from "./front_door_identity";
 import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, OWN_PLUGIN_ROOT /* the plugin this front door ships in — the reuse key's `plugin` names its version, not CLAUDE_PLUGIN_ROOT's */, pluginRootVarAt, readInvocations, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
@@ -33,7 +33,7 @@ import { checkoutRootOnDisk } from "./commit_target_repo";
 import { runLocalGit } from "./local_git_limit";
 import { isToolkitManaged } from "./toolkit_managed";
 import { dptGitignorePath, writeDptGitignore } from "./setup/dpt_gitignore";
-import { announceReceipt, oneLine, readSessionReceipts, receiptDigest, writeReceipt } from "./tracker_receipts";
+import { announceReceipt, oneLine, parseReceiptAnnouncement, readSessionReceipts, receiptDigest, writeReceipt } from "./tracker_receipts";
 
 /**
  * The gates that mint a receipt, by bare skill name.
@@ -236,6 +236,72 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
   return null;
 }
 
+/** How a combination's reason starts: the note prints such a reason as it stands. */
+const COMBINATION = "the combination of ";
+/** Ends a printed reason when the output of the receipt call itself goes through a pipe. */
+const PIPED = "+piped";
+
+/** One shell word, quoted whole, in part or not at all. */
+const WORD = `(?:"[^"]*"|'[^']*'|\\\\.|[^\\s"'\\\\;&|<>()])+`;
+const RECEIPT_CALL = new RegExp(`(bun\\s+(?:run\\s+)?(${WORD})\\s+(${WORD}))(?:([ \\t]+)(${WORD}))?`, "y");
+
+/**
+ * The first receipt call in a command, cut into its parts: what stands before
+ * `bun`, the call up to its target, the gate word, the target (null with none),
+ * and the rest. `afterGate` is all that follows the gate word. Text only, so the quotes of a word make no difference.
+ */
+function receiptCallParts(
+  command: string,
+): { prefix: string; head: string; gate: string; target: string | null; end: string; afterGate: string } | null {
+  for (const at of command.matchAll(/(?<![^\s;&|(])bun\s/g)) {
+    RECEIPT_CALL.lastIndex = at.index;
+    const call = RECEIPT_CALL.exec(command);
+    if (call === null || !call[2]!.replace(/["']/g, "").includes("gate_receipt")) continue;
+    return {
+      prefix: command.slice(0, at.index),
+      head: `${call[1]}${call[4] ?? ""}`,
+      gate: call[3]!,
+      target: call[5] ?? null,
+      end: command.slice(at.index + call[0].length),
+      afterGate: command.slice(at.index + call[1]!.length),
+    };
+  }
+  return null;
+}
+
+/**
+ * STE-990 — the reason a refusal prints. A receipt call has three parts: what
+ * comes before it, its target, and what comes after it. When one of them alone
+ * is refused, that part is the reason; when each alone is accepted, their
+ * combination is; else the reason is what `gateReceiptNearMiss` names. Text
+ * only: every question goes to the reader that decides, `announcesGateReceipt`.
+ */
+function printedNearMiss(command: string, subject: string): string | null {
+  const reason = gateReceiptNearMiss(command, subject);
+  if (reason === null) return null;
+  const call = receiptCallParts(command);
+  if (call === null) return reason;
+  const { prefix, head, gate, target, end } = call;
+  const piped = /^[^;&|\r\n]*(?:2>&1\s*)?\|(?!\|)/.test(call.afterGate) ? PIPED : "";
+  if (target === null) return reason + piped;
+  const own = `bun run "${OWN_FRONT_DOOR}" ${gate} `;
+  const before = `${prefix}${head}`;
+  const refused = [`${before}/`, `${own}${target}`, `${own}/${end}`].filter((c) => !announcesGateReceipt(c));
+  if (refused.length > 0) return (gateReceiptNearMiss(refused[0]!, subject) ?? reason) + piped;
+  const parts = {
+    before: prefix.trim() !== "" ? "the command before the call" : null,
+    target: target.includes("$") ? "a `$` variable as the target" : null,
+    end: /[\r\n]/.test(end) ? "a line break after the call" : end.includes("|") ? "a pipe after the call" : end !== "" ? "a redirection after the call" : null,
+  };
+  // A part without which the call is still refused has no share in it.
+  if (!announcesGateReceipt(`${before}/${end}`)) parts.target = null;
+  else if (!announcesGateReceipt(`${own}${target}${end}`)) parts.before = null;
+  else if (!announcesGateReceipt(`${before}${target}`)) parts.end = null;
+  const named = Object.values(parts).filter((part) => part !== null);
+  if (named.length < 2) return reason + piped;
+  return `${COMBINATION}${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}${piped}`;
+}
+
 /** STE-937 / STE-951 — the text with each whole `$PWD` / `${PWD}` word, quoted or not, read past as a literal word. */
 function withoutPwdTarget(text: string): string {
   return text.replace(/(^|\s)(?:"\$(?:\{PWD\}|PWD)"|\$(?:\{PWD\}|PWD))(?=$|[\s;&|)])/g, "$1x");
@@ -426,9 +492,11 @@ const UNVOUCHED_REASONS: ReadonlySet<string> = new Set([
 ]);
 
 /** The sentence an unvouched refusal adds for the front-door calls it saw but could not read. */
-function nonPlainNote(subject: string, constructs: readonly string[] | undefined): string {
+function nonPlainNote(subject: string, root: string, constructs: readonly string[] | undefined): string {
   if (constructs === undefined || constructs.length === 0) return "";
-  const names = [...new Set(constructs)].map(
+  const reasons = [...new Set(constructs.map((c) => (c.endsWith(PIPED) ? c.slice(0, -PIPED.length) : c)))];
+  const combinations = reasons.filter((c) => c.startsWith(COMBINATION));
+  const names = reasons.filter((c) => !c.startsWith(COMBINATION)).map(
     (c) =>
       (NON_PLAIN_CONSTRUCTS as Record<string, string>)[c] ??
       (CD_PREFIX_REASONS as Record<string, string>)[c] ??
@@ -437,8 +505,14 @@ function nonPlainNote(subject: string, constructs: readonly string[] | undefined
   );
   return (
     ` A Bash call in this session ran the ${subject} front door in a non-plain form, so its output was not read. ` +
-    `What made it non-plain: ${names.join(", ")}. Only a plain call is counted: the front door in a Bash call of its own, ` +
-    `with a literal checkout path.`
+    (names.length > 0 ? `What made it non-plain: ${names.join(", ")}. ` : "") +
+    combinations.map((c) => `In one call, ${c} is not accepted, although each part alone is. `).join("") +
+    `Only a plain call is counted: the front door in a Bash call of its own, ` +
+    `with a literal checkout path.` +
+    (combinations.length > 0 ? ` Write the call with \`${subject.split(":").pop()} ${/\s/.test(root) ? `"${root}"` : root}\` and nothing before or after it.` : "") +
+    (constructs.some((c) => c.endsWith(PIPED))
+      ? ` Without the pipe, print the output whole: a cut can drop the receipt line.`
+      : "")
   );
 }
 
@@ -860,6 +934,76 @@ export function runsGateOutcome(command: string): boolean {
   return run !== null && isFrontDoor(run.module) && run.args[0] === "outcome";
 }
 
+/** Whether a word holds an expansion (`$…`, a backtick), so its value cannot be read. */
+const mayExpand = (word: string): boolean => /[$`]/.test(word);
+
+/**
+ * Whether a word's last path segment names the front door: with or without
+ * `.ts`, in any letter case, or as a glob that matches it. A glob needs four
+ * literal characters, so `*` alone names nothing.
+ */
+function wordNamesDoor(word: string): boolean {
+  const door = basename(OWN_FRONT_DOOR);
+  const last = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
+  const names = [door, door.replace(/\.ts$/, "")];
+  if (names.includes(last)) return true;
+  if (!/[*?[]/.test(last) || last.replace(/\[[^\]]*\]|[*?]/g, "").length < 4) return false;
+  try {
+    return names.some((n) => new Bun.Glob(last).match(n));
+  } catch {
+    return false;
+  }
+}
+
+/** Programs that only print or search the words they are given, so a call among those words is not run. */
+const TEXT_PROGRAMS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg", "git", "cat", "ls", "sed", "awk"]);
+
+/**
+ * One entry per /tdd receipt call (`<door> tdd <dir>`) and outcome call
+ * (`<door> outcome tdd <dir> <verdict>`) the command runs, in order. `target`
+ * is the directory argument when it is written as a literal absolute path, else
+ * null. An outcome call also carries `verdict`: its verdict word when it is
+ * written literally (letters, digits, hyphens), else null. A command that
+ * cannot be read, and may hold such a call, gives one null entry.
+ */
+export function tddCallTargets(command: string): { target: string | null; verdict?: string | null }[] {
+  const stem = basename(OWN_FRONT_DOOR).replace(/\.ts$/, "");
+  const unread = (): { target: string | null }[] =>
+    command.toLowerCase().includes(stem) && /\btdd\b/.test(command) ? [{ target: null }] : [];
+  let invocations: ReturnType<typeof shellInvocations>;
+  try {
+    invocations = shellInvocations(command, process.cwd());
+  } catch {
+    return unread();
+  }
+  if (invocations.some((i) => i.nestingExceeded)) return unread();
+  const found: { target: string | null; verdict?: string | null }[] = [];
+  for (const { argv, wrappers } of invocations) {
+    if (TEXT_PROGRAMS.has(basename(argv[0] ?? ""))) continue;
+    // The door may sit behind any options and their values, so every word is tried.
+    for (const [at, w] of argv.entries()) {
+      const namesDoor = wordNamesDoor(w);
+      // A word built by an expansion may name the front door.
+      if (!namesDoor && !mayExpand(w)) continue;
+      const first = argv[at + 1] === "outcome" ? at + 2 : at + 1;
+      const gate = argv[first];
+      // A gate word built by an expansion may be `tdd`.
+      // `xargs` adds words that are not in the command.
+      if (gate !== "tdd") {
+        if (namesDoor && (gate === undefined ? wrappers.some((x) => basename(x) === "xargs") : mayExpand(gate))) found.push({ target: null });
+        continue;
+      }
+      const dir = argv[first + 1];
+      const word = argv[first + 2];
+      found.push({
+        target: dir !== undefined && dir.startsWith("/") && !mayExpand(dir) ? dir : null,
+        ...(first === at + 2 ? { verdict: word !== undefined && /^[A-Za-z0-9-]+$/.test(word) ? word : null } : {}),
+      });
+    }
+  }
+  return found;
+}
+
 /**
  * The skill word of EVERY segment that RUNS this front door's outcome verb —
  * `bun [flags] [run [flags]] <…/gate_receipt.ts> outcome <skill>`, `bun` by any
@@ -939,6 +1083,13 @@ export function namesGateOutcomeFor(command: string, subject: string): boolean {
 export function announcesGateReceiptFor(command: string, subject: string): boolean {
   const name = gateReceiptSubcommand(command);
   return name !== null && gateSubject(name) === subject;
+}
+
+/** Whether every front-door run in a command, an untrusted door's too, is one of another gate; false when none is read. */
+function runsOnlyAnotherGate(command: string, subject: string): boolean {
+  const name = gateReceiptSubcommand(command);
+  const names = name !== null ? [name] : frontDoorCalls(command, UNKNOWN_SESSION_CWD, true).map((c) => c.skill);
+  return names.length > 0 && names.every((n) => gateSubject(n) !== subject);
 }
 
 /**
@@ -1661,6 +1812,8 @@ export interface AnnouncementMisread {
   count: number;
   /** Transcript line the result sits on. */
   line: number;
+  /** The run's command, so another gate's run never explains this gate's miss. */
+  command?: string;
 }
 
 /**
@@ -1882,17 +2035,44 @@ function doorStampDisagrees(bytes: Buffer, rawCommand: string | undefined, cwd?:
  */
 type AnnouncementDrop = "tampered" | "door-stamp" | "unreadable" | "foreign-store" | "unbound" | "unbound-variable";
 
+/** One announcement that survived; `subject` is the gate its receipt records. */
+interface AnnouncedReceipt {
+  root: string;
+  line: number;
+  digest: string;
+  path: string;
+  subject: unknown;
+}
+
+/** The gate a receipt's bytes record; null when they can't be parsed. */
+function recordedSubject(bytes: Buffer): unknown {
+  try {
+    return JSON.parse(bytes.toString("utf-8"))?.subject ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** One announcement that was rejected; `command` is the call that printed it, when recorded. */
+interface DroppedAnnouncement {
+  drop: AnnouncementDrop;
+  line: number;
+  path: string;
+  command?: string;
+  detail?: string;
+}
+
 /** What `announcedRoots` measured: what survived, and why the rest did not. */
 interface AnnouncedReading {
   /** The roots this session announced a still-intact receipt for, in order. */
-  kept: Array<{ root: string; line: number; digest: string; path: string }>;
+  kept: AnnouncedReceipt[];
   /**
    * One entry per announcement the filter rejected, with its cause AND the
    * file it named. The path is carried because a report that says a receipt
    * was rewritten and does not say WHICH sends the operator to a directory of
    * receipts with no way to tell them apart.
    */
-  dropped: Array<{ drop: AnnouncementDrop; line: number; path: string; detail?: string }>;
+  dropped: DroppedAnnouncement[];
 }
 
 /**
@@ -1906,38 +2086,38 @@ function announcedRoots(
   announcements: readonly ReceiptAnnouncement[],
   sessionId: string,
 ): AnnouncedReading {
-  const kept: Array<{ root: string; line: number; digest: string; path: string }> = [];
-  const dropped: Array<{ drop: AnnouncementDrop; line: number; path: string; detail?: string }> = [];
+  const kept: AnnouncedReceipt[] = [];
+  const dropped: DroppedAnnouncement[] = [];
   for (const a of announcements) {
     const root = announcedRoot(a.path, sessionId);
     if (root === null) {
-      dropped.push({ drop: "foreign-store", line: a.line, path: a.path });
+      dropped.push({ drop: "foreign-store", line: a.line, path: a.path, command: a.command });
       continue;
     }
     let bytes: Buffer;
     try {
       bytes = readFileSync(resolve(a.path));
     } catch {
-      dropped.push({ drop: "unreadable", line: a.line, path: a.path });
+      dropped.push({ drop: "unreadable", line: a.line, path: a.path, command: a.command });
       continue;
     }
     if (receiptDigest(bytes) !== a.digest) {
-      dropped.push({ drop: "tampered", line: a.line, path: a.path });
+      dropped.push({ drop: "tampered", line: a.line, path: a.path, command: a.command });
       continue;
     }
     const stampDetail = doorStampDisagrees(bytes, a.command, a.cwd);
     if (stampDetail !== null) {
-      dropped.push({ drop: "door-stamp", line: a.line, path: a.path, detail: stampDetail });
+      dropped.push({ drop: "door-stamp", line: a.line, path: a.path, command: a.command, detail: stampDetail });
       continue;
     }
     // STE-926: a line in the result of a non-plain command may have been printed beside the call.
     const bound = a.command === undefined ? null : receiptTargetRoots(a.command, a.cwd);
     if (bound !== null && !bound.has(root)) {
       const drop = a.command !== undefined && targetsOnlyVariable(a.command, a.cwd) ? "unbound-variable" : "unbound";
-      dropped.push({ drop, line: a.line, path: a.path });
+      dropped.push({ drop, line: a.line, path: a.path, command: a.command });
       continue;
     }
-    kept.push({ root, line: a.line, digest: a.digest, path: resolve(a.path) });
+    kept.push({ root, line: a.line, digest: a.digest, path: resolve(a.path), subject: recordedSubject(bytes) });
   }
   return {
     kept: kept.sort((x, y) => x.line - y.line),
@@ -2190,7 +2370,9 @@ export function gateReceiptEvidence(
   // announcements, because a store's contents are writable by any Bash call.
   void all;
   const reading = announcedRoots(vouch.announcements ?? [], sessionId);
-  const announced = reading.kept;
+  // A gate's run vouches for that gate only, so another gate's announcement
+  // neither opens a window here nor claims one.
+  const announced = reading.kept.filter((a) => a.subject === subject);
   // EVERY detected rewrite, kept for the verdict to carry out whichever branch
   // it leaves by. Read from the drop that recorded it, so it says which FILE.
   const tampered = reading.dropped.filter((d) => d.drop === "tampered").map((d) => d.path);
@@ -2201,7 +2383,7 @@ export function gateReceiptEvidence(
   // announced for this checkout anywhere in the transcript, whatever window it
   // sits in — a window another checkout opened still holds this checkout's
   // later runs, and their `pass` or `fail` is the newest word on it.
-  const ours = announced.filter((a) => a.root === real);
+  const ours = reading.kept.filter((a) => a.root === real);
   let vouching = false;
   for (const window of vouch.windows) {
     const inside = announced.filter(
@@ -2264,9 +2446,13 @@ export function gateReceiptEvidence(
     tampered,
     droppedCount,
   });
+  // Another gate's run that went wrong says nothing about this gate: its reason
+  // would end the wait for this gate's own result.
+  const ownOrUnknown = (r: { command?: string }): boolean => r.command === undefined || !runsOnlyAnotherGate(r.command, subject);
+  const dropped = reading.dropped.filter(ownOrUnknown);
   /** How many announcements this exact drop accounts for — measured, not assumed. */
   const countOf = (drop: AnnouncementDrop): number =>
-    reading.dropped.filter((d) => d.drop === drop).length;
+    dropped.filter((d) => d.drop === drop).length;
   if (announced.length > 0) {
     // An announcement SURVIVED and no window holds it. THREE different facts,
     // and the third used to be told as the first:
@@ -2292,12 +2478,12 @@ export function gateReceiptEvidence(
   // was announced is the one thing the digest binding exists to catch, and
   // folding it into "nothing ran" sends the operator to re-run the gate rather
   // than to the file that changed underneath them.
-  const drops = new Set(reading.dropped.map((d) => d.drop));
+  const drops = new Set(dropped.map((d) => d.drop));
   if (drops.has("tampered")) return miss("announcement-tampered", countOf("tampered"));
   if (drops.has("door-stamp")) {
     return {
       ...miss("announcement-door-stamp", countOf("door-stamp")),
-      stampDetail: reading.dropped.filter((d) => d.drop === "door-stamp").map((d) => d.detail ?? "").join("; "),
+      stampDetail: dropped.filter((d) => d.drop === "door-stamp").map((d) => d.detail ?? "").join("; "),
     };
   }
   if (drops.has("unreadable")) return miss("announcement-unreadable", countOf("unreadable"));
@@ -2307,14 +2493,14 @@ export function gateReceiptEvidence(
   // No announcement reached the filter at all. Upstream, a result read as a
   // front-door run that did not carry exactly one line announced nothing — and
   // that is not the same session as one where no command was read as a run.
-  const misreads = vouch.misreadRuns ?? [];
+  const misreads = (vouch.misreadRuns ?? []).filter(ownOrUnknown);
   if (misreads.some((m) => m.count > 1)) return miss("run-announced-many");
   if (misreads.some((m) => m.count === 0)) return miss("run-announced-none");
   // And the two states with no output at all to have failed a rule: the run
   // errored, or the transcript has not answered it yet. Both are sessions in
   // which a command WAS read as a run of the front door, so neither may be
   // told with the one sentence that is true only when none was.
-  const incomplete = vouch.incompleteRuns ?? [];
+  const incomplete = (vouch.incompleteRuns ?? []).filter(ownOrUnknown);
   if (incomplete.some((r) => r.outcome === "errored")) return miss("run-errored");
   if (incomplete.some((r) => r.outcome === "unresolved")) return miss("run-unresolved");
   return miss("nothing-announced");
@@ -2638,7 +2824,8 @@ const MISS_PROSE: Readonly<
     UNVOUCHED(w) +
     `a command in this session was read as a run of the ${w.subject} receipt ` +
     `front door, and its output carried no announcement at all, so nothing in ` +
-    `the transcript binds a receipt to it, ${NOTHING_SHOWS}`,
+    `the transcript binds a receipt to it, ${NOTHING_SHOWS}` +
+    ` If that output went through a pipe, print the output whole: a cut can drop the receipt line.`,
 
   // A command WAS read as a front-door run and the CALL came back errored —
   // ESC during the mint, or one of the front door's five named exit-1
@@ -2668,7 +2855,7 @@ const MISS_PROSE: Readonly<
   "nothing-announced": (w) =>
     `the ${w.subject} gate receipt under ${w.where} is vouched for by nothing: ` +
     `no command in this session was read as a run of the ${w.subject} receipt ` +
-    `front door, so no run announced a receipt for any checkout, ${NOTHING_SHOWS}`,
+    `front door, so no run of this gate announced a receipt for any checkout, ${NOTHING_SHOWS}`,
 
   // STE-825 — the run that vouches for this checkout recorded a `fail` outcome:
   // the gate ran, and it failed.
@@ -2761,7 +2948,7 @@ export function gateReceiptMiss(
         ? `this action writes to ${root}, and `
         : `this action writes to ${root}, a toolkit-managed checkout, and `) +
       MISS_PROSE[evidence.reason as keyof typeof MISS_PROSE](words) +
-      (UNVOUCHED_REASONS.has(evidence.reason) ? nonPlainNote(subject, vouch?.nonPlain) : ""),
+      (UNVOUCHED_REASONS.has(evidence.reason) ? nonPlainNote(subject, root, vouch?.nonPlain) : ""),
     how:
       evidence.reason === "announcement-door-stamp"
         ? (evidence.stampDetail?.includes(UNTRUSTED_DOOR_MARK)
@@ -2981,6 +3168,22 @@ export interface GateEvidenceTarget {
    * another checkout or another gate. `unknown`: a target that cannot be read.
    */
   placeRun?(command: string, cwd?: string): RunPlace;
+  /**
+   * /tdd only. Where the command's receipt and outcome calls point: `none`: it
+   * has no such call. `elsewhere`: every call names an existing path in a
+   * checkout that is not graded. `here`: every other case.
+   */
+  placeCalls?(command: string): "none" | "elsewhere" | "here";
+  /**
+   * /tdd only. Why a command with `placeCalls` "here" is not placed: a target is
+   * `unread`, or every such target is `gone` (its path no longer exists). Null
+   * when a target does lie in a graded checkout.
+   */
+  whyNotPlaced?(command: string): "unread" | "gone" | null;
+  /** /tdd only. Whether `text` prints a receipt stored in a graded checkout, for any session; another gate's receipt is none. */
+  printedHere?(text: string): boolean;
+  /** /tdd only. The literal verdict of the last outcome call in the command that is not placed elsewhere, else null. */
+  outcomeVerdict?(command: string): string | null;
 }
 
 /** See `GateEvidenceTarget.placeRun`. */
@@ -3019,14 +3222,53 @@ export function gateEvidenceTarget(
       : where.roots,
   );
   const peerRoots = uniqueRoots([...roots, ...(own === null ? [] : [own])]);
+  const gradedRoots = (): Set<string> => new Set(roots.map(realOrSelf));
+  /** Whether a call's target is an existing path in a checkout that is not graded. */
+  const liesElsewhere = (target: string | null): boolean => {
+    if (target === null || !existsSync(target)) return false;
+    const root = checkoutRootOrOnDisk(realOrSelf(target));
+    return root !== null && !gradedRoots().has(realOrSelf(root));
+  };
+  /** Whether a receipt file can be read and records another gate; a missing or broken file may be anything. */
+  const namesOtherGate = (path: string): boolean => {
+    try {
+      const recorded = JSON.parse(readFileSync(path, "utf-8"))?.subject;
+      return typeof recorded === "string" && recorded !== subject;
+    } catch {
+      return false;
+    }
+  };
+  const tddPlacing: Pick<GateEvidenceTarget, "placeCalls" | "whyNotPlaced" | "printedHere" | "outcomeVerdict"> = {
+    whyNotPlaced: (command) => {
+      const targets = tddCallTargets(command).map((c) => c.target).filter((t) => !liesElsewhere(t));
+      if (targets.length === 0 || targets.some((t) => t !== null && existsSync(t))) return null;
+      return targets.includes(null) ? "unread" : "gone";
+    },
+    outcomeVerdict: (command) =>
+      tddCallTargets(command).filter((c) => typeof c.verdict === "string" && !liesElsewhere(c.target)).at(-1)?.verdict ?? null,
+    placeCalls: (command) => {
+      const calls = tddCallTargets(command);
+      if (calls.length === 0) return "none";
+      return calls.every((c) => liesElsewhere(c.target)) ? "elsewhere" : "here";
+    },
+    printedHere: (text) => {
+      const stores = new Set([...gradedRoots()].map((r) => realOrSelf(receiptsRoot(r))));
+      return text.split("\n").some((line) => {
+        const printed = parseReceiptAnnouncement(line.trimStart());
+        // <store>/<session>/<file>
+        return printed !== null && stores.has(realOrSelf(dirname(dirname(resolve(printed.path))))) && !namesOtherGate(printed.path);
+      });
+    },
+  };
   return {
+    ...(subject === gateSubject("tdd") ? tddPlacing : {}),
     roots,
     receiptLeg: gateReceiptLeg(subject, sessionId, peerRoots),
     receiptNotes: gateReceiptNoteLeg(subject, sessionId, peerRoots),
     // STE-971: an untrusted door's run is read too, so its stamp can be refused by name.
     announcesReceipts: (command) => announcesGateReceipt(command) || announcesUntrustedDoor(command),
     // Scoped like `announcesOutcomes`: another gate's non-plain call never explains this gate's refusal.
-    nearMiss: (command) => gateReceiptNearMiss(command, subject),
+    nearMiss: (command) => printedNearMiss(command, subject),
     // Scoped like `mentionsOutcomes`: another gate's outcome call is never this gate's pending or unreadable one.
     announcesOutcomes: (command) => runsGateOutcome(command) && namesGateOutcomeFor(command, subject),
     outcomePrefix: GATE_OUTCOME_ANNOUNCEMENT_PREFIX,
@@ -3039,7 +3281,7 @@ export function gateEvidenceTarget(
       const otherGate = command !== undefined && GATE_SKILL_NAMES.some((g) => gateSubject(g) !== subject && announcesGateReceiptFor(command, gateSubject(g)));
       return {
         here: root !== null && !otherGate && roots.some((r) => realOrSelf(r) === root),
-        counts: root !== null && announcedRoots([a], sessionId!).kept.length === 1,
+        counts: root !== null && announcedRoots([a], sessionId!).kept.some((k) => k.subject === subject),
       };
     },
     placeRun: (command, cwd) => {

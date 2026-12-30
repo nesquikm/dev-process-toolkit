@@ -22,9 +22,9 @@ departures:
 
 - `id` is computed from the document, the quote, the reason and the globs. A change to any of them gives another id, so an approval never moves to other text.
 - `quote` is at least one whole sentence or line of the document, at least four words long, or at least 12 characters without punctuation when its language puts no spaces between words, not a heading, and in the document word for word. Runs of white space count as one space. A stop after an abbreviation such as "e.g.", or before a small letter, ends no sentence.
-- `reason` is at most 300 characters and holds no absolute path.
+- `reason` is at most 300 characters and holds no local path. A local path is a home path (`~/`), a Windows drive path, a path that starts with two backslashes, a `file://` address, or a path under `/Users/`, `/home/`, `/root/`, `/private/`, `/tmp/`, `/var/`, `/opt/`, `/etc/`, `/usr/`, `/mnt/`, `/srv/` or `/Volumes/`. Any other path that starts with a slash is accepted, because it can be a route.
 - `approved` says how the operator approved it: `question` or `answers`.
-- `files` holds globs relative to the repository root. An absolute path or a home path is refused.
+- `files` holds globs relative to the project's root, the folder that holds `specs/`. In a project in a subfolder that is not the repository's root. An absolute path or a home path is refused.
 - `fr` is the name of the FR's file. It is `""` only while the FR has no id (see below).
 - Every key is required and no other key is allowed.
 
@@ -139,7 +139,7 @@ This prints one block per writing fork, for `tdd-write-test`, `tdd-implement` an
 - The other two read the documents whose scope matches the named files. A document for other files is named with its globs, to be read before such a file is written. Documents without a scope are listed with their topics, to be read when they apply.
 - A document that cannot be used is a blocker, which the fork reports in `notes`.
 
-At the end of the run, `report` looks into the transcripts of the forks since the last `prompt` call. It judges a fork by what its block said: a document applies when the block said plain `read`, or when the fork itself changed a file in the scope. When the transcript doesn't show the block, the fork is `not verified`. The block's title may be left out of the prompt. A fork whose prompt changed the lines of its block is `not verified`; one whose prompt names none of the documents, not even by a file name, a folder or a manifest name, has its own line and count, and a pure format retry is left out.
+At the end of the run, `report` looks into the transcripts of the forks since the last `prompt` call. It judges a fork by what its block said: a document applies when the block said plain `read`, or when the fork itself changed a file in the scope. When the transcript doesn't show the block, the fork is `not verified`. The block's title may be left out of the prompt. A fork whose prompt changed the lines of its block is `not verified`; one whose prompt names none of the documents, not even by a file name, a folder or a manifest name, has its own line and count, unless its transcript cannot be read, it ended in an error, or the report met an unexpected error in it: then it is `not verified`. A pure format retry is left out.
 
 ```bash
 bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/tdd_documents.ts" report
@@ -186,7 +186,7 @@ bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_lens.ts" fini
 }
 ```
 
-   `documents` needs one entry, `read` or `not read`, for each document that applies and is not refused. The quote follows the rule for `quote` above. A recorded finding stays: a later `record` that leaves it out does not remove it, and one that holds it again opens it again.
+   `documents` needs one entry, `read` or `not read`, for each document that applies and is not refused. The quote follows the rule for `quote` above, and `what` holds no local path, as for `reason`. A recorded finding stays: a later `record` that leaves it out does not remove it, and one that holds it again opens it again.
 
 4. `verdict` takes one of these and refuses anything else:
 
@@ -200,7 +200,7 @@ bun run "${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/best_practices_lens.ts" fini
 
    "The spec chose it" is not a verdict. Fix the code, or get a departure approved.
 
-5. `finish` prints the lens token, the base, the number of findings per verdict, and each finding that somebody should look at. The line `design check:` says whether a design check is recorded for the FR in this checkout, and what of it no longer holds; it is a note and never a finding. Run it again after every later `record` or `verdict`.
+5. `finish` prints the lens token, the base, the number of findings per verdict, and each finding that somebody should look at. The line `design check:` says whether a design check is recorded for the FR in this checkout, and what of it no longer holds; it is a note and never a finding. It says `changed since` only for a document that applies to the change now. Without `--fr` it reads `design check: no FR named`. Run `finish` again after every later `record` or `verdict`.
 
 Three findings are raised by the module itself and take no verdict:
 
@@ -230,10 +230,11 @@ When no base is found, `files` says what to do. `files --base <ref>` is accepted
 `pre-commit-gate-check` refuses a commit while the last finished record of this checkout and branch has an open finding that still applies, also when the gate evidence is valid. The refusal names each finding, the record's branch and date, and the ways to close it: give a verdict, then run `finish`.
 
 - It checks `fixed` and `departure` again. A `rule-exception` stays as the last `finish` left it. When `finish` reopened a finding and its sentence or row is back, run `finish` again. A finding stops applying when its file no longer differs from the base.
-- It does nothing without a finished record, and for a commit of spec files only.
+- It does nothing without a record, or with an undamaged one that was never finished, and for a commit of spec files only.
+- When the branch's record cannot be read, or something in it is damaged, such as an id that does not fit its finding, one reminder names the file and the way out: delete it, which loses its findings, and `record` again. The reminder alone does not stop the commit (exit 1). An open finding that can still be read refuses it as usual.
 - When git fails, each finding keeps the state it had at the last `finish`, except that `fixed` is still compared, and a `departure` is still checked while git can read its row. The refusal says so. Try the same commit with a working git before you give a verdict.
 - When git cannot name the branch, every finished record of the checkout counts. A detached HEAD is not such a case: all detached states share one record of their own.
-- When git does not list the projects in subfolders, the hook looks for their records on disk, except in `node_modules`, in `.venv` and in other checkouts. When it cannot look everywhere, or cannot read a record, it says so in one line and exits 1, so the line is seen and the commit goes ahead.
+- When git does not list the projects in subfolders, the hook looks for their records on disk, except in `node_modules`, in `.venv` and in other checkouts. When it cannot look everywhere, it says so in one line and exits 1, so the line is seen and the commit goes ahead.
 
 ## Limits
 
@@ -249,7 +250,9 @@ When no base is found, `files` says what to do. `files --base <ref>` is accepted
 - A stored confirmation of a changed document is taken back by restoring the document.
 - The quote rule reads Markdown by line, not with a full parser. In very rare shapes, such as code fences that don't pair up, it can take a heading for a quote, or refuse a real one.
 - The record of the design check is in this checkout only.
+- Not every change that somebody makes to a record by hand is noticed.
 - A document that this branch removed from the manifest is not in the design check. The lens raises it.
+- A document that applied at the base is not raised as `changed:` when another document that applies now has the same text.
 - The commit hook looks at every change against the base, on disk or staged, not only at what this commit contains. A commit that leaves out a finding's file is refused too.
 - A document edited after `finish` makes the commit hook refuse in one case only: it no longer holds the rule that an approved departure refers to. That departure then no longer counts, so its finding is open again.
 - All detached states share one record. Its open findings stay until they get a verdict; running the lens again does not remove them.

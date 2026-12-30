@@ -6,6 +6,84 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Update discipline:** this file must be updated on every version bump. See the Release Checklist in `CLAUDE.md` for the required steps.
 
+## [3.24.0] — 2026-12-30 — "Proven Ground"
+
+### Changed
+
+- **The commit and pull request hooks no longer trust a folder that was set in a part of the command that may not run** (STE-976, #220). They refuse the command before anything in it runs. This holds for commits that change only spec files too. The message says what to write instead: run the earlier steps first, then the gate, `/tdd` or review call it needs, then the commit or pull request as a command of its own, with its folder written out. Where it can, the message shows that command ready to copy.
+- Some honest commands are refused too (STE-976). For example, one that makes a new folder or worktree, goes into it, and commits as a separate step. Make the folder first, then commit in a command of its own.
+- A commit or pull request command that mentions `HOME` other than as `$HOME` or `${HOME}`, even only in a commit message, is refused when its folder is written with `~` or `$HOME` (STE-976). Write the folder out in full. The rest of the command can stay.
+- **When a blocking hook crashes or runs out of time, the call it should have checked is refused** (STE-982). For the commit and pull request hooks, that is every command that holds `git` anywhere or the word `gh`. For the tracker write gate it is every tracker write, also in a repository that shares no tracker project. For the fork guard it is such a command, or a background run, of a toolkit fork. The message names the hook, says how it ended and gives the way out: try again, and if it repeats, update Bun or the plugin.
+- The blocking hooks no longer load the project's `bunfig.toml` and `.env` files (STE-982). The variables of the session still reach them.
+- If you use your own copy of a blocking hook script, copy it again and put the path of the installed plugin in place of `${CLAUDE_PLUGIN_ROOT}` (STE-982). Do this after every update if that path holds the version. An older copy does not use the new launcher.
+- The blocking hooks were tried with Bun 1.0.36 to 1.4.4 (STE-982). With a much older Bun they can crash, and git commands and tracker writes are then refused. Update Bun first.
+- A branch whose remote is this same repository under another address can't skip the review for a pull request that only archives specs, and can't use a review from another session, like a branch whose remote is `.` (STE-982). Push it with `git push -u <remote> <branch>`, then try again.
+- A `/tdd` receipt call whose target the hook can't read counts as a call for this checkout (STE-981). Write the checkout root out as an absolute path. Until a `/tdd` run here counts, a commit that needs `/tdd` evidence needs a red-before line.
+- A tracker write that needs the operator's yes follows stricter rules for the answer to a question (STE-983). `retro_proposal.ts apply` follows the same rules.
+  - The latest question about the same ticket or milestone decides. If it was dismissed, or answered otherwise, an earlier yes no longer counts.
+  - A note beside the yes means no consent. The refusal prints the note and says to ask again.
+  - Send the write after the answer has arrived. A question and its write in the same message do not work together.
+  - The answer has to be recorded by Claude Code as structured data. A version that does not record it cannot give consent by a question; for a tracker write the answers block still works there. `retro_proposal.ts apply` has no such way.
+- When such a write is refused, the message says why the answer did not count and what to do next (STE-983). It asks for a question only when a question can help. If the answer is still being written to the transcript, the gate waits for it within its usual time.
+- The agent now sees the reminders of the commit and pull request hooks, not only the operator (STE-989). The same goes for the notes of the tracker write gate about its own setting. The command still runs.
+- The commit hook prints a new reminder when the `Refs:` line of a commit names another ticket than the `/tdd` calls of the session did (STE-989, #224). It names both. It appears only when the commit needs `/tdd` evidence and the hook can read the message.
+- A `/tdd` stage can take more turns than before, because a stop at the turn limit is continued first (STE-986).
+- Some Token Stats figures get lower, because work on another FR's branch no longer counts (STE-970). The block then says how many rows were left out.
+- Work on a branch that names no FR, such as `main`, counts as before (STE-970). One exception: when two FRs share a session, their shared work on such a branch moves to the `design/exploration` line only if the second FR's block is written on that same branch. Otherwise it stays with the first FR.
+- The commit hook prints a reminder when the best-practices record of the branch is damaged or cannot be read (STE-984). It names the file and the way out: delete it, which loses its findings, and run `record` again. The reminder alone does not stop the commit. An open finding that can still be read refuses it.
+- The best-practices commands refuse a damaged record (STE-984). The message names the file, the finding and the way out: repair the finding, or, when the entry of its document is missing, delete the file and run `record` again.
+- `record` refuses a finding whose text holds a local path, such as a path in a home folder (STE-984). Findings stored earlier stay valid.
+
+### Security
+
+- The five blocking hooks start through one shared launcher, and it takes an answer only from a hook that says it has finished (STE-982). Before, the call could go on when a hook had crashed. Each hook also has a time limit of its own now, about 83 minutes. A hook that hangs is then ended and treated like a crashed one. This needs `/usr/bin/perl`. With Claude Code 2.1.295 or newer, a tracker write is also refused when the launcher itself fails.
+- A `/tdd` run for this checkout that failed or did not count keeps two things shut (STE-981): the wiring, retired and mutation lines (short statements in the session that stand in for a `/tdd` run) and the merge door (the pass for a resolved merge). The hook now also counts the `/tdd` calls and receipts that it sees but can't accept. The refusal says why the run did not count and gives two ways on: run `/tdd` here with the checkout root written out, or give a red-before line. A finished run here passes as before. A run changes nothing here when its call names another checkout by its absolute path.
+- A gate's run now counts only for that gate's own receipt (STE-981).
+- One shared reader now decides which answers of the operator count, for the tracker write gate and for `retro_proposal.ts apply` (STE-983). An answer to a question counts only when Claude Code recorded it as given by the operator to that question.
+
+### Fixed
+
+- The commit and pull request hooks could check the wrong repository when a part of the command that sets the folder did not run (STE-976, #220). Now they refuse such a command.
+- The hooks now find the folder when it is kept in a variable that starts with `~` or `$HOME`, and when the command sets the author's name or email for one commit (STE-976). Before, they could not tell where such a commit goes.
+- A `/tdd` stage that stops at its turn limit is no longer counted as failed at once (STE-986, #241). The same fork is asked to go on, at most twice per role, and per criterion for the implementer. Only then does the stop use up an attempt. A fork that reports a failure still uses one, and the second failed attempt still ends the run.
+- When a `/tdd` run ends because the test writer ran out of turns, the report lists the files that are new or changed since the run began (STE-986, #241). It says what to check first and gives the command that uses the finished tests.
+- An FR's Token Stats no longer count the work done on another FR's branch in the same session (STE-970, #206). A branch belongs to an FR when its name holds the FR's id.
+- The command that moves a repository to another Linear project works with the answers of Linear's renamed MCP server (STE-987, #219). It refused them before. It accepts a list of projects or statuses only when the pages show that it is complete, and a refusal says what is missing. Put all pages, as they came, into one file.
+- The docs name the Linear tools of both servers and list the answers that make a ticket id known (STE-987, #232). The two live tracker tests say that they need the older server, and they name this reason when they stop on a tool of the renamed one.
+- A merge commit is no longer refused because another git process holds the index lock (STE-982, #235). When the staged files can't be read, the refusal says so instead of asking for a `/tdd` run.
+- The gate-check commit hook no longer makes one git call per staged file (STE-982, #242). It looks at the list of files first, and compares contents only when the commit could be an archive move.
+- When a hook can't read which git command runs, its message names the word it could not read and asks to write the git command out (STE-990). Before, it could ask for a gate run or blame an alias.
+- When a receipt call is refused only because its parts don't go together, the message says so and shows what to write (STE-990, #223). Before, it blamed one part that was fine.
+- When git fails while the commit hook reads the approved departures, the refusal names the git command and how it failed (STE-984).
+- `files --base` no longer loses an entry when `record` or `verdict` runs at the same time (STE-984).
+- The best-practices report of `/tdd` says `not verified` instead of `not opened` where it cannot tell (STE-984): after a file search that names the document, or when a fork's transcript is missing or unreadable, or the fork ended with an error.
+- The prompt that `/tdd` sends when it repeats a failed step names the acceptance criterion, so the report can name it too (STE-984).
+- Terminal control codes are now recognised in more forms when the hooks decide who wrote a message (STE-988). The toolkit's own live test reads the operator's answers by the same rule as the tracker write gate.
+
+After the update, start a new session. Receipts written before it no longer count, so run the gate, `/tdd` or the review again before the next commit or pull request that needs them.
+
+Known limits:
+
+- The hooks read a command, they don't run it, so they can't know everything it will do. The hooks reference names the main limits.
+- A commit whose folder the hooks can't read still gets a reminder and no refusal (#234). The agent now sees that reminder.
+- A `/tdd` run for a checkout still covers a commit of any FR there. When the hook can read the commit's message and it names another ticket, there is a reminder.
+- Without Bun the hooks check nothing: the call goes on, and the operator sees which program is missing.
+- After a crash of a commit or pull request hook, a harmless command is refused too when `git` stands anywhere in it, also in a path or an address.
+- After a `/tdd` call for another checkout whose target the hook can't read, the wiring, retired and mutation lines and the merge door stay shut here for the rest of the session. A `/tdd` run here or a red-before line helps.
+- The tracker write gate compares the chosen option's label. It cannot judge whether the option's description fits the label.
+- In a headless run (`claude -p`), a `/tdd` fork that stops at its turn limit can't be continued, because the stop message shows no id. The stop costs an attempt, as before.
+- A list of archived Linear projects looks like a complete one, so the move command can't refuse it. The setup docs say how to ask for the list.
+- When a session starts on the last FR's branch, new work there counts as that FR's until the branch changes.
+- FRs that share a milestone branch are counted as before.
+- For Token Stats, a branch whose name holds another ticket's id, such as the parent Epic's, counts as that ticket's. An older claim on such a branch can move there when its session is captured again.
+- A Linear project bound by its team's display name has no id prefix of its own. For Token Stats, an id in a branch name then counts only when its FR file is there.
+- Token rows recorded by an older version keep their totals until their session is captured again. Then they are split by branch.
+- Old FR files, archived ones included, that hold only a short id such as `FR-15` or a number don't mark a branch as theirs. Work on such a branch counts as before.
+
+Milestone M_fa0afa (firmer hooks: the folder of a commit, the `/tdd` run, git's answers, the operator's yes and crashes of the hooks themselves; refusals and reminders name the real reason and reach the agent too).
+
+Total test count at release: 38098 tests, 0 failures, 0 errors.
+
 ## [3.23.0] — 2026-12-29 — "By the Book"
 
 ### Added

@@ -499,16 +499,21 @@ describe("AC-STE-971.8 / .10 / .13 — continuations are joined only for outcome
   } as const;
   const pinned = (hook: Hook, nonPlain: string): string =>
     `Refusing: this action writes to <CHECKOUT>, a toolkit-managed checkout, and the ${SKILL[hook]} gate receipt under <RECEIPTS> is vouched for by nothing: ` +
-    `no command in this session was read as a run of the ${SKILL[hook]} receipt front door, so no run announced a receipt for any checkout, so nothing shows the gate ran against that checkout. ` +
+    `no command in this session was read as a run of the ${SKILL[hook]} receipt front door, so no run of this gate announced a receipt for any checkout, so nothing shows the gate ran against that checkout. ` +
     `A Bash call in this session ran the ${SKILL[hook]} front door in a non-plain form, so its output was not read. What made it non-plain: ${nonPlain}. ` +
-    `Only a plain call is counted: the front door in a Bash call of its own, with a literal checkout path.\n` +
-    `Remedy: ${REMEDY[hook]}\n${CONTEXT[hook]}\n`;
+    `Only a plain call is counted: the front door in a Bash call of its own, with a literal checkout path.${hook === "tdd" ? TDD_WHY : ""}\n` +
+    `Remedy: ${REMEDY[hook]}${hook === "tdd" ? TDD_WAYS_ON : ""}\n${CONTEXT[hook]}\n`;
+  /** What STE-981 adds to the /tdd refusal after a run that did not count: why, and both ways on. */
+  const TDD_WHY = " A /tdd run may have been for this checkout: its receipt does not vouch for this commit.";
+  const TDD_WAYS_ON =
+    " In its receipt call, write the checkout root out: <CHECKOUT>. Or, for an audit-driven fix with no FR, run the staged tests against the pre-change bytes " +
+    "and record the red result in this session as a line reading `dpt-red-before-proof: repo=<CHECKOUT> <paths>` naming every staged test path it covers.";
   const BACKSLASH = "a backslash";
   const AMPS = "`&&`";
   const normalise = (stderr: string, tree: string): string =>
     stderr.split(tree).join("<CHECKOUT>").replace(/<CHECKOUT>\/\.dpt\/ledger\/receipts\/\S+/g, "<RECEIPTS>");
 
-  /** The run call is refused with main's own text, unchanged; doing what the remedy names commits. */
+  /** The run call is refused with main's own text, plus STE-981's two additions for /tdd; doing what the remedy names commits. */
   async function refusedThenCommits(hook: Hook, root: string, tree: string, calls: Ran[], nonPlain = BACKSLASH): Promise<void> {
     const first = await hookOver(hook, root, tree, calls);
     expect(refused(first), show(first)).toBe(true);

@@ -107,7 +107,7 @@ function parseJson(value: string): unknown {
  * A path on one machine's disk inside a text. A plain `/x/y` stays allowed: it
  * can be a route.
  */
-const LOCAL_PATH =
+export const LOCAL_PATH =
   /(?:^|[\s"'`(\[<=,;:])(?:~[\\/]|\/(?:Users|home|root|private|tmp|var|opt|etc|usr|mnt|srv|Volumes)\/|[A-Za-z]:[\\/](?!\/)|\\\\\w|file:\/\/)/;
 
 function toRow(fields: Map<string, string>, line: number): DepartureRow {

@@ -75,7 +75,7 @@ function finished(file: string): boolean {
   return jsonObject(file)?.finished === true;
 }
 
-/** Fold `row`'s token counts into `into` (same skill, model and FR). */
+/** Fold `row`'s token counts into `into` (same skill, model, FR and git branch). */
 function addUsage(into: TokenLedgerRow, row: TokenLedgerRow): void {
   into.input_tokens += row.input_tokens;
   into.output_tokens += row.output_tokens;
@@ -89,16 +89,17 @@ function addUsage(into: TokenLedgerRow, row: TokenLedgerRow): void {
 export type ForkAttribute = (skill: string, timestamp: unknown) => string | null;
 
 /**
- * Rows for every forked child the parent transcript names, one per (skill, model, FR),
- * every line counted under the marker's `skillName`, tagged `scope: "fork"`.
+ * Rows for every forked child the parent transcript names, one per (skill, model, FR, git
+ * branch), every line counted under the marker's `skillName`, tagged `scope: "fork"`.
  * AC-STE-812.2: the FR is `attribute(skillName, <parent result line's timestamp>)` —
  * the parent line's time, never the child lines' — claimed with `claim_source: "run"`.
  */
 export function forkChildRows(transcriptPath: string, sessionId: string, attribute: ForkAttribute = () => null): TokenLedgerRow[] {
   const session = basename(transcriptPath, ".jsonl");
   const subagents = join(dirname(transcriptPath), session, "subagents");
-  // One row per (skill, model, FR) across every child of the session (AC-STE-812.2), so
-  // two children of one skill run for one FR fold together, as the ledger's carry expects.
+  // One row per (skill, model, FR, git branch) across every child of the session
+  // (AC-STE-812.2, AC-STE-970.3), so two children of one skill run for one FR on one branch
+  // fold together, as the ledger's carry expects.
   const folded = new Map<string, TokenLedgerRow>();
   for (const { id, ts } of forkedAgents(jsonLines(transcriptPath))) {
     try {
@@ -110,7 +111,7 @@ export function forkChildRows(transcriptPath: string, sessionId: string, attribu
       // Read the whole child before folding any of it, so a child that throws adds nothing.
       const lines = parseTranscriptTokenUsage(child);
       for (const row of lines) {
-        const key = `${skill}\u0000${row.model}\u0000${fr ?? ""}`;
+        const key = `${skill}\u0000${row.model}\u0000${fr ?? ""}\u0000${row.git_branch}`;
         const prior = folded.get(key);
         if (prior !== undefined) {
           addUsage(prior, row);

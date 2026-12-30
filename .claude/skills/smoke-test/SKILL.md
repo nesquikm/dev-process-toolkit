@@ -7,6 +7,8 @@ disable-model-invocation: true
 
 # /smoke-test
 
+The Linear leg needs the older server, whose tool names are snake_case.
+
 Drive the dev-process-toolkit plugin end-to-end against a freshly-scaffolded Bun project, capturing functional gaps that only manifest at runtime in a fresh checkout. **This is a project-local skill** — it lives in `.claude/skills/smoke-test.md` of the dev-process-toolkit repo, not in the plugin itself. Downstream users never see it.
 
 This is the autonomous variant: the parent claude session spawns `claude-st -p` children, captures their output, and writes findings + a teardown checklist. The skill drives **exactly one** leg per invocation: the Linear path (default, `--tracker linear`), the Jira path (`--tracker jira --jira-project <KEY>`), or the tracker-less path (`--tracker none`). The canonical chain (`/setup → /spec-write → /implement → /gate-check → /spec-review → /simplify`) is identical on every leg; only Phase 1 (project setup) and Phase 5 (teardown) branch on `--tracker`. Per-run findings live at `/tmp/dpt-smoke-findings-<date>-<tracker>.md`; that's the persistent audit trail.

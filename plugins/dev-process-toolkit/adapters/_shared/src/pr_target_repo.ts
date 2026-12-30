@@ -45,9 +45,11 @@ import {
   readInvocations,
   type CheckoutRootLookup,
   type ReadingRules,
+  type Unreached,
 } from "./shell_invocations";
 
 import { checkoutRootOf } from "./commit_target_repo";
+import { countedUnreached } from "./unreached_folder";
 
 /**
  * The reading the PR question is asked under: the whole grammar, exactly as the
@@ -115,6 +117,11 @@ export interface PrTarget {
    * one, so the checkout's own diff cannot vouch for it.
    */
   headNamed: boolean;
+  /**
+   * Set when the folder of a creation in the command was chosen by a part that
+   * may not be reached; absent when the folder is proven.
+   */
+  unreached?: Unreached;
 }
 
 /** Directory → checkout root lookup. Returns null for "inside no checkout". */
@@ -426,6 +433,8 @@ function repoSlugOf(gh: GhInvocation, assignments: readonly string[]): string | 
 
 /** One recognised request creation, and the directory it runs in. */
 interface PrOccurrence {
+  /** Carried from the invocation that opens the request. */
+  unreached?: Unreached;
   /** The literal directory the request is opened from, when known. */
   dir: string | null;
   /** The unexpandable word standing in for that directory, when it is not. */
@@ -474,7 +483,7 @@ export function resolvePrTarget(
     // silent permission this module exists to refuse.
     if (invocation.nestingExceeded) {
       if (LITERAL_PR.test(invocation.argv.slice(1).join(" "))) {
-        occurrences.push({ dir: null, word: `nesting deeper than ${MAX_NESTING}`, slug: null, base: null, headNamed: false });
+        occurrences.push({ dir: null, word: `nesting deeper than ${MAX_NESTING}`, slug: null, base: null, headNamed: false, unreached: invocation.unreached });
       }
       continue;
     }
@@ -486,6 +495,7 @@ export function resolvePrTarget(
       slug: repoSlugOf(gh, invocation.assignments),
       base: gh.base,
       headNamed: gh.headNamed,
+      unreached: invocation.unreached,
     });
   }
 
@@ -499,6 +509,8 @@ function verdict(
   remotes: RemoteLookup,
 ): PrTarget {
   if (occurrences.length === 0) return { ...NO_PR };
+  const unreached = occurrences.map((o) => countedUnreached(o.unreached, roots)).find((u) => u !== undefined);
+  const carried = unreached === undefined ? {} : { unreached };
 
   /** A recognised request whose target could not be pinned to a checkout. */
   const undetermined = (unresolved: string): PrTarget => ({
@@ -506,6 +518,7 @@ function verdict(
     isPr: true,
     unresolved,
     unplaced: true,
+    ...carried,
   });
 
   // Unbalanced parentheses mean the EXTENT of a subshell is not knowable, and
@@ -567,7 +580,7 @@ function verdict(
   // be another repository costs an operator one explicit re-run, while
   // reminding about it would open it on evidence that cannot vouch for it.
   if (foreign !== null) {
-    return { ...NO_PR, isPr: true, foreign: foreign.slug, candidateRoots: [foreign.root] };
+    return { ...NO_PR, isPr: true, foreign: foreign.slug, candidateRoots: [foreign.root], ...carried };
   }
 
   if (unnameable.length > 0) {
@@ -588,6 +601,7 @@ function verdict(
     base: bases.length === 1 ? (bases[0] as string | null) : null,
     bases,
     headNamed: occurrences.some((o) => o.headNamed),
+    ...carried,
   };
 }
 

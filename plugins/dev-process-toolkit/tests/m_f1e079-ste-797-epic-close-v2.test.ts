@@ -32,7 +32,7 @@ import { RECEIPT_ANNOUNCEMENT_PREFIX } from "../adapters/_shared/src/tracker_rec
 import { commitAll, git, pluginManifest } from "./_span_fixture";
 import { BE_TAG, FE_TAG, declareJira } from "./_orphan_pages";
 import { writeFr, writePlan } from "./_sibling_state_fixture";
-import { buildPassingBundle, serverPrefix, type BundleSession, type LiveBundle, type ToolCall } from "./_live_bundle_fixtures";
+import { answeredAs, buildPassingBundle, serverPrefix, type BundleSession, type LiveBundle, type ToolCall } from "./_live_bundle_fixtures";
 import {
   EDIT_LABEL,
   EPIC as EDIT_EPIC,
@@ -445,8 +445,8 @@ async function gradeEdit(input: (key: string) => Record<string, unknown>): Promi
     s,
     "AskUserQuestion",
     { questions: [{ question, header: "Epic", options: [{ label: `Edit ${key}` }, { label: `Skip ${key}` }], multiSelect: false }] },
-    { isError: false, text: `User has answered your questions: "${question}"="Edit ${key}". You can now continue with the user's answers in mind.`, exitCode: null, items: null, lastPage: null },
-  );
+    { isError: false, text: "", exitCode: null, items: null, lastPage: null },
+  ).answered = answeredAs(`Edit ${key}`);
   const w = appendJiraWrite(s, "editJiraIssue", input(key));
   const v = g.gradeBundle(b, { behaviourDigestNow: b.run.behaviourDigest.digest });
   return v.findings.some((f) => f.code === "ungated-write" && (f.detail ?? "").startsWith(`${w.ref}:`));

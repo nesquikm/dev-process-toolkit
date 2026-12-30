@@ -94,7 +94,7 @@ import {
   type WorkspaceAdapterKey,
   type WorkspaceBinding,
 } from "./workspace_binding";
-import { LINEAR_TEAM_KEY, readCompleteList, readJiraAnswer, readTrackerPage, type CompleteListTool } from "./tracker_answer";
+import { LINEAR_TEAM_KEY, ONE_FILE, readCompleteList, readJiraAnswer, readRenamedProjectPages, readRenamedTeamStatuses, readTrackerPage, savedAnswers, type CompleteListTool, type ListingRead } from "./tracker_answer";
 
 export type RowVerdict = "PASS" | "REFUSE" | "NOT-APPLICABLE";
 
@@ -254,18 +254,27 @@ function readMeasuredList(flag: string, path: string | undefined, tool: Complete
   return namedRows(label, { rows: read.items }, "rows", field);
 }
 
+/** STE-987 — the renamed server's chain, proven whole or refused, reduced to each row's `name`. */
+function renamedNames(label: string, read: ListingRead): Input<string[]> {
+  if (!read.ok) return failed(`${label} cannot be read as the whole list: ${read.reason}`);
+  return namedRows(label, { rows: read.items }, "rows", "name");
+}
+
 /**
  * `--projects`, both measured and read by the shared reader
  * (`tracker_answer.ts`): Jira the getVisibleJiraProjects answer `{ …, isLast,
  * values: [{ key }] }`, proven whole by `isLast`; Linear the list_projects
- * answer `{ projects: [{ name }], hasNextPage, cursor? }`, proven its last page.
+ * answer `{ projects: [{ name }], hasNextPage, cursor? }`, proven its last page,
+ * or the renamed server's ListProjects pages, proven the whole list.
  */
 function readProjects(args: RepointArgs): Input<string[]> {
   if (args.mode === "linear") {
     const json = readJson("--projects", args.projects);
     if (!json.ok) return json;
     const label = `--projects ${args.projects}`;
-    const read = readTrackerPage("linear", json.value, "projects");
+    const v = json.value;
+    if (Array.isArray(v) || (isObject(v) && isObject(v.page))) return renamedNames(label, readRenamedProjectPages(savedAnswers(v)));
+    const read = readTrackerPage("linear", v, "projects");
     if (!read.ok) return failed(`${label} is not a list_projects answer: ${read.reason}`);
     if (!read.page.last) return failed(`${label} is not the last page (hasNextPage is true)`);
     return namedRows(label, { projects: read.page.items }, "projects", "name");
@@ -779,7 +788,8 @@ function decideRow1(args: RepointArgs): RowResult {
 
 /**
  * `--statuses`: Linear the measured list_issue_statuses answer — a BARE array,
- * the whole list (read by `tracker_answer.ts`); Jira a
+ * the whole list — or the renamed server's Team reads with `issueStates`, proven
+ * whole (both read by `tracker_answer.ts`); Jira a
  * `{ statuses: [{ name }], isLast: true }` wrapper around an answer that IS
  * fetchable and should be FETCHED rather than typed.
  *
@@ -798,6 +808,25 @@ function decideRow1(args: RepointArgs): RowResult {
  */
 function readStatuses(args: RepointArgs): Input<{ names: string[]; from: AssertedInput }> {
   if (args.mode === "linear") {
+    const file = readJson("--statuses", args.statuses);
+    if (!file.ok) return file;
+    const v = file.value;
+    const label = `--statuses ${args.statuses}`;
+    // The older server's answer is itself an array, of status rows; an array of answers holds arrays or `entities`.
+    const isAnswer = (a: unknown): boolean => isObject(a) && Array.isArray(a.entities);
+    if (isAnswer(v) || (Array.isArray(v) && v.some((a) => Array.isArray(a) || isAnswer(a)))) {
+      const team = args.team ?? subsectionValue(join(args.projectRoot, "CLAUDE.md"), "linear", "team");
+      if (team === undefined || !LINEAR_TEAM_KEY.test(team)) {
+        return failed(`${label} cannot be checked against the declared team: ${team === undefined ? "no team is declared" : `\`${team}\` is not a team key`}. Re-run with --team <KEY>`);
+      }
+      const renamed = renamedNames(label, readRenamedTeamStatuses(savedAnswers(v), team));
+      return renamed.ok ? { ok: true, value: { names: renamed.value, from: "statuses" } } : renamed;
+    }
+    // A bare array is only the older server's answer; rows of any other shape are a renamed answer's, copied out.
+    const otherShape = (r: unknown): boolean => isObject(r) && ("stateType" in r || "position" in r || !("type" in r));
+    if (Array.isArray(v) && v.some(otherShape)) {
+      return failed(`${label} is not the older server's status answer (its rows are id, type, name). Save the raw answers verbatim instead. ${ONE_FILE}`);
+    }
     const m = readMeasuredList("--statuses", args.statuses, "linear:list_issue_statuses", "name");
     return m.ok ? { ok: true, value: { names: m.value, from: "statuses" } } : m;
   }

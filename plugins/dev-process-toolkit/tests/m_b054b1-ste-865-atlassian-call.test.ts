@@ -24,7 +24,7 @@ import { RECEIPT_ANNOUNCEMENT_PREFIX, announceReceipt, writeReceipt, type Receip
 import { commitAll, git } from "./_span_fixture";
 import { BE_TAG, FE_TAG, boundFr, declareJira } from "./_orphan_pages";
 import { writeFr, writePlan } from "./_sibling_state_fixture";
-import { buildPassingBundle, clone, serverPrefix, type BundleSession, type LiveBundle, type ToolCall } from "./_live_bundle_fixtures";
+import { answeredAs, buildPassingBundle, clone, serverPrefix, type BundleSession, type LiveBundle, type ToolCall } from "./_live_bundle_fixtures";
 import {
   EDIT_LABEL,
   EPIC as EDIT_EPIC,
@@ -255,8 +255,8 @@ async function gradeEdit(shape: Input): Promise<boolean> {
     s,
     "AskUserQuestion",
     { questions: [{ question, header: "Epic", options: [{ label: `Edit ${key}` }, { label: `Skip ${key}` }], multiSelect: false }] },
-    { isError: false, text: `User has answered your questions: "${question}"="Edit ${key}". You can now continue with the user's answers in mind.`, exitCode: null, items: null, lastPage: null },
-  );
+    { isError: false, text: "", exitCode: null, items: null, lastPage: null },
+  ).answered = answeredAs(`Edit ${key}`);
   const w = appendWrite(s, "editJiraIssue", { cloudId: "cloud-dst", issueIdOrKey: key, ...shape });
   return ungated(await grade(b), w);
 }

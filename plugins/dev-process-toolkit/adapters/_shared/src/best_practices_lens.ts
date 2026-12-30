@@ -20,7 +20,7 @@ import { runLocalGit } from "./local_git_limit";
 import { withLock } from "./process_lock";
 import { findFrName } from "./best_practices_fr";
 import { oneLine } from "./best_practices_lens_gate";
-import { BestPracticesDeparturesShapeError, departureCovers, designNote, FR_ID, listDepartures, quoteProblem, type DepartureRow } from "./best_practices_departure";
+import { BestPracticesDeparturesShapeError, departureCovers, designNote, FR_ID, listDepartures, LOCAL_PATH, quoteProblem, type DepartureRow } from "./best_practices_departure";
 import {
   BestPracticesManifestShapeError,
   formatSelectedDocument,
@@ -181,7 +181,8 @@ function asGiven({ sha, ref }: BestPracticesBase): LensBase {
 function lensBase(root: string, given?: BestPracticesBase): LensBase | null {
   const found = resolveBestPracticesBase(root);
   if (found !== null) return found;
-  const fallback = given ?? readLensFile(root, recordPath(root))?.givenBase;
+  // Only the given base is read here, also for the commit hook: the loose check is enough.
+  const fallback = given ?? readLensFile(root, recordPath(root), true)?.givenBase;
   return fallback ? asGiven(fallback) : null;
 }
 
@@ -360,7 +361,7 @@ function survey(root: string, given?: BestPracticesBase) {
   return { base, changed, selected, atBase, notes, weakened };
 }
 
-function files(root: string, ref?: string): string[] {
+async function files(root: string, ref?: string): Promise<string[]> {
   const given = ref === undefined ? undefined : acceptBase(root, ref);
   const none = withoutManifest(root, given);
   if (none !== null) {
@@ -368,11 +369,16 @@ function files(root: string, ref?: string): string[] {
   }
   const { base, changed, selected, notes, weakened } = survey(root, given);
   const place = recordPlace(root);
-  const before = readLensFile(root, place.path);
-  if (given !== undefined) {
-    const empty: LensFile = { running: { documents: {}, findings: [] }, finished: null };
-    writeLensFile(root, place, { ...(before ?? empty), givenBase: given });
-  }
+  const keep = () => {
+    const before = readLensFile(root, place.path);
+    if (given !== undefined) {
+      const empty: LensFile = { running: { documents: {}, findings: [] }, finished: null };
+      writeLensFile(root, place, { ...(before ?? empty), givenBase: given });
+    }
+    return before;
+  };
+  // Only `--base` writes, so only it holds the record.
+  const before = given === undefined ? keep() : await holdingRecord(root, place.path, "nothing is recorded", keep);
   const stored = before?.running.documents ?? {};
   // Before `record`, a document without an entry is not yet a finding.
   const judged = judgedDocuments(stored, selected);
@@ -439,6 +445,7 @@ function toFinding(value: unknown, at: number): Finding {
     refuseReview(`${name}: document, quote and file must be strings.`);
   }
   if (typeof what !== "string" || what.trim() === "") refuseReview(`${name}: \`what\` is blank.`);
+  if (LOCAL_PATH.test(what)) refuseReview(`${name}: \`what\` holds an absolute path.`);
   if (typeof line !== "number" || !Number.isSafeInteger(line) || line < 1) {
     refuseReview(`${name}: \`line\` must be a whole number above 0.`);
   }
@@ -497,45 +504,167 @@ function isStoredFinding(value: unknown): boolean {
   return digest && Number.isSafeInteger(value.line) && isStoredVerdict(value.verdict);
 }
 
+function isStoredDocument(value: unknown): boolean {
+  return isObject(value) && (value.state === "read" || value.state === "not read") && typeof value.digest === "string";
+}
+
+const isDocumentFinding = (value: unknown): value is DocumentFinding => isObject(value) && hasStrings(value, ["id", "document", "path", "what"]);
+
+/** The stored `not-read:` findings. `finish` writes one only for a document that has an entry. */
+function notReadFindings({ documentFindings }: Record<string, unknown>): DocumentFinding[] {
+  return Array.isArray(documentFindings) ? documentFindings.filter(isDocumentFinding).filter((d) => d.id.startsWith("not-read:")) : [];
+}
+
 /** True for the documents and findings of a running or finished record. */
 function isLensRecord(value: unknown): value is Record<string, unknown> {
   if (!isObject(value) || !isObject(value.documents) || !Array.isArray(value.findings)) return false;
-  const documents = Object.values(value.documents).every(
-    (doc) => isObject(doc) && (doc.state === "read" || doc.state === "not read") && typeof doc.digest === "string",
-  );
-  return documents && value.findings.every(isStoredFinding);
+  return Object.values(value.documents).every(isStoredDocument) && value.findings.every(isStoredFinding);
 }
+
+const isGivenBase = (value: unknown): value is BestPracticesBase => isObject(value) && hasStrings(value, ["sha", "ref"]);
 
 function isLensFile(value: unknown): value is LensFile {
   if (!isObject(value) || !isLensRecord(value.running)) return false;
   const { finished, givenBase, branch } = value;
   if (branch !== undefined && typeof branch !== "string") return false;
-  if (givenBase !== undefined && !(isObject(givenBase) && hasStrings(givenBase, ["sha", "ref"]))) return false;
+  if (givenBase !== undefined && !isGivenBase(givenBase)) return false;
   if (finished === null) return true;
   if (!isLensRecord(finished) || !Array.isArray(finished.documentFindings) || !isObject(finished.digests)) return false;
   const { reopened } = finished;
   if (reopened !== undefined && !(Array.isArray(reopened) && reopened.every((id) => typeof id === "string"))) return false;
-  return finished.documentFindings.every((d) => isObject(d) && hasStrings(d, ["id", "document", "path", "what"]));
+  return finished.documentFindings.every(isDocumentFinding);
 }
 
-/** Null when nothing was recorded on this branch yet. */
-function readLensFile(root: string, path: string): LensFile | null {
+/**
+ * What of a damaged record still passes the looser check; null when neither of
+ * its two records is there. An open finding must not go with the damage beside
+ * it: a document whose entry is damaged, or is gone while a `not-read:` finding
+ * names it, stays as not read, and without the digests each finding's file
+ * counts as changed.
+ */
+function readablePart(value: unknown): LensFile | null {
+  if (!isObject(value)) return null;
+  const list = (items: unknown): unknown[] => (Array.isArray(items) ? items : []);
+  const object = (items: unknown): Record<string, unknown> => (isObject(items) ? items : {});
+  const part = (record: unknown): FinishedRecord | null => {
+    if (!isObject(record)) return null;
+    const findings = list(record.findings).filter(isStoredFinding) as StoredFinding[];
+    const notRead = { state: "not read", digest: "" };
+    const documents = [
+      ...notReadFindings(record).map((d) => [d.document, notRead]),
+      ...Object.entries(object(record.documents)).map(([name, doc]) => [name, isStoredDocument(doc) ? doc : notRead]),
+    ];
+    return {
+      ...record,
+      documents: Object.fromEntries(documents),
+      findings,
+      documentFindings: list(record.documentFindings).filter(isDocumentFinding),
+      digests: isObject(record.digests) ? record.digests : Object.fromEntries(findings.map((f) => [f.file, f.digest])),
+      reopened: list(record.reopened).filter((id) => typeof id === "string"),
+    } as unknown as FinishedRecord;
+  };
+  const finished = part(value.finished);
+  const running = part(value.running) ?? finished;
+  if (running === null) return null;
+  const { givenBase, branch } = value;
+  return {
+    running,
+    finished,
+    givenBase: isGivenBase(givenBase) ? givenBase : undefined,
+    branch: typeof branch === "string" ? branch : undefined,
+  };
+}
+
+const FINDING_KEYS = ["id", "document", "quote", "file", "line", "what", "digest"];
+
+/** Why `record` and `verdict` could not have written this stored finding; null when they could. */
+function findingDamage(value: unknown): string | null {
+  if (!isObject(value)) return "it is not an object";
+  const { verdict } = value;
+  if (!hasShape(value, verdict === undefined ? FINDING_KEYS : [...FINDING_KEYS, "verdict"])) return "a key is missing or extra";
+  if (!hasStrings(value, ["id", "document", "quote", "file", "what"]) || !(value.digest === null || typeof value.digest === "string")) {
+    return "a value is not a string";
+  }
+  const { line, what, id } = value as unknown as StoredFinding;
+  if (!Number.isSafeInteger(line) || line < 1) return "its `line` is not a whole number above 0";
+  if (what.trim() === "") return "its `what` is blank";
+  if (value.digest !== null && !/^[0-9a-f]{64}$/.test(value.digest as string)) return "its digest is not a sha256";
+  if (verdict !== undefined && !(isStoredVerdict(verdict) && hasShape(verdict, "text" in (verdict as object) ? ["word", "text"] : ["word"]))) {
+    return "its verdict is not one `verdict` writes";
+  }
+  const fits = findingId(value as unknown as StoredFinding);
+  return id === fits ? null : `its id does not fit its content; the id that fits is \`${fits}\``;
+}
+
+/** The first damaged finding of a record file, by name; null when there is none. */
+function damagedFinding(file: unknown): string | null {
+  if (!isObject(file)) return null;
+  for (const part of ["running", "finished"]) {
+    const record = file[part];
+    if (!isObject(record)) continue;
+    for (const [at, value] of (Array.isArray(record.findings) ? record.findings : []).entries()) {
+      const why = findingDamage(value);
+      if (why === null) continue;
+      const id = isObject(value) && typeof value.id === "string" ? `\`${value.id}\`` : `number ${at + 1}`;
+      return `finding ${id} of the ${part} record: ${why}`;
+    }
+  }
+  return null;
+}
+
+/** The first `not-read:` finding whose document has no entry, by name. The finding itself is whole, so there is nothing to repair in it. */
+function findingWithoutEntry(file: unknown): string | null {
+  if (!isObject(file) || !isObject(file.finished)) return null;
+  const { documents } = file.finished;
+  const without = notReadFindings(file.finished).find((d) => !isObject(documents) || !Object.hasOwn(documents, d.document));
+  return without === undefined ? null : `finding \`${without.id}\` of the finished record: its document has no entry`;
+}
+
+/** A record file, parsed. `failure` says why that was not possible, and is null when there is no file. */
+function parseRecordFile(path: string): { value: unknown } | { failure: string | null } {
+  try {
+    return { value: JSON.parse(readFileSync(path, "utf8")) };
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    return { failure: code === "ENOENT" ? null : code ?? errorMessage(err) };
+  }
+}
+
+/**
+ * Null when nothing was recorded on this branch yet. A damaged finding is
+ * refused, except with `loose`, which checks only the shape of the record.
+ */
+function readLensFile(root: string, path: string, loose = false): LensFile | null {
   const named = `the record file \`${relative(root, path)}\``;
-  const refuse = (reason: string): never => {
+  const refuse = (reason: string, remedy = "delete the file (its recorded findings are lost), then run `record` again."): never => {
     throw new LensRefusal(
       reason,
-      "delete the file (its recorded findings are lost), then run `record` again.",
+      remedy,
       `mode=best-practices-lens, file=${path}`,
     );
   };
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(path, "utf8"));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-    refuse(`${named} cannot be read: ${(err as NodeJS.ErrnoException).code ?? errorMessage(err)}.`);
-  }
+  const read = parseRecordFile(path);
+  if ("failure" in read) return read.failure === null ? null : refuse(`${named} cannot be read: ${read.failure}.`);
+  const { value } = read;
+  const damage = loose ? null : damagedFinding(value);
+  if (damage !== null) refuse(`${named} does not have the shape of a record: it is damaged at ${damage}.`, "repair that finding in the file, then run the same command again.");
+  const without = loose ? null : findingWithoutEntry(value);
+  if (without !== null) refuse(`${named} does not have the shape of a record: it is damaged at ${without}.`);
   return isLensFile(value) ? value : refuse(`${named} does not have the shape of a record.`);
+}
+
+/**
+ * A record file as the commit hook reads it, which never refuses: `file` is what
+ * can be used of it, `damage` why it is not whole. Both are null when there is
+ * no file.
+ */
+function readAtCommit(path: string): { file: LensFile | null; damage: string | null } {
+  const read = parseRecordFile(path);
+  if ("failure" in read) return { file: null, damage: read.failure === null ? null : read.failure };
+  const { value } = read;
+  const finding = damagedFinding(value) ?? findingWithoutEntry(value);
+  const damage = finding !== null ? `it is damaged at ${finding}` : isLensFile(value) ? null : "it does not have the shape of a record";
+  return { file: readablePart(value), damage };
 }
 
 /** Written beside the file and renamed, so a killed run leaves no half record. */
@@ -934,6 +1063,8 @@ export interface OpenRecord {
   waiting: string[];
   /** Why the departures file cannot be read; null when it can, or was not needed. */
   departuresBroken: string | null;
+  /** How git failed to read the departure rows, so that each departure has the state of `finish`; null when it did not. */
+  departuresUnread: string | null;
   /** Why the findings could not be checked again, so that each has the state of `finish`; null when they were. */
   unchecked: string | null;
 }
@@ -963,14 +1094,22 @@ function dayOf({ mtime }: { mtime: Date }): string {
   return [mtime.getFullYear(), mtime.getMonth() + 1, mtime.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 }
 
+interface CommitRecords {
+  /** How git failed to name the branch; null when it did not. */
+  branchUnknown: string | null;
+  records: OpenRecord[];
+  unreadable: number;
+  damaged: { path: string; why: string }[];
+}
+
 /**
  * The finished records with open findings for a commit in this project: of the
- * branch, or every one, newest first, when git cannot name the branch. A record that cannot
- * be read, or was never finished, counts for nothing; when the branch is unknown,
- * `unreadable` says how many could not be read. An error that is neither
- * git's nor a file's is thrown.
+ * branch, or every one, newest first, when git cannot name the branch. What can be
+ * read of a damaged record counts, and `damaged` names its file; a record that was
+ * never finished counts for nothing. When the branch is unknown, `unreadable` says
+ * how many could not be read at all. An error that is neither git's nor a file's is thrown.
  */
-export function recordsAtCommit(root: string): { branchUnknown: string | null; records: OpenRecord[]; unreadable: number } {
+export function recordsAtCommit(root: string): CommitRecords {
   const here = attempt(() => recordPlace(root));
   const folder = dirname(lensRecordPath(root, ""));
   const all = () =>
@@ -992,12 +1131,16 @@ export function recordsAtCommit(root: string): { branchUnknown: string | null; r
     return before;
   };
   let broken: string | null = null;
+  let unread: string | null = null;
   let listed: ReturnType<typeof listDepartures>["rows"] | null | undefined;
   const departures = () => {
     if (listed !== undefined) return listed;
     const read = attempt(() => listDepartures(root).rows);
     if ("value" in read) return (listed = read.value);
-    if (read.error instanceof GitFailure) return (listed = null);
+    if (read.error instanceof GitFailure) {
+      unread = failureText(root, read.error);
+      return (listed = null);
+    }
     // A departures file that cannot be read closes nothing.
     broken = reasonLine(root, read.error);
     return (listed = []);
@@ -1005,10 +1148,13 @@ export function recordsAtCommit(root: string): { branchUnknown: string | null; r
   const rows = () => departures()?.filter((r) => r.counts).map((r) => r.row) ?? null;
 
   let unreadable = 0;
+  const damaged: { path: string; why: string }[] = [];
   const records = places.flatMap(({ path, branch }): OpenRecord[] => {
-    const read = attempt(() => readLensFile(root, path));
-    if (!("value" in read) || (read.value === null && branch === undefined)) unreadable += 1;
-    const stored = "value" in read ? read.value : null;
+    // The hook uses every finding the looser check accepts: with the strict one, a refused commit would pass.
+    const { file: stored, damage } = readAtCommit(path);
+    // A file found by listing, of which nothing can be read, is only counted.
+    if (stored === null && branch === undefined) unreadable += 1;
+    else if (damage !== null) damaged.push({ path, why: damage });
     const finished = stored?.finished;
     if (!stored || !finished) return [];
     const commit = { rows, reopened: finished.reopened ?? [] };
@@ -1029,13 +1175,14 @@ export function recordsAtCommit(root: string): { branchUnknown: string | null; r
       reopened: open.some((o) => commit.reopened.includes(o.id)),
       waiting: waiting.map(({ row }) => row.id),
       departuresBroken: broken,
+      departuresUnread: unread,
       unchecked: error === undefined ? null : failureText(root, error),
     }];
   });
-  return { branchUnknown: "value" in here ? null : failureText(root, here.error), records, unreadable: "value" in here ? 0 : unreadable };
+  return { branchUnknown: "value" in here ? null : failureText(root, here.error), records, unreadable: "value" in here ? 0 : unreadable, damaged };
 }
 
-/** What was open at `finish`, for a commit where the changed files are unknown. `fixed` is still compared: that needs no git. */
+/** What was open at `finish`, for a commit where the changed files are unknown. `fixed` is still compared, which needs no git, and so is a departure while git can read its row. */
 function openAtFinish(root: string, finished: FinishedRecord, commit: Parameters<typeof standing>[2]): OpenFinding[] {
   const applied = finished.findings.filter((f) => Object.hasOwn(finished.digests, f.file));
   return [...finished.documentFindings.map(openDocument), ...standing(root, applied, commit).filter(({ word }) => word === "open").map(({ finding }) => openFiled(finding))];

@@ -1,0 +1,16 @@
+{
+  "provenance": {
+    "measured_at": "2026-12-29",
+    "method": "read-only-call",
+    "request": { "view": { "type": "Team", "teamId": "c0000000-0000-4000-8000-000000000001" }, "limit": 50 },
+    "note": "shape measured live on the renamed server; every id and name is invented; there is no hasMore"
+  },
+  "answer": {
+    "totalCount": 2,
+    "page": { "offset": 0, "count": 2 },
+    "projects": [
+      { "id": "b0000000-0000-4000-8000-000000000001", "name": "New Proj" },
+      { "id": "b0000000-0000-4000-8000-000000000002", "name": "Old Proj" }
+    ]
+  }
+}

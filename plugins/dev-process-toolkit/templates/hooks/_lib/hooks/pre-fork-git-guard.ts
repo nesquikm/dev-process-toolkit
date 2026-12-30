@@ -20,7 +20,7 @@
 import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { resolveGitSubcommand, gitAliasOf, type GitAliasLookup } from "../../../../adapters/_shared/src/commit_target_repo.ts";
-import { emitNFR10, parseHookPayload } from "../session.ts";
+import { emitNFR10, endHook, parseHookPayload } from "../session.ts";
 import { argv0Is, FULL_READING, isUnexpanded, MAX_NESTING, NESTED_SHELLS, readInvocations, type ShellInvocation } from "../../../../adapters/_shared/src/shell_invocations.ts";
 
 export const HOOK_NAME = "pre-fork-git-guard";
@@ -325,6 +325,10 @@ function refusal(
   const argv = DOLLAR_GIT.test(inv.argv[0] ?? "") ? ["git", ...inv.argv.slice(1)] : inv.argv;
   if (!argv0Is(argv[0], "git")) return null;
   const reading = resolveGitSubcommand(argv, inv.dir, aliases, inv.unexpanded);
+  // STE-990: a variable or another expansion is no alias: name the word.
+  if (reading.kind === "unreadable" && isUnexpanded(reading.name)) {
+    return `the word \`${reading.name}\` stands where a git command should be, so the guard can't read what git runs; write the git command out`;
+  }
   if (reading.kind === "git" && !reading.builtin) {
     return `\`git ${reading.sub}\` is no git builtin and no alias the guard could resolve (\`git lfs\` and other external commands are refused from a fork)`;
   }
@@ -596,13 +600,13 @@ const GIT_REMEDY =
 
 if (import.meta.main) {
   const payload = parseHookPayload(await Bun.stdin.text());
-  if (payload === null) process.exit(0);
+  if (payload === null) endHook(0);
   // The fields are typed but the stdin JSON is untrusted: keep the runtime checks.
   const { agent_id: agentId, agent_type: agentType } = payload;
-  if (typeof agentId !== "string" || agentId === "" || typeof agentType !== "string") process.exit(0);
-  if (!agentType.startsWith(AGENT_PREFIX)) process.exit(0);
+  if (typeof agentId !== "string" || agentId === "" || typeof agentType !== "string") endHook(0);
+  if (!agentType.startsWith(AGENT_PREFIX)) endHook(0);
   const stem = agentType.slice(AGENT_PREFIX.length);
-  if (!dptAgentNames().has(stem)) process.exit(0);
+  if (!dptAgentNames().has(stem)) endHook(0);
 
   const skill = `${AGENT_PREFIX}${stem}`;
   const input = payload.tool_input ?? {};
@@ -650,5 +654,5 @@ if (import.meta.main) {
       process.exit(2);
     }
   }
-  process.exit(0);
+  endHook(0);
 }

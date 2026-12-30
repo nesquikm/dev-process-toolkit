@@ -1238,7 +1238,7 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
   // two admitted regions above step 1) is step 7's universal pre-commit branch gate
   // sentence, rewritten in place to pass the effective `trunkOkTypes` list from
   // `trunk_ok.ts` (AC-STE-900.8). Admitted as these exact bytes only, never a range:
-  // the freeze is exactly {9, 75, 89, 91, 151, 163, 200, 265} as of AC-STE-966.8, plus the written-tree region; a ninth line needs a fresh ruling.
+  // the freeze is exactly {9, 75, 89, 91, 151, 163, 200, 226, 265} as of AC-STE-970.14, plus the written-tree region; a tenth line needs a fresh ruling.
   const SHIP_TRUNK_OK_GATE_LINE = 200;
   const SHIP_TRUNK_OK_GATE_TEXT =
     "**Universal pre-commit branch gate (STE-228):** it runs FIRST, with the effective `trunkOkTypes` list from `trunk_ok.ts`, before the rewrites below put a single byte on disk — the write depends on nothing this gate produces, so ordering it after would leave a declined run with bumped files it cannot take back. Call `requireCommittableBranch({ commitType: \"chore\", proposedBranchName, currentBranch, isAutoMode, trunkOkTypes })` from `adapters/_shared/src/require_committable_branch.ts`, with `trunkOkTypes` set to the `trunk_ok_types:` list that `${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/trunk_ok.ts <projectRoot>` prints and `proposedBranchName` returned by `branchNameFor({ version })` from `skills/ship-milestone/branch_name_for.ts` (release shape → `release/v<X.Y.Z>`; collision-suffix per STE-228 AC-STE-228.11 is exceedingly rare for this skill). On `created` / `edited` the gate runs `git checkout -b <branchName>` so the release commit lands on the new branch; `declined` exits non-zero before any release file is rewritten — no release file is touched, nothing is staged, nothing is written, and the tree is left exactly as the run found it, so a re-run reads the un-bumped version at step 2 instead of double-bumping and inserting a second CHANGELOG section; `no-op` (off-trunk OR `commitType` in that effective list, which is `[\"ci\"]` unless `branching.trunk_ok_types` widens it) is silent. Auto-mode default-apply uses the `<dpt:auto-approve>v1</dpt:auto-approve>` marker per STE-226. See STE-228 § Branch-name canonical table for the full builder catalogue.";
@@ -1254,11 +1254,17 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
   // also names the renamed Linear server's listing (AC-STE-969.10). It is admitted by its exact bytes only from here on.
   const SHIP_LINE_91_TEXT =
     "4. **Sibling not provably idle**. A plan that declares `spans_repos:` has a copy in each sibling repository it names; refuse unless every declared sibling is provably `idle` — located, a git repository, toolkit-managed, bound to this repository's tracker project, holding the `M<N>` plan and at least one FR bound to it, with no active one in any worktree, local branch or remote-tracking ref. Run `bun run ${CLAUDE_PLUGIN_ROOT}/adapters/_shared/src/sibling_release.ts <projectRoot> <planFile> <milestone> [--partial] [--children <listingFile>]`, `--children` required only in a repository declaring a shared container (`repo_tag`), `<listingFile>` the milestone's children as the tracker returns them (Jira: the milestone Epic's child issues, with fields `summary`, `issuetype`, `labels`, `description`, `creator`, `status` and `parent`, and on v2 `view: \"full\"`; Linear: the project's issues, fetched with `includeArchived: true`, or on the renamed server with `ListIssues` and `archiveMode: \"all\"`, raising `skip` until `page.hasMore` is false (save those pages as they come, with no `requestCursor`); a listing past one page is the JSON array of every page in order, each fetched with the previous page's top-level `cursor` until `hasNextPage` is false (Jira: `nextPageToken` until `isLast`, or — when the Atlassian server answers in its wrapped shape — `issues.pageInfo.endCursor` until `issues.pageInfo.hasNextPage` is false; save each page verbatim either way), each page after the first saved with that cursor as `requestCursor`): exit 1 ⇒ refuse with its stderr verbatim; exit 0 ⇒ its stdout lines are the `Spans:` footer. `--children` is not required for a numeric `M<N>` milestone under a Jira shared binding — it has no Epic, so no child listing — and the front door prints `children=none (no container)` in place of the count.";
+  // RULING (STE-970, M_fa0afa): the release orchestrator's, 2026-12-29 — base line 226, the token rollup of the release, says that the ledger keeps rows
+  // per branch (AC-STE-970.14). Admitted as these exact bytes only.
+  const SHIP_ROLLUP_LINE = 226;
+  const SHIP_ROLLUP_TEXT =
+    "**Render the `## Token Stats` rollup.** Opt-in gate: skip this rollup render when `readTokenStatsConfig(projectRoot).enabled === false`. Alongside the stamp, read the token ledger (`.dpt/ledger/token-ledger.jsonl`; absent or no rows for this milestone ⇒ skip, vacuously), scope rows to this milestone first — a row belongs when its `claimed_by` names an in-scope FR, when it is unclaimed and its `git_branch` is on the milestone's branch lineage, or when it carries the `DESIGN_BUCKET` sentinel as its `claimed_by` (a demoted row) and its `git_branch` is on that same lineage: a demoted row names no in-scope FR and is not unclaimed, so without its own leg it would be dropped before the render and shrink the milestone total — the sentinel marks shared-session cost, not another milestone's cost. That keeps a shared ledger from leaking another milestone's rows. The ledger keeps rows per branch, and a row on another FR's branch stays that FR's. Then call `renderMilestoneRollup(rows, { frOrder })` / its upsert counterpart `upsertMilestoneRollup` from `adapters/_shared/src/token_stats_render.ts` to write the milestone rollup into the resolved plan file (`specs/plan/M<N>.md`, or the archive-fallback path): one per-FR subtotal line per model for each in-scope FR (plan order), a `(main-loop)` line per model for unattributed orchestrator rows, a `design/exploration` line covering both unclaimed `brainstorm` rows and rows demoted there from any skill when two FRs of one session claim the same rows (demoted rows carry the sentinel as their `claimed_by`, so shared-session cost stays visible on one line instead of being double-counted), and a milestone `total` row.";
   // Lines admitted by their exact bytes only, never by their number. A new entry takes one more ruling and no code change.
   const SHIP_EXACT_LINES: { line: number; text: string; ruling: string }[] = [
     { line: SHIP_DIRTY_TREE_REMEDY_LINE, text: SHIP_DIRTY_TREE_REMEDY_TEXT, ruling: "the orchestrator approved under the owner's delegation, 2026-12-10, dpt#162" },
     { line: 89, text: SHIP_WRITTEN_TREE_LINE_89_TEXT, ruling: "the release orchestrator under the owner's delegation, 2026-12-26, dpt#200" },
     { line: SHIP_PERMITTED_LINE, text: SHIP_LINE_91_TEXT, ruling: "decided by the release orchestrator, 2026-12-26, dpt#217" },
+    { line: SHIP_ROLLUP_LINE, text: SHIP_ROLLUP_TEXT, ruling: "the release orchestrator's, 2026-12-29, STE-970" },
   ];
   const SHIP_PERMITTED = [SHIP_PERMITTED_LINE, SHIP_EPIC_CLOSE_LINE, ...SHIP_SETTINGS_HOME_LINES, SHIP_TRUNK_OK_GATE_LINE, ...SHIP_EXACT_LINES.map((e) => e.line)];
 
@@ -1470,7 +1476,7 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
       : [...withExt.slice(0, f + 1), `${SHIP_BREAKING_BULLET} synthesised.`, `${SHIP_FRONT_DOOR_BULLET} synthesised.`, ...withExt.slice(f + 1)];
   }
 
-  test("skills/ship-milestone/SKILL.md differs from the 134fe2e6 base only on lines 9, 75, 89, 91, 151, 163, 200 and 265, each rewritten in place, plus the admitted 9b section and the written-tree region", () => {
+  test("skills/ship-milestone/SKILL.md differs from the 134fe2e6 base only on lines 9, 75, 89, 91, 151, 163, 200, 226 and 265, each rewritten in place, plus the admitted 9b section and the written-tree region", () => {
     const now = readFileSync(join(REPO, SHIP), "utf-8");
     const then = shipKickoff(SHIP);
     expect(shipDrift(then, now)).toEqual([]);
@@ -1523,7 +1529,7 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     expect(line, "and no longer tells a Linear child to follow `endCursor` at top level").not.toMatch(/previous page's `endCursor`/);
   });
 
-  test("NEGATIVE CONTROL — a changed line in ship-milestone outside {9, 75, 89, 91, 151, 163, 200, 265}, or an added line outside the 9b, Unversioned-run or written-tree regions, fails the guard", () => {
+  test("NEGATIVE CONTROL — a changed line in ship-milestone outside {9, 75, 89, 91, 151, 163, 200, 226, 265}, or an added line outside the 9b, Unversioned-run or written-tree regions, fails the guard", () => {
     const now = readFileSync(join(REPO, SHIP), "utf-8");
     const then = shipKickoff(SHIP);
     const lines = now.split("\n");
@@ -1634,6 +1640,20 @@ describe("AC-STE-618.8 — byte-identity with the kickoff", () => {
     for (const at of [SHIP_LINE_91_TEXT.indexOf("refuse unless"), SHIP_LINE_91_TEXT.indexOf("archiveMode"), SHIP_LINE_91_TEXT.length - 1]) expect(shipDrift(then, edit(SHIP_PERMITTED_LINE, (l) => `${l.slice(0, at)}\u0000${l.slice(at + 1)}`))).toEqual([`line ${SHIP_PERMITTED_LINE}`]);
     // An edit to a neighbouring line.
     for (const n of [SHIP_PERMITTED_LINE - 1, SHIP_PERMITTED_LINE + 1]) expect(shipDrift(then, edit(n, (l) => `${l}x`))).toEqual([`line ${n}`]);
+  });
+
+  test("AC-STE-970.14 — the rollup line says that rows are kept per branch, and is admitted by its exact bytes only", () => {
+    const now = readFileSync(join(REPO, SHIP), "utf-8");
+    const then = shipKickoff(SHIP);
+    expect(shipDrift(then, now)).toEqual([]);
+    const lines = now.split("\n");
+    const at = lines.indexOf(SHIP_ROLLUP_TEXT);
+    expect(at).toBeGreaterThan(-1);
+    const edit = (i: number, f: (l: string) => string): string => lines.map((l, n) => (n === i ? f(l) : l)).join("\n");
+    for (const f of [(l: string) => `${l}x`, (l: string) => l.replace("per branch", "per FR"), (l: string) => `x${l}`]) {
+      expect(shipDrift(then, edit(at, f))).toEqual([`line ${SHIP_ROLLUP_LINE}`]);
+    }
+    for (const n of [-1, 1]) expect(shipDrift(then, edit(at + n, (l) => `${l}x`))).toEqual([`line ${SHIP_ROLLUP_LINE + n}`]);
   });
 
   test("NEGATIVE CONTROL — STE-966: the written-tree region and base line 89 admit nothing beyond their exact bytes", () => {

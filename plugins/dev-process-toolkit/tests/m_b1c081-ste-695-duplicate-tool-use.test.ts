@@ -628,7 +628,7 @@ const SCENARIOS: readonly Scenario[] = [
       ]);
       return {
         actual: { announcements: o.announcements, misreads: o.misreads, incomplete: o.incomplete },
-        expected: { announcements: [], misreads: [], incomplete: [{ outcome: "errored", line: 2 }] },
+        expected: { announcements: [], misreads: [], incomplete: [{ outcome: "errored", line: 2, command: MINT }] },
       };
     },
   },

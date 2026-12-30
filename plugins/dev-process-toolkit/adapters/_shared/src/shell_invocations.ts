@@ -61,6 +61,49 @@ export interface ShellInvocation {
    * nested shells included. The `&` of `|&` and one inside `$((…))` mark nothing.
    */
   background: boolean;
+  /**
+   * Set when the running folder, or a variable the folder words use, was set in
+   * a part that may not have been reached; absent when the folder is proven.
+   */
+  unreached?: Unreached;
+  /**
+   * The argv words with a `$` or a backtick that stay ONE word when the shell
+   * reads them: each is plain text, or a double-quoted `$NAME`, `${NAME}`,
+   * `$(…)` or backtick span. Absent when there is none.
+   */
+  oneWord?: string[];
+}
+
+/** Stands for a part when the folder is below home, in a command that mentions `HOME` itself (AC-STE-976.13). */
+export const HOME_NOT_READ = "HOME";
+
+/** The part that may not be reached, and every folder the command could be in. */
+export interface Unreached {
+  /** `&&`, `||`, `|`, `if`, `elif`, `else`, `while`, `until`, `for`, `select`, `case`, `function`, `&`, or `HOME_NOT_READ`. */
+  part: string;
+  /** The session's own folder included; null stands for one that is not literal. */
+  dirs: (string | null)[];
+  /** What a message needs to show the command in its plain form. */
+  form?: PlainForm;
+  /** The word that stands where this command's git command should be, when the caller could not read it. */
+  unreadWord?: string;
+}
+
+/** A command as its author wrote it, with what it takes to run it on its own. */
+export interface PlainForm {
+  /** The command's own source text, with known variables filled in. */
+  text: string;
+  /**
+   * The folder to move to first. Absent when the text already names it; null
+   * when it is not literal.
+   */
+  folder: string | null | undefined;
+  /** Variables the command set that cannot be filled in. */
+  missing: string[];
+  /** True when the command reads from a pipe, which its text doesn't show. */
+  piped?: boolean;
+  /** The program that runs the command (`xargs`), when its text alone is not the whole command. */
+  by?: string;
 }
 
 /** An unplaced wrapper and the placeholder words it substitutes at run time. */
@@ -141,6 +184,11 @@ export interface RunningDirectory {
   word: string | null;
   /** True once a `cd` has moved off the session directory. */
   moved: boolean;
+  /**
+   * Set when a part that may not have been reached chose this folder. `meant`
+   * is the folder that part moves to, where `dir` keeps the one from before it.
+   */
+  unsure?: Unreached & { meant?: string | null };
 }
 
 /** True when a word still carries an unexpanded shell expansion. */
@@ -205,10 +253,19 @@ function unresolvable(word: string): RunningDirectory {
 export function changeDirectory(cwd: RunningDirectory, raw: string | undefined): RunningDirectory {
   if (raw === undefined || raw === "-") return unresolvable(raw ?? "cd");
   const argument = expandHome(raw);
-  if (isUnexpanded(argument)) return unresolvable(argument);
-  const dir = resolvePath(cwd.dir, argument);
-  if (dir === null) return { dir: null, word: cwd.word ?? argument, moved: true };
-  return { dir, word: null, moved: true };
+  const unread = isUnexpanded(argument);
+  const dir = unread ? null : resolvePath(cwd.dir, argument);
+  const next: RunningDirectory = unread
+    ? unresolvable(argument)
+    : { dir, word: dir === null ? (cwd.word ?? argument) : null, moved: true };
+  // A step from an unproven folder stays unproven unless it names an absolute one.
+  if (cwd.unsure === undefined || (!unread && isAbsolute(argument))) return next;
+  const from = (base: string | null): string | null => (unread ? null : resolvePath(base, argument));
+  const { part, dirs, meant } = cwd.unsure;
+  return {
+    ...next,
+    unsure: { part, dirs: unique([...dirs.map(from), dir]), ...(meant === undefined ? {} : { meant: from(meant) }) },
+  };
 }
 
 /** `cd`'s own options (`-L`, `-P`, `-e`, `-@`), alone or combined (`-Pe`). */
@@ -276,12 +333,19 @@ export interface ShellFrame {
    * map is unbound. `exported` marks the names a child shell inherits.
    */
   vars: ReadonlyMap<string, ShellVariable>;
+  /**
+   * The home folder `~` and `$HOME` stand for; absent when the command mentions
+   * `HOME` in any other way, and then neither is read.
+   */
+  home?: string;
 }
 
 /** One in-command variable binding. */
 export interface ShellVariable {
   value: string | null;
   exported: boolean;
+  /** Set when a part that may not have been reached chose this value. */
+  unsure?: { part: string; values: (string | null)[] };
 }
 
 /** No word of the reading carries a quoted `$`: every reference may expand. */
@@ -305,11 +369,17 @@ const VARIABLE_REFERENCE = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0
  * value, or when the word carried a quoted `$` (`'$B'`, `\$B`) the shell never
  * expands (`literal`).
  */
-export function expandVariables(word: string, vars: ShellFrame["vars"], literal: ReadonlySet<string>): string {
+export function expandVariables(
+  word: string,
+  vars: ShellFrame["vars"],
+  literal: ReadonlySet<string>,
+  home?: string,
+): string {
   if (!word.includes("$") || literal.has(word)) return word;
   let complete = true;
   const out = word.replace(VARIABLE_REFERENCE, (ref, braced: string | undefined, bare: string | undefined) => {
-    const value = vars.get((braced ?? bare) as string)?.value ?? null;
+    const name = (braced ?? bare) as string;
+    const value = name === "HOME" ? (home ?? null) : (vars.get(name)?.value ?? null);
     if (value === null) complete = false;
     return value ?? ref;
   });
@@ -376,7 +446,8 @@ export function expandFixedDirectories(
  * THE directory-word expander: its fixed computed directories, then its
  * variables. Every directory word the walk reads (`cd` / `pushd` operands,
  * `env -C` / `sudo -D` values, git `-C` values, assignment values) goes
- * through it; a leading `~` is left to `changeDirectory`.
+ * through it; a leading `~` is left to `changeDirectory`, or rewritten to
+ * `$HOME` when the home folder is not to be read, so that it stays unread.
  */
 function expandDirectory(
   word: string,
@@ -387,7 +458,552 @@ function expandDirectory(
   // A quoted leading `~` is a directory literally named `~`: pin it as relative
   // so `changeDirectory` never reads it as home (it stays unplaced, never wrong).
   if (word.startsWith("~") && literal.has(word)) return `./${word}`;
-  return expandVariables(expandFixedDirectories(word, frame, literal, roots), frame.vars, literal);
+  if (frame.home === undefined && (word === "~" || word.startsWith("~/"))) return `$HOME${word.slice(1)}`;
+  return expandVariables(expandFixedDirectories(word, frame, literal, roots), frame.vars, literal, frame.home);
+}
+
+// ---------------------------------------------------------------------------
+// Parts that may not have been reached.
+// ---------------------------------------------------------------------------
+
+/** The most alternatives kept for one folder or value; past it, "not literal" stands for the rest. */
+const MAX_ALTERNATIVES = 16;
+
+function unique(values: readonly (string | null)[]): (string | null)[] {
+  const all = [...new Set(values)];
+  return all.length <= MAX_ALTERNATIVES ? all : [...new Set([...all.slice(0, MAX_ALTERNATIVES), null])];
+}
+
+/** Every folder this running directory could be. */
+function possibleDirs(cwd: RunningDirectory): (string | null)[] {
+  return cwd.unsure?.dirs ?? [cwd.dir];
+}
+
+/** Every value a binding could hold; an unbound name expands to nothing. */
+function possibleValues(v: ShellVariable | undefined): (string | null)[] {
+  return v === undefined ? [""] : (v.unsure?.values ?? [v.value]);
+}
+
+/** A word that reads the running directory: `$PWD`, `$(pwd)` or the checkout root. */
+const READS_RUNNING_DIRECTORY = /\$\{?PWD\b|(?:\$\(|`)\s*pwd\b|rev-parse\s+--show-toplevel/;
+
+/** A word that names the home folder: a leading `~`, or `$HOME` anywhere. */
+const HOME_WORD = /^~(?:\/|$)|\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})/;
+
+/**
+ * Every value a directory word could expand to, when it uses a variable or a
+ * running directory that a part that may not have been reached chose; else null.
+ */
+function wordUnsure(
+  word: string,
+  frame: ShellFrame,
+  literal: ReadonlySet<string>,
+  roots: CheckoutRootLookup | undefined,
+): { part: string; values: (string | null)[] } | null {
+  if (literal.has(word)) return null;
+  if (frame.home === undefined && HOME_WORD.test(word)) return { part: HOME_NOT_READ, values: [null] };
+  if (!(word.includes("$") || word.includes("`"))) return null;
+  let part: string | null = null;
+  let frames: ShellFrame[] = [frame];
+  /** True once alternatives were left out: "not literal" then stands for them. */
+  let cut = false;
+  const keepSome = (all: ShellFrame[]): ShellFrame[] => {
+    cut ||= all.length > MAX_ALTERNATIVES;
+    return all.slice(0, MAX_ALTERNATIVES);
+  };
+  const names = new Set([...word.matchAll(VARIABLE_REFERENCE)].map((m) => (m[1] ?? m[2]) as string));
+  for (const name of names) {
+    const bound = frame.vars.get(name);
+    if (bound?.unsure === undefined) continue;
+    part ??= bound.unsure.part;
+    frames = keepSome(
+      frames.flatMap((f) =>
+        bound.unsure!.values.map((value) => ({
+          ...f,
+          vars: new Map(f.vars).set(name, { value, exported: bound.exported }),
+        })),
+      ),
+    );
+  }
+  const running = frame.cwd.unsure;
+  if (running !== undefined && !frame.vars.has("PWD") && READS_RUNNING_DIRECTORY.test(word)) {
+    part ??= running.part;
+    frames = keepSome(frames.flatMap((f) => running.dirs.map((dir) => ({ ...f, cwd: { dir, word: null, moved: true } }))));
+  }
+  if (part === null) return null;
+  const values: (string | null)[] = frames.map((f) => {
+    const out = expandHome(expandDirectory(word, f, literal, roots));
+    return isUnexpanded(out) || out.length > MAX_BOUND_VALUE ? null : out;
+  });
+  return { part, values: unique(cut ? [null, ...values] : values) };
+}
+
+/**
+ * `next`, reached from `from` by the directory word `word`: unproven when what
+ * the word uses is. An empty word stays in `from`, except that a `cd` without a
+ * word goes home (`bareIsHome`).
+ */
+function stepUnsure(
+  next: RunningDirectory,
+  from: RunningDirectory,
+  word: string,
+  frame: ShellFrame,
+  literal: ReadonlySet<string>,
+  roots: CheckoutRootLookup | undefined,
+  bareIsHome = false,
+): RunningDirectory {
+  const used = wordUnsure(word, frame, literal, roots);
+  if (used === null) return next;
+  const dirs = possibleDirs(from).flatMap((base) => used.values.map((v) => (v === null || (v === "" && bareIsHome) ? null : resolvePath(base, v))));
+  return { ...next, unsure: { part: used.part, dirs: unique(dirs) } };
+}
+
+/** `from`, moved by the directory word `word` as written. */
+function enterDirectory(
+  from: RunningDirectory,
+  word: string,
+  frame: ShellFrame,
+  literal: ReadonlySet<string>,
+  roots: CheckoutRootLookup | undefined,
+): RunningDirectory {
+  const next = changeDirectory(from, expandDirectory(word, frame, literal, roots));
+  return stepUnsure(next, from, word, frame, literal, roots);
+}
+
+/** The folder a command works in: `here`, moved by each `-C` of a git argv. */
+function commandDirectory(
+  argv: readonly string[],
+  here: RunningDirectory,
+  frame: ShellFrame,
+  literal: ReadonlySet<string>,
+  roots: CheckoutRootLookup | undefined,
+): RunningDirectory {
+  let cwd = here;
+  if (!argv0Is(argv[0], "git")) return cwd;
+  let i = 1;
+  while (i < argv.length && (argv[i] as string).startsWith("-")) {
+    const token = argv[i] as string;
+    const attached = token.startsWith("-C") && token.length > 2;
+    const value = token === "-C" ? argv[i + 1] : attached ? token.slice(2) : undefined;
+    if (value !== undefined) {
+      const quoted = attached && literal.has(token) ? new Set([value]) : literal;
+      cwd = enterDirectory(cwd, value, frame, quoted, roots);
+    }
+    i += token === "-C" || GIT_VALUE_GLOBAL_OPTIONS.has(token) ? 2 : 1;
+  }
+  return cwd;
+}
+
+/** A `cd` / `pushd` whose operand uses an unproven value leaves an unproven folder behind. */
+function builtinUnsure(
+  after: ShellFrame,
+  before: ShellFrame,
+  argv: readonly string[],
+  literal: ReadonlySet<string>,
+  roots: CheckoutRootLookup | undefined,
+): ShellFrame {
+  const words = argv[0] === "builtin" ? argv.slice(1) : argv;
+  if (words[0] !== "cd" && words[0] !== "pushd") return after;
+  const operand = directoryOperand(words.filter((w) => w !== "-n"));
+  if (operand === undefined) return after;
+  if (after.cwd !== before.cwd) {
+    return { ...after, cwd: stepUnsure(after.cwd, before.cwd, operand, before, literal, roots, true) };
+  }
+  if (after.stack.length <= before.stack.length) return after;
+  const top = after.stack[after.stack.length - 1] as RunningDirectory;
+  return { ...after, stack: [...after.stack.slice(0, -1), stepUnsure(top, before.cwd, operand, before, literal, roots, true)] };
+}
+
+/**
+ * `keep`, with every folder and value that differs in `other` marked as not
+ * proven: either of the two may be the one the shell holds. `moves` says which
+ * of them the part that may not run leads to.
+ */
+function eitherFrame(keep: ShellFrame, other: ShellFrame, part: string, moves: "keep" | "other" = "keep"): ShellFrame {
+  const either = (a: RunningDirectory, b: RunningDirectory): RunningDirectory => {
+    if (a === b) return a;
+    const mover = moves === "keep" ? a : b;
+    const meant = mover.unsure?.meant !== undefined ? mover.unsure.meant : mover.dir;
+    const dirs = unique([...possibleDirs(a), ...possibleDirs(b)]);
+    return { ...a, unsure: { part, dirs, ...(meant === a.dir ? {} : { meant }) } };
+  };
+  const vars = new Map(keep.vars);
+  for (const [name, v] of keep.vars) {
+    const o = other.vars.get(name);
+    if (o !== v) vars.set(name, { ...v, unsure: { part, values: unique([...possibleValues(v), ...possibleValues(o)]) } });
+  }
+  let { stack } = keep;
+  if (stack !== other.stack && stack.length === other.stack.length) {
+    stack = stack.map((d, i) => either(d, other.stack[i] as RunningDirectory));
+  } else if (stack !== other.stack) {
+    // Entries can't be paired: each may be any of them.
+    const dirs = unique([...new Set([...stack, ...other.stack, other.cwd])].flatMap(possibleDirs));
+    stack = stack.map((d) => ({ ...d, unsure: { ...d.unsure, part, dirs } }));
+  }
+  return { ...keep, cwd: either(keep.cwd, other.cwd), vars, stack };
+}
+
+/**
+ * `end`, with its folder, values and stack marked as not known: the reading that
+ * began in `start` held a compound whose end was never seen, named by `part`.
+ */
+function unsettledFrame(end: ShellFrame, start: ShellFrame, part: string): ShellFrame {
+  const anyDir = (...from: RunningDirectory[]) => ({ part, dirs: unique([...from.flatMap(possibleDirs), null]), meant: null });
+  const vars = new Map(end.vars);
+  for (const [name, v] of end.vars) {
+    vars.set(name, { ...v, unsure: { part, values: unique([...possibleValues(start.vars.get(name)), ...possibleValues(v), null]) } });
+  }
+  const stack = end.stack.map((d) => ({ ...d, unsure: anyDir(d) }));
+  return { ...end, cwd: { ...end.cwd, unsure: anyDir(start.cwd, end.cwd) }, vars, stack };
+}
+
+/** One compound body (or the whole reading): its and-or list and the parts still open. */
+interface Level {
+  kind: "top" | "if" | "loop" | "brace" | "sub" | "arm";
+  /** The `case` arm this level is, for `kind: "arm"`. */
+  arm?: number;
+  /** The frame before the body that may not run, and the name of that part. */
+  start?: ShellFrame;
+  part?: string;
+  /** The frame before a body that is this one compound (a function's, or a loop's without `do`), and whose body it is. */
+  bodyStart?: ShellFrame;
+  bodyOf?: string;
+  /** How many commands had been read when this compound began. */
+  opened?: number;
+  /** The `case` whose arms were last read here, with the frame before its first arm. */
+  lastCase?: { id: number; frame: ShellFrame };
+  /** The frame before a `for` / `select` header bound its variable. */
+  headerStart?: ShellFrame;
+  /** The frame before the current command, and the `|` or `&` that may run it apart from the shell. */
+  commandStart?: ShellFrame;
+  apart?: string;
+  /** Whether a command of the current and-or list was negated. */
+  negated?: boolean;
+  /** The folder a later branch of an `if` starts in, as the branch itself reads it. */
+  entered?: RunningDirectory;
+  /** True while the list so far is made of commands that do not stop a `&&` chain. */
+  exempt: boolean;
+  commandExempt?: boolean;
+  andStart?: ShellFrame;
+  orStart?: ShellFrame;
+  /** The frame before the current and-or list. */
+  listStart?: ShellFrame;
+  /** The folders the commands of that list began in. */
+  trail?: RunningDirectory[];
+  /** The folder behind a `||`, as that part reads it and as the commands after it do. */
+  behindOr?: { read: RunningDirectory; after: RunningDirectory };
+}
+
+/**
+ * True when a `&&` after this command is still reached: a `cd`, an `export` of
+ * assignments, plain assignments, `true` or `:`. An assignment with a command
+ * substitution takes the substitution's status, so it is not one of them.
+ */
+function keepsChain(words: readonly string[], substitutes: boolean): boolean {
+  const [first] = words;
+  if (first === "cd" || first === "true" || first === ":") return true;
+  if (substitutes) return false;
+  const operands = first === "export" ? words.slice(1) : words;
+  return operands.every((w) => ASSIGNMENT.test(w));
+}
+
+/** What may follow a loop header before its body: its `do`, or the `in` that a newline put off. */
+const HEADER_NEXT: ReadonlySet<string> = new Set(["do", "in"]);
+
+/** The word that ends a compound body, with the kind of body it ends. */
+const CLOSERS: ReadonlyMap<string, Level["kind"]> = new Map([["}", "brace"], ["fi", "if"], ["done", "loop"]]);
+
+/**
+ * Follows the connectors and compound bodies of one reading, marking what a part
+ * that may not have been reached changed once that part ends.
+ */
+class Reach {
+  private readonly levels: Level[] = [{ kind: "top", exempt: true }];
+  /** The open lists that `&` or `|&` ends, with the frame and the bodies they began in. */
+  private readonly lists: { part: "|" | "&"; frame: ShellFrame; levels: Level[]; joined?: boolean }[] = [];
+
+  /** Compounds that were left without their closer: which commands were read since each began. */
+  readonly unended: { from: number; to: number; part: string }[] = [];
+
+  /** `read` counts the commands read so far. */
+  constructor(public frame: ShellFrame, private readonly read: () => number) {}
+
+  private get top(): Level {
+    return this.levels[this.levels.length - 1] as Level;
+  }
+
+  private mark(start: ShellFrame | undefined, part: string): void {
+    if (start !== undefined) this.frame = eitherFrame(this.frame, start, part);
+  }
+
+  /** A branch that didn't move leaves the folder the branch before it moves to as the one meant. */
+  private leaveBranch(level: Level): void {
+    const { cwd } = this.frame;
+    if (level.entered === undefined || cwd !== level.entered || cwd.unsure === undefined) return;
+    const { part, dirs } = cwd.unsure;
+    this.frame = { ...this.frame, cwd: { ...cwd, unsure: { part, dirs } } };
+  }
+
+  private finishCommand(level: Level): void {
+    if (level.commandStart === undefined) return;
+    if (level.apart !== undefined) this.mark(level.commandStart, level.apart);
+    level.exempt &&= level.commandExempt === true;
+    level.commandStart = undefined;
+    level.apart = undefined;
+  }
+
+  /**
+   * Behind `cd X && b ||` the `cd` may be what failed, so that part's folder is
+   * any the list was in. After the part the `cd` counts again (`cd X || exit`).
+   */
+  private enterOr(level: Level): void {
+    const { cwd } = this.frame;
+    const trail = level.trail ?? [];
+    if (trail.every((d) => d === cwd)) return;
+    const dirs = unique([...trail, cwd].flatMap(possibleDirs));
+    const read = { ...cwd, unsure: { ...cwd.unsure, part: "||", dirs } };
+    level.behindOr = { read, after: cwd };
+    this.frame = { ...this.frame, cwd: read };
+  }
+
+  private leaveOr(level: Level): void {
+    if (level.behindOr !== undefined && this.frame.cwd === level.behindOr.read) {
+      this.frame = { ...this.frame, cwd: level.behindOr.after };
+    }
+    level.behindOr = undefined;
+  }
+
+  private endChain(level: Level = this.top): void {
+    this.finishCommand(level);
+    this.leaveOr(level);
+    this.mark(level.orStart, "||");
+    this.mark(level.andStart, "&&");
+    level.orStart = level.andStart = undefined;
+    level.exempt = true;
+  }
+
+  /** A command begins, joined to the one before it by `before`. */
+  command(before: Connector | undefined, exempt: boolean, piped: boolean): void {
+    const level = this.top;
+    if (before === "|") {
+      level.apart = "|";
+      this.finishCommand(level);
+    } else if (before === "&&") {
+      this.finishCommand(level);
+      this.leaveOr(level);
+      this.mark(level.orStart, "||");
+      level.orStart = undefined;
+      if (!level.exempt) level.andStart ??= this.frame;
+    } else if (before === "||") {
+      this.finishCommand(level);
+      this.leaveOr(level);
+      this.mark(level.orStart, "||");
+      this.mark(level.andStart, "&&");
+      level.andStart = undefined;
+      level.orStart = this.frame;
+      this.enterOr(level);
+    } else {
+      this.endChain(level);
+      level.negated = false;
+      level.listStart = this.frame;
+      level.trail = [];
+    }
+    // Within the `||` part, the folder it was entered in stands for itself.
+    const began = level.behindOr?.read === this.frame.cwd ? level.behindOr.after : this.frame.cwd;
+    if (level.trail?.includes(began) === false) level.trail.push(began);
+    if (before === "&&" || before === "||") {
+      const list = this.lists[this.lists.length - 1];
+      if (list?.levels.at(-1) === level) list.joined = true;
+    }
+    level.commandStart = this.frame;
+    level.commandExempt = exempt;
+    level.apart = piped || before === "|" ? "|" : undefined;
+  }
+
+  open(level: Omit<Level, "exempt">): void {
+    this.levels.push({ ...level, exempt: true });
+  }
+
+  /** The next branch of the open `if` or loop: it may not run. */
+  branch(kind: "if" | "loop", part: string): void {
+    const level = this.top;
+    if (level.kind !== kind) return;
+    if (part === "if" && level.andStart !== undefined && level.negated !== true) {
+      // `if a && cd X; then` runs its body only when the whole chain ran.
+      this.finishCommand(level);
+      const ran = this.frame;
+      this.endChain(level);
+      level.start = this.frame;
+      level.part = part;
+      this.frame = ran;
+      return;
+    }
+    this.endChain(level);
+    this.leaveBranch(level);
+    const other = kind === "if" && level.start !== undefined ? level.start.cwd : undefined;
+    this.mark(level.start, level.part as string);
+    if (other !== undefined) this.startOver(level, other);
+    level.start = level.headerStart ?? this.frame;
+    level.part = part;
+  }
+
+  /** This branch or arm runs instead of the ones before it, so it starts where they did: in `other`. */
+  private startOver(level: Level, other: RunningDirectory): void {
+    const { cwd } = this.frame;
+    if (cwd.unsure === undefined || cwd === other) return;
+    const meant = other.unsure?.meant !== undefined ? other.unsure.meant : other.dir;
+    this.frame = { ...this.frame, cwd: { ...cwd, unsure: { ...cwd.unsure, meant } } };
+    level.entered = this.frame.cwd;
+  }
+
+  /** The word the open `if` / loop was opened with, or `elif` / `else` for its later branches. */
+  get part(): string | undefined {
+    return this.top.part;
+  }
+
+  private pop(ended = false): void {
+    const level = this.top;
+    if (!ended && level.opened !== undefined) {
+      this.unended.push({ from: level.opened, to: this.read(), part: level.part ?? (level.kind === "brace" ? "{" : level.kind) });
+    }
+    this.endChain(level);
+    this.leaveBranch(level);
+    if (level.part !== undefined) this.mark(level.start, level.part);
+    this.mark(level.bodyStart, level.bodyOf ?? "function");
+    this.levels.pop();
+  }
+
+  /** The closer of a `kind` body; `piped` when the whole compound feeds a pipe. */
+  close(kind: Level["kind"], piped: boolean): void {
+    const level = this.top;
+    if (level.kind !== kind || this.levels.length === 1) return;
+    this.pop(true);
+    // `fi &` runs the whole list of that `if` apart from the shell, though the list was opened at its `fi`.
+    const list = this.lists[this.lists.length - 1];
+    if (piped) this.top.apart = "|";
+    else if (list?.levels.includes(level)) {
+      if (list.part === "&") this.mark(this.top.listStart, "&");
+      else this.top.apart = list.part;
+    }
+  }
+
+  /**
+   * A list that `&` or `|&` ends begins. It is no body of its own: a compound
+   * may open or end inside it (`if a & then`, `fi & b`).
+   */
+  openList(part: "|" | "&"): void {
+    this.endChain();
+    this.lists.push({ part, frame: this.frame, levels: [...this.levels] });
+  }
+
+  /**
+   * That list ends: the shell keeps the folder from before it, unless a compound
+   * straddles its edge or it is a chain: of `a && b &`, zsh runs `a` in the shell.
+   */
+  closeList(): void {
+    const list = this.lists.pop();
+    if (list === undefined) return;
+    this.endChain();
+    const whole = list.levels.length === this.levels.length && list.levels.every((l, i) => l === this.levels[i]);
+    this.frame = whole && list.part === "&" && list.joined !== true ? list.frame : eitherFrame(list.frame, this.frame, list.part, "other");
+  }
+
+  /** Leave the `case` arms that are not in `arms`. */
+  leaveArms(arms: readonly number[]): void {
+    const still = new Set(arms);
+    const gone = this.levels.findIndex((l) => l.kind === "arm" && !still.has(l.arm as number));
+    const floor = this.levels.map((l) => l.kind).lastIndexOf("sub");
+    if (gone > floor) while (this.levels.length > gone) this.pop();
+  }
+
+  /** Leave the `case` arms the next segment is not in, and enter the ones it is. */
+  arms(arms: readonly number[], cases: readonly number[], before: Connector | undefined): Connector | undefined {
+    this.leaveArms(arms);
+    const open = new Set(this.levels.map((l) => l.arm));
+    for (const [depth, arm] of arms.entries()) {
+      if (open.has(arm)) continue;
+      this.command(before, false, false);
+      const outer = this.top;
+      const id = cases[depth] as number;
+      if (outer.lastCase?.id !== id) outer.lastCase = { id, frame: this.frame };
+      this.open({ kind: "arm", arm, start: this.frame, part: "case" });
+      this.startOver(this.top, outer.lastCase.frame.cwd);
+      before = undefined;
+    }
+    return before;
+  }
+
+  /** Close every body down to and including the innermost subshell. */
+  closeSubshell(): void {
+    while (this.levels.length > 1 && this.top.kind !== "sub") this.pop();
+    if (this.levels.length > 1) this.pop();
+  }
+
+  /** The frame once every open part has ended. */
+  finish(): ShellFrame {
+    while (this.levels.length > 1) this.pop();
+    this.endChain();
+    return this.frame;
+  }
+
+  /**
+   * Read the reserved words that lead a segment and begin its command.
+   * `functionBody` says a function header is waiting for its body; the result
+   * says whether it still is. A loop header may wait as well: a body without
+   * `do` is one compound, or in zsh one command.
+   */
+  segment(item: Extract<LexItem, { kind: "segment" }>, before: Connector | undefined, functionBody: boolean): boolean {
+    const words = item.words.slice(leadingRedirections(item.words, item.quotedOperator));
+    let k = 0;
+    let negated = false;
+    let closed = false;
+    let bodyOf = functionBody ? "function" : undefined;
+    const header = this.top;
+    if (header.headerStart !== undefined && header.start === undefined && words[0] !== undefined && !HEADER_NEXT.has(words[0])) {
+      bodyOf = header.part;
+      this.endChain(header);
+      this.levels.pop();
+    }
+    const compound = (kind: "if" | "loop" | "brace", rest: Omit<Level, "exempt" | "kind"> = {}): void => {
+      this.command(before, false, false);
+      this.open({ kind, opened: this.read(), ...rest, ...(bodyOf === undefined ? {} : { bodyStart: this.frame, bodyOf }) });
+      before = undefined;
+      bodyOf = undefined;
+      functionBody = false;
+    };
+    for (; k < words.length; k++) {
+      const w = words[k] as string;
+      if (w === "!" || w === "time" || w === "-p") negated = true;
+      else if (w === "function" && k + 1 < words.length) {
+        functionBody = true;
+        bodyOf = "function";
+        k += 1;
+      } else if (w === "{") compound("brace");
+      else if (w === "if") compound("if");
+      else if (w === "while" || w === "until") compound("loop", { part: w });
+      else if (w === "then") {
+        if (this.part === undefined) this.branch("if", "if");
+      } else if (w === "elif" || w === "else") this.branch("if", w);
+      else if (w === "do") this.branch("loop", this.part ?? "for");
+      else if (CLOSERS.has(w)) {
+        this.close(CLOSERS.get(w) as Level["kind"], item.pipe === true);
+        closed = true;
+      } else break;
+    }
+    const rest = words.slice(k);
+    const first = rest[0];
+    // Only redirections can follow a closer (`} > log`): no command begins.
+    if (first === undefined || closed) return functionBody;
+    if (HEADER_WORDS.has(first)) {
+      compound("loop", { part: first, headerStart: this.frame });
+      return false;
+    }
+    const substitutes = item.subs.some((s) => s.arithmetic !== true);
+    this.command(before, !negated && keepsChain(rest, substitutes), item.pipe === true);
+    if (negated) this.top.negated = true;
+    if (bodyOf !== undefined) this.top.apart = bodyOf;
+    return false;
+  }
 }
 
 /**
@@ -418,11 +1034,22 @@ function bindAssignments(
     const value =
       raw.includes("$") && literal.has(w)
         ? null
-        : expandDirectory(raw, { ...frame, vars }, NO_LITERALS, roots);
+        : expandDirectory(literal.has(w) ? raw : homeTilde(raw, frame), { ...frame, vars }, NO_LITERALS, roots);
     const keep = value !== null && !isUnexpanded(value) && value.length <= MAX_BOUND_VALUE;
-    vars.set(name, { value: keep ? value : null, exported: exported || (vars.get(name)?.exported ?? false) });
+    const quotedTilde = literal.has(w) && raw.startsWith("~");
+    const unsure = quotedTilde ? null : wordUnsure(raw, { ...frame, vars }, literal.has(w) ? literal : NO_LITERALS, roots);
+    vars.set(name, {
+      value: keep ? value : null,
+      exported: exported || (vars.get(name)?.exported ?? false),
+      ...(unsure === null ? {} : { unsure }),
+    });
   }
   return { ...frame, vars };
+}
+
+/** An assigned value with its unquoted leading `~` read as the home folder, when that is known. */
+function homeTilde(raw: string, frame: ShellFrame): string {
+  return frame.home === undefined ? raw : expandHome(raw);
 }
 
 /** A shell variable name. */
@@ -596,14 +1223,20 @@ function rowOf<T>(table: Readonly<Record<string, T>>, key: string | undefined): 
  * answer about the wrong repository) or carries it past the `)` in the second.
  * Modelling the boundary explicitly is what lets both be answered correctly.
  */
+type Connector = "&&" | "||" | "|";
+
 type LexItem =
   | {
       kind: "segment";
       words: string[];
+      /** The segment's source text, as written. */
+      text: string;
       subs: Lexed[];
       caseArm: boolean;
       /** Words that carry a QUOTED `$` (`'$B'`, `\$B`): never variable-expanded. */
       literal: Set<string>;
+      /** Words whose expansions all stay one word; a text also written loose is left out. */
+      oneWord: Set<string>;
       /**
        * Indexes into `words` of the words whose redirection operator is QUOTED
        * (`'>/dev/null; git x'`, `2'>'x`): bash passes them on as arguments, so
@@ -615,8 +1248,15 @@ type LexItem =
       heredocs: PendingHeredoc[];
       /** True when an unquoted `|` (or `|&`) ends this segment: its output is the next segment's input. */
       pipe?: boolean;
+      /** The connector that joins this segment to the command before it. */
+      before?: Connector;
+      /** The `case` arms this segment sits in, outermost first. */
+      arms: number[];
+      /** The `case` each of those arms belongs to. */
+      cases: number[];
     }
-  | { kind: "open"; background?: boolean }
+  /** `pipe` marks the list a `|&` wraps. */
+  | { kind: "open"; background?: boolean; pipe?: boolean; before?: Connector }
   | { kind: "close" }
   /**
    * STE-953 (AC-STE-953.14): the extent of an and-or list sent to the background with `&` when it holds a
@@ -670,6 +1310,15 @@ interface PendingHeredoc {
 function opensSubstitution(src: string, at: number): boolean {
   return src[at] === "`" || (src[at] === "$" && src[at + 1] === "(");
 }
+
+/** What follows the `$` of a variable that is one word inside double quotes: `NAME` or `{NAME}`. */
+const QUOTED_VARIABLE = /^(?:[A-Za-z_]|\{[A-Za-z_]\w*\})/;
+
+/** Unquoted characters that start an expansion. */
+const UNQUOTED_EXPANDS = /[$`~*?[{]/;
+
+/** A whole word assigning a value that begins with `~`. */
+const ASSIGNED_TILDE = /^[A-Za-z_][A-Za-z0-9_]*=~\S*$/;
 
 /** Characters that end an unquoted heredoc delimiter word. */
 const DELIMITER_END = /[\s;&|()<>]/;
@@ -962,6 +1611,13 @@ function lex(
    */
   let quotedTilde = false;
   let literal = new Set<string>();
+  /** True once the current word holds a quoted `$` or expansion that stays one word. */
+  let held = false;
+  /** True once the current word holds anything that may expand to other than one word. */
+  let loose = false;
+  let heldWords = new Set<string>();
+  let looseWords = new Set<string>();
+  const oneWordSet = (): Set<string> => new Set([...heldWords].filter((w) => !looseWords.has(w)));
   /** Where the current word's first quoted or escaped character sits, or -1. */
   let quotedAt = -1;
   let quotedOperator = new Set<number>();
@@ -992,6 +1648,20 @@ function lex(
    */
   const cases: Array<"pattern" | "body"> = [];
   const inPattern = (): boolean => cases[cases.length - 1] === "pattern";
+  /** The arm each open `case` is in, by depth. */
+  const armIds: number[] = [];
+  let armCount = 0;
+  /** The number of each open `case`, by depth. */
+  const caseIds: number[] = [];
+  let caseCount = 0;
+  /** The connector read since the last segment or `(`. */
+  let connector: Connector | undefined;
+  /** Where the next segment sits: its connector (taken once) and its arms. */
+  const place = (): { before?: Connector; arms: number[]; cases: number[] } => {
+    const before = connector;
+    connector = undefined;
+    return { before, arms: armIds.slice(0, cases.length), cases: caseIds.slice(0, cases.length) };
+  };
   /**
    * Where the current and-or list began in `items`, one entry per open scope.
    * A trailing single `&` runs that WHOLE list in a background subshell, so
@@ -1029,22 +1699,40 @@ function lex(
     }
   };
 
+  /** Where the current segment's first word starts, and the character being read. */
+  let segmentFrom = start;
+  let position = start;
+  const segmentText = (): string => text.slice(segmentFrom, position).trim();
+
   const pushSegment = (): void => {
     if (words.length > 0 || subs.length > 0) {
-      items.push({ kind: "segment", words, subs, caseArm: cases.length > 0, literal, quotedOperator, heredocs: opened });
+      items.push({ kind: "segment", words, text: segmentText(), subs, caseArm: cases.length > 0, literal, oneWord: oneWordSet(), quotedOperator, heredocs: opened, ...place() });
     }
     clearWords();
     subs = [];
     opened = [];
     literal = new Set();
+    heldWords = new Set();
+    looseWords = new Set();
   };
   const endWord = (): void => {
+    // A quote or escape before the first `/` of an assigned `~…` leaves it a plain `~`.
+    if (quotedAt !== -1 && ASSIGNED_TILDE.test(word)) {
+      const slash = word.indexOf("/");
+      if (quotedAt <= (slash === -1 ? word.length : slash)) quotedTilde = true;
+    }
     if (started && (quotedDollar || quotedTilde)) literal.add(word);
+    // A `$` that is plain text expands to nothing else, so the word stays one word.
+    if (quotedDollar) held = true;
     // A redirection needs its operator unquoted: only the head before the first quote counts.
     const operatorQuoted = started && quotedAt !== -1 && !REDIRECTION.test(word.slice(0, quotedAt));
     quotedAt = -1;
     quotedDollar = false;
     quotedTilde = false;
+    if (loose) looseWords.add(word);
+    else if (held) heldWords.add(word);
+    held = false;
+    loose = false;
     if (started) {
       if (cases.length > 0 && word === "esac" && (words.length === 0 || inPattern())) {
         // `esac` closes the innermost case, whether it follows `;;` or ends the last arm.
@@ -1059,6 +1747,8 @@ function lex(
           words = words.slice(0, k);
           pushSegment();
           cases.push("pattern");
+          caseCount += 1;
+          caseIds[cases.length - 1] = caseCount;
         }
       }
     }
@@ -1069,13 +1759,15 @@ function lex(
   const flush = (): void => {
     endWord();
     if (words.length > 0) {
-      items.push({ kind: "segment", words, subs, caseArm: cases.length > 0, literal, quotedOperator, heredocs: opened });
+      items.push({ kind: "segment", words, text: segmentText(), subs, caseArm: cases.length > 0, literal, oneWord: oneWordSet(), quotedOperator, heredocs: opened, ...place() });
       trackCompound(words);
     }
     clearWords();
     subs = [];
     opened = [];
     literal = new Set();
+    heldWords = new Set();
+    looseWords = new Set();
   };
 
   /**
@@ -1223,6 +1915,8 @@ function lex(
   }
 
   for (let i = start; i < text.length; i += 1) {
+    position = i;
+    if (!started && words.length === 0 && subs.length === 0) segmentFrom = i;
     const ch = text[i] as string;
 
     if (quote === "'") {
@@ -1246,8 +1940,13 @@ function lex(
         continue;
       }
       if (opensSubstitution(text, i)) {
+        held = true;
         i = readSub(i);
         continue;
+      }
+      if (ch === "$") {
+        if (QUOTED_VARIABLE.test(text.slice(i + 1))) held = true;
+        else loose = true;
       }
       if (ch === "~" && word === "") quotedTilde = true;
       word += ch;
@@ -1300,6 +1999,8 @@ function lex(
       i = (newline === -1 ? text.length : newline) - 1;
       continue;
     }
+    // Unquoted: an expansion, brace list or pattern may make any number of words.
+    if (UNQUOTED_EXPANDS.test(ch)) loose = true;
     if (ch === "$" && text[i + 1] === "{") braces += 1;
     else if (ch === "}" && braces > 0) braces -= 1;
     else if (ch === "$" && text[i + 1] === "[") {
@@ -1324,6 +2025,8 @@ function lex(
         endWord();
         clearWords();
         cases[cases.length - 1] = "body";
+        armCount += 1;
+        armIds[cases.length - 1] = armCount;
       } else if (ch === "(" || ch === "|" || ch === ";" || /\s/.test(ch)) {
         endWord();
       } else {
@@ -1351,7 +2054,8 @@ function lex(
       const regex = words[words.length - 1] === "=~" && words.lastIndexOf("[[") > words.lastIndexOf("]]");
       if (wordParens === null && (arithmetic || extglob || regex)) wordParens = depth;
       flush();
-      items.push({ kind: "open" });
+      items.push({ kind: "open", before: connector });
+      connector = undefined;
       listStarts.push(items.length);
       bgStarts.push(items.length);
       compound.push(0);
@@ -1406,6 +2110,7 @@ function lex(
     if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
       flush();
       i += 1;
+      connector = ch === "&" ? "&&" : "||";
       continue;
     }
     // A single `&` (background) separates segments too, and so does the `&` of
@@ -1423,7 +2128,7 @@ function lex(
         const from = listStarts[top] as number;
         const bgFrom = compoundOpen() ? from : Math.min(bgStarts[top] as number, from);
         const background = !piped && !operator;
-        items.splice(from, 0, { kind: "open", background });
+        items.splice(from, 0, { kind: "open", background, pipe: piped });
         if (background && bgFrom < from) {
           items.splice(bgFrom, 0, { kind: "bgopen" });
           items.push({ kind: "close" }, { kind: "bgclose" });
@@ -1447,6 +2152,7 @@ function lex(
       const last = items[items.length - 1];
       if (ch === "|" && items.length > before && last !== undefined && last.kind === "segment") last.pipe = true;
       if (ch !== "|") newList();
+      else connector = "|";
       if (ch === "\n" && pending.length > 0) {
         i = skipHeredocBodies(text, i + 1, pending) - 1;
         for (const heredoc of pending) {
@@ -1466,6 +2172,7 @@ function lex(
     word += ch;
     started = true;
   }
+  position = text.length;
   flush();
   if (depth !== 0) balanced = false;
 
@@ -2202,10 +2909,14 @@ function groupFed(items: readonly LexItem[], index: number): { body: string; quo
 interface WalkState {
   rules: ReadingRules;
   out: ShellInvocation[];
+  /** Per entry of `out`: what a refusal of it would say, its folder left open. */
+  forms: (() => PlainForm)[];
   /** False once any read scope's parentheses fail to pair. */
   balanced: boolean;
   /** The injected checkout-root lookup, for `$(git rev-parse --show-toplevel)`. */
   roots: CheckoutRootLookup | undefined;
+  /** The session's own folder. */
+  session: string;
 }
 
 /** What a nested reading inherits from the command that carries it. */
@@ -2222,6 +2933,8 @@ interface Carrier {
   unplaced: UnplacedWrapper | null;
   /** True when the carrying command runs in an asynchronous list. */
   background?: boolean;
+  /** True when the carrying command reads from a pipe. */
+  piped?: boolean;
   /** True while walking an arithmetic `$((…))` body, whose `&` marks nothing. */
   arith?: boolean;
 }
@@ -2240,13 +2953,89 @@ function walkString(text: string, frame: ShellFrame, carrier: Carrier, state: Wa
   return walk(inner, frame, carrier, state);
 }
 
+/** A value that reads the same unquoted as it did through its variable. */
+const PLAIN_VALUE = /^[A-Za-z0-9_./@:+,=-]+$/;
+
+/** Reserved words and a function header in front of a command: not part of it. */
+const LEADING_FRAME = /^(?:(?:\{|\}|if|then|elif|else|fi|while|until|do|done|!)\s+|function\s+\S+\s+)+/;
+
+/**
+ * A command's source text with the variables the command set filled in. Only a
+ * simple `$NAME` / `${NAME}` the shell would expand in place is touched; the
+ * author's quoting stays as it is.
+ */
+function filledText(source: string, vars: ShellFrame["vars"]): { text: string; missing: string[] } {
+  const written = source.replace(LEADING_FRAME, "");
+  const missing = new Set<string>();
+  const reference = /^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/;
+  let text = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < written.length; ) {
+    const ch = written[i] as string;
+    let end = i + 1;
+    let piece: string | null = null;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+    } else if (ch === "\\") {
+      end = i + 2;
+    } else if (ch === "`" || written.startsWith("$(", i)) {
+      end = ch === "`" ? closingBacktick(written, i) : readSubstitution(written, i);
+      for (const m of written.slice(i, end).matchAll(VARIABLE_REFERENCE)) {
+        const name = (m[1] ?? m[2]) as string;
+        if (vars.has(name)) missing.add(name);
+      }
+    } else if (ch === '"') {
+      quote = quote === null ? '"' : null;
+    } else if (ch === "'" && quote === null) {
+      quote = "'";
+    } else if (ch === "$") {
+      const found = reference.exec(written.slice(i));
+      const name = found?.[1] ?? found?.[2];
+      if (found !== null && name !== undefined) {
+        end = i + found[0].length;
+        const bound = vars.get(name);
+        if (bound !== undefined) {
+          if (bound.value !== null && PLAIN_VALUE.test(bound.value)) piece = bound.value;
+          else missing.add(name);
+        }
+      }
+    }
+    text += piece ?? written.slice(i, end);
+    i = end;
+  }
+  return { text, missing: [...missing] };
+}
+
+/** The index just past the backtick that closes the one at `at`. */
+function closingBacktick(text: string, at: number): number {
+  for (let i = at + 1; i < text.length; i++) {
+    if (text[i] === "\\") i += 1;
+    else if (text[i] === "`") return i + 1;
+  }
+  return text.length;
+}
+
+/** The plain form of a command whose folder, or a word naming it, is not proven. */
+function plainForm(source: string, frame: ShellFrame, here: RunningDirectory, used: RunningDirectory): PlainForm {
+  let folder: string | null | undefined;
+  if (here.unsure !== undefined) folder = here.unsure.meant !== undefined ? here.unsure.meant : here.dir;
+  else if (used.dir === null) folder = null;
+  return { ...filledText(source, frame.vars), folder };
+}
+
 function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkState): ShellFrame {
   const { rules, out, roots } = state;
-  let frame = start;
+  const reach = new Reach(start, () => out.length);
+  /** True between a function header and its body. */
+  let functionBody = false;
   /** The frames the enclosing subshells will restore on their `)`. */
   const scopes: ShellFrame[] = [];
+  /** Per open scope: whether it is a list that `&` or `|&` ends, not a subshell. */
+  const scopeList: ("|" | "&" | null)[] = [];
   /** Per open scope: whether it is an asynchronous list. */
   const scopeBackground: boolean[] = [];
+  /** Per open scope: whether it reads from a pipe. */
+  const scopePiped: boolean[] = [];
   let backgroundDepth = 0;
 
   for (let index = 0; index < lexed.items.length; index++) {
@@ -2260,22 +3049,56 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
       continue;
     }
     if (item.kind === "open") {
-      // A subshell INHERITS the current frame and hands it back on close.
-      scopes.push(frame);
+      // An empty `()` after a name is a function header, not a scope.
+      const previous = lexed.items[index - 1];
+      if (
+        item.background === undefined &&
+        lexed.items[index + 1]?.kind === "close" &&
+        previous?.kind === "segment" &&
+        !previous.words.at(-1)?.endsWith("=")
+      ) {
+        functionBody = true;
+        index += 1;
+        continue;
+      }
+      const next = lexed.items.slice(index + 1).find((i) => i.kind === "segment");
+      if (next?.kind === "segment") reach.leaveArms(next.arms);
+      const list = item.background === undefined ? null : item.pipe === true ? "|" : "&";
+      if (list !== null) reach.openList(list);
+      else {
+        reach.command(item.before, false, false);
+        functionBody = false;
+        // A subshell INHERITS the current frame and hands it back on close.
+        scopes.push(reach.frame);
+        reach.open({ kind: "sub" });
+      }
+      scopeList.push(list);
+      scopePiped.push(item.before === "|");
       const bg = item.background === true && carrier.arith !== true;
       scopeBackground.push(bg);
       if (bg) backgroundDepth += 1;
       continue;
     }
     if (item.kind === "close") {
-      frame = scopes.pop() ?? frame;
+      if ((scopeList.pop() ?? null) !== null) reach.closeList();
+      else {
+        reach.closeSubshell();
+        reach.frame = scopes.pop() ?? reach.frame;
+      }
       if (scopeBackground.pop() === true) backgroundDepth -= 1;
+      scopePiped.pop();
       continue;
     }
     const background = carrier.background === true || backgroundDepth > 0;
+    const piped = carrier.piped === true || item.before === "|" || scopePiped.includes(true);
 
     const caseArm = carrier.caseArm || item.caseArm;
     const down = carrier.level + 1;
+
+    const before = reach.arms(item.arms, item.cases, item.before);
+    if (rules.reservedWords) functionBody = reach.segment(item, before, functionBody);
+    else reach.command(before, false, item.pipe === true);
+    let frame = reach.frame;
 
     // A substitution runs first, in a subshell of the running directory, and
     // never under the unplaced wrapper of the command it is spliced into.
@@ -2307,7 +3130,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
         if (name !== undefined && NAME.test(name)) {
           const vars = new Map(frame.vars);
           forgetValue(vars, name);
-          frame = { ...frame, vars };
+          reach.frame = { ...frame, vars };
         }
         continue;
       }
@@ -2328,7 +3151,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
 
       // `env -C DIR` and `sudo -D DIR` move this command only, not the shell.
       let here = frame.cwd;
-      for (const d of stripped.chdirs) here = changeDirectory(here, expandDirectory(d, { ...frame, cwd: here }, item.literal, roots));
+      for (const d of stripped.chdirs) here = enterDirectory(here, d, { ...frame, cwd: here }, item.literal, roots);
       const at: ShellFrame = { ...frame, cwd: here };
 
       // `watch CMD`, `env -S STRING`: a command string, read like a nested shell.
@@ -2339,14 +3162,14 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
       if (argv.length === 0) {
         // A segment of bare `NAME=value` words binds them for later segments.
         if (stripped.wrappers.length === 0 && unplaced === null && stripped.assignments.length > 0) {
-          frame = bindAssignments(frame, stripped.assignments, item.literal, false, roots);
+          frame = reach.frame = bindAssignments(frame, stripped.assignments, item.literal, false, roots);
         }
         continue;
       }
 
       const nested = rules.nestedShells ? nestedString(raw, operators) : null;
       if (nested !== null) {
-        const carried: Carrier = { level: down, chain: [...wrappers, argv[0] as string], chainWords: [...wrapperWords, [argv[0] as string]], caseArm, unplaced, background };
+        const carried: Carrier = { level: down, chain: [...wrappers, argv[0] as string], chainWords: [...wrapperWords, [argv[0] as string]], caseArm, unplaced, background, piped };
         // A child shell (`sh -c`) sees only exported variables; a string the
         // outer shell expanded (no quoted `$`) already carries the values.
         const inherited =
@@ -2358,7 +3181,7 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
           // Only `eval` runs in THIS shell, so only its frame — its `cd` AND its
           // `export`s — outlives it: `eval 'export GIT_DIR=x'; git commit`.
           if (nested.inPlace && stripped.chdirs.length === 0 && unplaced === null) {
-            frame = after;
+            frame = reach.frame = after;
           }
           continue;
         }
@@ -2389,6 +3212,11 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
       // An unread heredoc script is carried as the shell's last word, as an
       // unread `-c` string is, so a reader can still see what it spells.
       const shown = script !== null ? [...argv, script.body as string] : argv;
+      const used = commandDirectory(argv, here, at, item.literal, roots);
+      const unsure = used.unsure;
+      const oneWord = argv.filter((w) => item.oneWord.has(w));
+      const source = { piped, ...(unplaced === null ? {} : { by: unplaced.by }) };
+      state.forms.push(() => ({ ...filledText(item.text, frame.vars), folder: null, ...source }));
       out.push({
         argv: unplaced === null ? expandGitDirectories(shown, at, item.literal, roots) : shown,
         dir: here.dir,
@@ -2402,6 +3230,14 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
         caseArm,
         unplaced,
         background,
+        ...(oneWord.length === 0 ? {} : { oneWord }),
+        ...(unsure === undefined ? {} : {
+              unreached: {
+                part: unsure.part,
+                dirs: unique([state.session, ...unsure.dirs]),
+                form: { ...plainForm(item.text, frame, here, used), ...source },
+              },
+            }),
       });
 
       // A builtin run by an unplaced wrapper runs in a child process, not this shell.
@@ -2410,13 +3246,23 @@ function walk(lexed: Lexed, start: ShellFrame, carrier: Carrier, state: WalkStat
         if (builtin !== undefined) {
           const expanded =
             argv[0] === "export" ? argv : argv.map((w, k) => (k === 0 ? w : expandDirectory(w, frame, item.literal, roots)));
-          frame = builtin(frame, expanded);
+          frame = builtinUnsure(builtin(frame, expanded), frame, argv, item.literal, roots);
         }
-        frame = applyVariableEffects(frame, argv, item.literal, roots);
+        frame = reach.frame = applyVariableEffects(frame, argv, item.literal, roots);
       }
     }
   }
-  return frame;
+  const end = reach.finish();
+  // A compound this grammar never saw end is one of zsh's short forms: what followed it, and whether its body ran, is not known.
+  for (const { from, to, part } of reach.unended) {
+    for (let i = from; i < to; i++) {
+      const found = out[i] as ShellInvocation;
+      found.unreached ??= { part, dirs: unique([state.session, found.dir, null]), form: (state.forms[i] as () => PlainForm)() };
+    }
+  }
+  // An `eval` hands this frame on to the commands after it.
+  const [open] = reach.unended;
+  return open === undefined ? end : unsettledFrame(end, start, open.part);
 }
 
 // ---------------------------------------------------------------------------
@@ -2428,6 +3274,12 @@ export interface InvocationReading {
   invocations: ShellInvocation[];
   /** False when unquoted parentheses do not pair up (the scope extent is unknown). */
   balanced: boolean;
+}
+
+/** True when the command names `HOME` other than as `$HOME` or `${HOME}`, quoted text included. */
+function mentionsHome(command: string): boolean {
+  const rest = command.replace(/\$HOME(?![A-Za-z0-9_])|\$\{HOME\}/g, " ");
+  return /(?<![A-Za-z0-9_])HOME(?![A-Za-z0-9_])/.test(rest);
 }
 
 /**
@@ -2443,8 +3295,10 @@ export function readInvocations(
   rules: ReadingRules = FULL_READING,
 ): InvocationReading {
   const { lexed } = lex(command, 0, false, 0);
-  const state: WalkState = { rules, out: [], balanced: lexed.balanced, roots };
-  walk(lexed, { cwd: { dir: sessionCwd, word: null, moved: false }, exported: [], stack: [], vars: new Map() }, TOP_LEVEL, state);
+  const state: WalkState = { rules, out: [], forms: [], balanced: lexed.balanced, roots, session: sessionCwd };
+  const start: ShellFrame = { cwd: { dir: sessionCwd, word: null, moved: false }, exported: [], stack: [], vars: new Map() };
+  if (!mentionsHome(command)) start.home = expandHome("~");
+  walk(lexed, start, TOP_LEVEL, state);
   return { invocations: state.out, balanced: state.balanced };
 }
 

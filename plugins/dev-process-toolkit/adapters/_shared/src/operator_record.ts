@@ -24,6 +24,26 @@ const REFUSED_OPENING_SENTENCES = [
   "Another Claude session sent a message",
 ] as const;
 
+/**
+ * One terminal control sequence, in its 7-bit or 8-bit form. As in a terminal, CAN, SUB
+ * or the start of another sequence cuts it short. One that the text ends in is its
+ * introducer alone, so the text after it counts. A string holds no introducer and no
+ * terminator, so matching stays linear.
+ */
+const TERMINAL_SEQUENCE = new RegExp(
+  [
+    // CSI: parameter bytes, intermediate bytes, final byte.
+    /(?:\x1b\[|\x9b)(?:[0-?]*[ -\/]*(?:[@-~\x18\x1a]|(?=[\x1b\x90\x98\x9b-\x9f])))?/,
+    // OSC, DCS, SOS, PM and APC, ended by BEL, ESC backslash or ST.
+    /(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])(?:[^\x07\x18\x1a\x1b\x90\x98\x9b-\x9f]*(?:[\x07\x18\x1a\x9c]|\x1b\\|(?=[\x1b\x90\x98\x9b-\x9f])))?/,
+    // Any other escape: intermediate bytes, then a final byte.
+    /\x1b[ -\/]*[0-~]/,
+  ]
+    .map((part) => part.source)
+    .join("|"),
+  "g",
+);
+
 /** A message's text: a string as it is, or its text blocks joined; null for any other content. */
 export function messageText(content: unknown): string | null {
   if (typeof content === "string") return content;
@@ -50,8 +70,9 @@ export function isOperatorRecord(record: unknown): boolean {
 
   if (r.origin !== undefined) return (r.origin as { kind?: unknown } | null)?.kind === "human";
 
-  // Leading blanks, colour codes, control characters and format characters are not part of the opening.
-  const opening = text.replace(/^(?:(?:\x1b\[|\x9b)[0-9;:]*m|[\s\p{Cc}\p{Cf}])+/u, "");
+  // Terminal control sequences are not part of the text. Leading blanks, control characters
+  // and format characters are not part of the opening.
+  const opening = text.replace(TERMINAL_SEQUENCE, "").replace(/^[\s\p{Cc}\p{Cf}]+/u, "");
   // Any `<` followed by something other than a blank, a digit, `=` or `>` opens a tag,
   // comments and closing tags included.
   const tag = /^<([^\s\d=>][^\s/>]*)/.exec(opening)?.[1];

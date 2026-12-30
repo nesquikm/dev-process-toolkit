@@ -66,6 +66,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeMd, makeSpanFixture, pluginManifest } from "./_span_fixture";
 import { BE_TAG, FE_TAG, boundFr, declareJira, declareLinear } from "./_orphan_pages";
+import { expectOnlyNote } from "./_one_note";
 import { readSpecFile } from "./_spec_tree";
 
 // Spawned children under full-gate load: the 5 s default kills them (exit -1).
@@ -655,11 +656,12 @@ describe("the shared setting helper — one reader of the variable", () => {
 // ===========================================================================
 
 describe("AC-STE-693.3 — with the variable set to off", () => {
-  test("AC-STE-693.3 [battery: off branch] every refusal fixture exits 0 with empty stdout", async () => {
+  test("AC-STE-693.3 [battery: off branch] every refusal fixture exits 0 and stdout holds only the note", async () => {
     const runs = await Promise.all(FIXTURES.map((f) => runHook(f, "off")));
     FIXTURES.forEach((f, i) => {
       const r = runs[i]!;
-      if (r.exitCode !== 0 || r.stdout !== "") throw new Error(`"${f.name}" under off:\n${show("off", r)}`);
+      if (r.exitCode !== 0) throw new Error(`"${f.name}" under off:\n${show("off", r)}`);
+      expectOnlyNote(r);
     });
   });
 
@@ -775,7 +777,7 @@ describe("AC-STE-693.4 — any other value is treated as enforce and named once"
     const f = fixture("transition own key, unknown", JIRA("transitionJiraIssue"), transition("GK-111"), w.be, w.scratch, ["GK-111"]);
     const r = await runHook(f, "disabled");
     expect(r.exitCode).toBe(0);
-    expect(r.stdout).toBe("");
+    expectOnlyNote(r);
     const lines = nonEmptyLines(r.stderr);
     expect(lines.length).toBe(1);
     expect(lines[0]!).toContain("disabled");
@@ -963,7 +965,7 @@ describe("AC-STE-693.5 (amended) — a project settings env block naming the var
     expect(then).toEqual({ exitCode: 0, stdout: "", stderr: "" });
     const r = await runHook(permitted, "off");
     expect(r.exitCode).toBe(0);
-    expect(r.stdout).toBe("");
+    expectOnlyNote(r);
     const lines = nonEmptyLines(r.stderr);
     expect(lines.length).toBe(1);
     expect(lines[0]!).toContain(".claude/settings.json");
@@ -1249,7 +1251,7 @@ async function expectOffAsAc3(fixtures: Fixture[]): Promise<void> {
   fixtures.forEach((f, i) => {
     const r = runs[i]!;
     if (r.exitCode !== 0) throw new Error(`"${f.name}" under off is not permitted:\n${show("off", r)}`);
-    expect(r.stdout).toBe("");
+    expectOnlyNote(r);
     const lines = nonEmptyLines(r.stderr);
     expect(lines.length).toBe(1);
     expect(lines[0]!).toContain(OFF_PHRASE);
@@ -1287,7 +1289,7 @@ describe("AC-STE-693.5 (review fix) — an unparseable project settings file fai
       expect(await runCurrent(permitted)).toEqual({ exitCode: 0, stdout: "", stderr: "" });
       const r = await runHook(permitted, "off");
       expect(r.exitCode).toBe(0);
-      expect(r.stdout).toBe("");
+      expectOnlyNote(r);
       const lines = nonEmptyLines(r.stderr);
       expect(lines.length).toBe(1);
       expect(lines[0]!).toContain(`.claude/${file}`);
@@ -1423,7 +1425,7 @@ describe("AC-STE-693.3 / AC-STE-693.5 (review fix) — an unreadable transcript 
     fixtures.forEach((f, i) => {
       const r = runs[i]!;
       if (r.exitCode !== 0) throw new Error(`"${f.name}" under off refused on the message-only path:\n${show("off", r)}`);
-      expect(r.stdout).toBe("");
+      expectOnlyNote(r);
       const lines = nonEmptyLines(r.stderr);
       expect(lines.length).toBe(1);
       expect(lines[0]!).toContain(OFF_PHRASE);
@@ -1495,7 +1497,7 @@ describe("AC-STE-693.5 (amended) — the forged-settings scan is rooted at CLAUD
     fixtures.forEach((f, i) => {
       const r = runs[i]!;
       if (r.exitCode !== 0) throw new Error(`"${f.name}" under off is not permitted:\n${show("off", r)}`);
-      expect(r.stdout).toBe("");
+      expectOnlyNote(r);
       const lines = nonEmptyLines(r.stderr);
       expect(lines.length).toBe(1);
       expect(lines[0]!).toContain(OFF_PHRASE);
@@ -1519,7 +1521,7 @@ describe("AC-STE-693.5 (amended) — the forged-settings scan is rooted at CLAUD
     expect(await spawnHook(MODULE_PATH, permitted.stdin, undefined, env)).toEqual({ exitCode: 0, stdout: "", stderr: "" });
     const r = await runHook(permitted, "off", env);
     expect(r.exitCode).toBe(0);
-    expect(r.stdout).toBe("");
+    expectOnlyNote(r);
     const lines = nonEmptyLines(r.stderr);
     expect(lines.length).toBe(1);
     expect(lines[0]!).toContain(join(launch, ".claude", "settings.json"));

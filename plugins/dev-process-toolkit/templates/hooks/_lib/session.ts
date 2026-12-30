@@ -24,7 +24,7 @@
 // through the SAME transcript reader (`readTranscriptLines`) — no second
 // discovery mechanism ships (AC-STE-598.3).
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeSync } from "node:fs";
 
 // ---------------------------------------------------------------------------
 // Hook payload shape (Claude Code 2.1.x stdin JSON contract)
@@ -148,13 +148,16 @@ export function chainedCallNote(command: unknown): string {
  *   "Remedy: <how>"
  *   "Context: mode=hook, ticket=unbound, skill=<skill>, hook=<hook>"
  *
- * STDERR by default, and STDOUT for the one thing a hook says while PERMITTING
+ * STDERR by default, and "stdout" for the one thing a hook says while PERMITTING
  * (M_85e846 review round 3). A PreToolUse hook that exits 0 surfaces no stderr
  * at all, so a finding reported alongside a permitted action has to leave by
- * the other channel or it is not reported at all — which is the defect: a
- * DETECTED forgery thrown away because the commit was legitimately vouched for
- * by a second announcement. The exit code is unchanged and the action still
- * runs; only the words reach the operator.
+ * the other channel (the JSON `endHook` prints) or it is not reported at all —
+ * which is the defect: a DETECTED forgery thrown away because the commit was
+ * legitimately vouched for by a second announcement. The exit code is unchanged
+ * and the action still runs; the words reach the operator and the agent.
+ *
+ * With "stdout" this function prints nothing by itself: a caller that permits
+ * has to end with `endHook`, which prints it.
  */
 export function emitNFR10(
   verdict: "Refusing" | "Reminder",
@@ -168,8 +171,89 @@ export function emitNFR10(
     `${verdict}: ${oneLine(why)}\n` +
     `Remedy: ${oneLine(how)}\n` +
     `Context: mode=hook, ticket=unbound, skill=${skill}, hook=${hook}\n`;
-  if (stream === "stdout") process.stdout.write(block);
-  else process.stderr.write(block);
+  if (stream === "stderr") process.stderr.write(block);
+  if (verdict === "Reminder") collectReminder(block);
+}
+
+// ---------------------------------------------------------------------------
+// endHook — the one way a blocking hook passes or reminds
+// ---------------------------------------------------------------------------
+
+const reminders: string[] = [];
+
+/** Set when an error was thrown where no code of the hook waits for it. */
+let looseError = false;
+
+// Bun goes on after such an error while the hook is waiting for something else.
+// A run under the launcher then may still refuse, but its pass is no longer
+// proven. Other importers of this file keep Bun's own handling.
+if (process.env.DPT_HOOK_PROOF) {
+  const onLooseError = (error: unknown): void => {
+    looseError = true;
+    process.exitCode = 1;
+    process.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
+  };
+  process.on("uncaughtException", onLooseError);
+  process.on("unhandledRejection", onLooseError);
+}
+
+/**
+ * Keep a reminder's text for the JSON object `endHook` prints, which cuts a very
+ * long one. The text is not written to stderr. A refusal (exit 2) drops what was collected, so a reminder
+ * that must be seen there too goes to stderr as well.
+ */
+export function collectReminder(text: string): void {
+  reminders.push(text.replace(/\n+$/, ""));
+}
+
+/** The most characters of all reminders together in the JSON object. */
+const MAX_REMINDER_TEXT = 4000;
+
+/**
+ * The collected reminders as one text of a bounded length: the launcher needs
+ * time by the square of what a hook prints. Each reminder gets a fair share, so
+ * a long one never pushes out another. A cut one says how much is missing.
+ */
+function reminderText(): string {
+  const shares = new Map<number, number>();
+  let left = MAX_REMINDER_TEXT;
+  const byLength = reminders.map((_, i) => i).sort((a, b) => reminders[a]!.length - reminders[b]!.length);
+  byLength.forEach((i, k) => {
+    const share = Math.min(reminders[i]!.length, Math.floor(left / (byLength.length - k)));
+    shares.set(i, share);
+    left -= share;
+  });
+  return reminders
+    .map((text, i) => {
+      let end = shares.get(i)!;
+      if (end >= text.length) return text;
+      if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end -= 1; // never half a character
+      return `${text.slice(0, end)}… and ${text.length - end} more characters, see stderr`;
+    })
+    .join("\n");
+}
+
+/**
+ * End a blocking hook on purpose: print the collected reminders as one JSON
+ * object, then the proof line the launcher asked for, in one write, and exit
+ * with `code`. After a loose error it gives no proof and exits 1, which the
+ * launcher takes for a crash.
+ */
+export function endHook(code: 0 | 1): never {
+  if (looseError) process.exit(1);
+  let out = "";
+  if (reminders.length > 0) {
+    const text = reminderText();
+    out += `${JSON.stringify({
+      systemMessage: text,
+      hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: text },
+    })}\n`;
+  }
+  const proof = process.env.DPT_HOOK_PROOF;
+  if (proof) out += `dpt-hook-end ${proof} ${code}\n`;
+  if (out !== "") writeSync(1, out);
+  process.exit(code);
+  throw new Error("unreachable");
 }
 
 // ---------------------------------------------------------------------------
@@ -323,6 +407,8 @@ export interface AnnouncementMisread {
   count: number;
   /** Transcript line the result sits on. */
   line: number;
+  /** The run's command, so another gate's run never explains this gate's miss. */
+  command?: string;
 }
 
 /**
@@ -460,6 +546,14 @@ export interface EvidenceTarget {
    * for. Absent ⇒ `unknown`, which keeps the lines shut.
    */
   placeRun?(command: string, cwd?: string): "here" | "elsewhere" | "unknown";
+  /** /tdd only. Where a command's receipt and outcome calls point; `none` when it has none. */
+  placeCalls?(command: string): "none" | "elsewhere" | "here";
+  /** /tdd only. Why a command placed "here" could not be placed: a target it cannot read, or a path that is gone. */
+  whyNotPlaced?(command: string): "unread" | "gone" | null;
+  /** /tdd only. Whether `text` prints a receipt stored in a graded checkout. */
+  printedHere?(text: string): boolean;
+  /** /tdd only. The literal verdict of the last outcome call in the command that is not placed elsewhere, else null. */
+  outcomeVerdict?(command: string): string | null;
   /**
    * STE-614 NF-2 — where a red-before proof has to say it ran (see `ProofScope`).
    * Absent ⇒ the second door keeps its pre-STE-614 session-wide reading, which
@@ -616,6 +710,18 @@ function parseRecord(line: string): unknown {
 }
 
 /**
+ * A Bash call that runs a receipt or outcome call of this target's gate, or
+ * (`unseen`) one with no such call to see whose result prints a receipt.
+ */
+interface PlacedCall {
+  where: "here" | "elsewhere" | "unseen";
+  command: string;
+  state: "pending" | "errored" | "answered";
+  /** The text of its result, empty while pending. */
+  result: string;
+}
+
+/**
  * The whole verdict on `skill`'s calls in this session — the shape the finders
  * and the refusals below are all built from.
  *
@@ -630,6 +736,8 @@ function parseRecord(line: string): unknown {
  */
 interface SkillCallScan {
   found: boolean;
+  /** STE-989 — the arguments of every Skill call for the skill, in order. */
+  args?: string[];
   /** STE-893 — the first non-plain construct of each front-door call seen but not read as a run. */
   nonPlain?: string[];
   /** The skill WAS called, and every call for it ended in an error or denial. */
@@ -661,6 +769,8 @@ interface SkillCallScan {
    * reads it; the receipt leg keeps the two lists above.
    */
   unannounced: Array<{ command: string; cwd?: string }>;
+  /** Every Bash call `placeCalls` places, with or without a Skill call. */
+  placed: PlacedCall[];
   /**
    * STE-825 — every outcome announcement, in transcript order: one
    * per non-error result of a Bash call that ran the outcome verb (per
@@ -868,11 +978,13 @@ function scanSkillCalls(
       misreads: [],
       incomplete: [],
       unannounced: [],
+      placed: [],
       outcomes: [],
     };
   }
 
   const calls: SkillCall[] = [];
+  const args: string[] = [];
   const erroredIds = new Set<string>();
   /**
    * Bash `tool_use` ids whose command ran the receipt front door, and the line
@@ -892,6 +1004,7 @@ function scanSkillCalls(
   const outcomeCalls = new Map<string, { line: number; strict: boolean; answered: boolean; command: string }>();
   const outcomes: ReceiptAnnouncement[] = [];
   const nonPlain: { construct: string; line: number }[] = [];
+  const placed = new Map<string, PlacedCall>();
 
   // STE-695 / STE-696 — one call (or one result) written as more than one
   // record under the same id is read ONCE, through the shared view: a Skill
@@ -909,12 +1022,26 @@ function scanSkillCalls(
     ) {
       // An empty or missing id cannot be paired, so the call carries none.
       calls.push({ id: (typeof block.id === "string" && block.id) || null, at, line: index });
+      const given = (block.input as { args?: unknown }).args;
+      if (typeof given === "string") args.push(given);
     } else if (
       block.type === "tool_result" &&
       block.is_error === true &&
       typeof block.tool_use_id === "string"
     ) {
       erroredIds.add(block.tool_use_id);
+    }
+    if (block.type === "tool_use" && block.name === "Bash" && typeof block.id === "string") {
+      const command = (block.input as { command?: unknown } | null | undefined)?.command;
+      const where = typeof command === "string" ? target?.placeCalls?.(command) : undefined;
+      if (where !== undefined) placed.set(block.id, { where: where === "none" ? "unseen" : where, command: command as string, state: "pending", result: "" });
+    } else if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
+      const call = placed.get(block.tool_use_id);
+      if (call !== undefined) {
+        call.state = block.is_error === true ? "errored" : "answered";
+        const text = resultText(block.content);
+        if (call.where !== "unseen" || text.includes("dpt-receipt:")) call.result = text;
+      }
     }
     // The announcement half: a Bash call that RAN the front door (the target's
     // own injected reading — see `EvidenceTarget.announcesReceipts`), and the
@@ -970,6 +1097,7 @@ function scanSkillCalls(
       // Whatever it says, the transcript ANSWERED this call, so nothing below
       // may report it as still running.
       resolved.add(block.tool_use_id);
+      const { command, cwd } = minting.get(block.tool_use_id)!;
       if (block.is_error === true) {
         // The call came back errored — ESC during the mint, or one of the
         // front door's five named exit-1 refusals. There is no output to read
@@ -977,7 +1105,7 @@ function scanSkillCalls(
         // whether a command was read as one. Recorded, for the same reason a
         // misread result is: the leg cannot otherwise tell this session from
         // one where the gate was never run.
-        incomplete.push({ outcome: "errored", line: index });
+        incomplete.push({ outcome: "errored", line: index, command });
         continue;
       }
       // The rule is graded per RESULT, not per run: THIS result is kept only
@@ -994,11 +1122,10 @@ function scanSkillCalls(
       // this session, and only a record says so.
       const found = announcementsIn(resultText(block.content));
       if (found.length === 1) {
-        const { command, cwd } = minting.get(block.tool_use_id)!;
         announcements.push({ ...found[0]!, line: index, command, ...(cwd === undefined ? {} : { cwd }) });
         announced.add(block.tool_use_id);
       }
-      else misreads.push({ count: found.length, line: index });
+      else misreads.push({ count: found.length, line: index, command });
     }
   }
 
@@ -1045,12 +1172,14 @@ function scanSkillCalls(
   const firstCallLine = Math.min(...calls.map((call) => call.line));
   return {
     found,
+    args,
     denied: !found && calls.length > 0,
     windows,
     announcements,
     misreads,
     incomplete,
     unannounced: [...minting].filter(([id]) => !announced.has(id)).map(([, { command, cwd }]) => ({ command, cwd })),
+    placed: [...placed.values()].filter((c) => c.where !== "unseen" || c.result !== ""),
     outcomes,
     // STE-893 — only the near misses at or after the earliest Skill call for the subject explain a refusal.
     nonPlain: nonPlain.filter((n) => n.line >= firstCallLine).map((n) => n.construct),
@@ -1195,17 +1324,17 @@ export function waitOutReceiptLag(
  * order claim the graded miss makes (e.g. `outside-window`) is unmeasured, so
  * name the lag and send the operator to retry unchanged.
  */
-function emitReceiptLagRefusal(miss: EvidenceMiss, skill: string, hook: string): void {
+function emitReceiptLagRefusal(miss: EvidenceMiss, skill: string, hook: string, note = "", otherWays = ""): void {
   emitNFR10(
     "Refusing",
     `this action writes to ${miss.root ?? "a toolkit-managed checkout"}, and the ` +
       `transcript has not caught up: a run of the ${skill} receipt front door in ` +
       `this session still has no result on disk after waiting ${RECEIPT_RESULT_WAIT_MS} ms, ` +
       `so the receipt it announced cannot be read back yet — this is transcript ` +
-      `lag, not evidence that the gate did not run.`,
+      `lag, not evidence that the gate did not run.${note}`,
     `retry this action unchanged in a moment; if the result never comes, for ` +
       `example after an interruption, run /${skill} for this checkout again and ` +
-      `let it finish first.`,
+      `let it finish first.${otherWays}`,
     skill,
     hook,
   );
@@ -1241,10 +1370,13 @@ export function requireSkillToolUse(
   payload: HookPayload,
   target?: EvidenceTarget,
   remedyNote?: string,
+  /** STE-990 — a cause that comes before the missing evidence: it replaces the reason and opens the remedy. */
+  firstCause?: { why: string; how: string },
 ): { found: boolean } {
   // STE-733 AC.5 — a caller-supplied route appended to every graded refusal's
   // remedy (never to the lag refusal, whose remedy is to retry unchanged).
-  const withNote = (how: string): string => (remedyNote ? `${how} ${remedyNote}` : how);
+  const withNote = (how: string): string =>
+    (firstCause ? `${firstCause.how} ` : "") + (remedyNote ? `${how} ${remedyNote}` : how);
   const first = scanSkillCalls(skill, payload, target);
   if (first.found) {
     // STE-614 AC.5 — the repository-scoped leg, demanded IN ADDITION to the
@@ -1280,12 +1412,14 @@ export function requireSkillToolUse(
       emitReceiptLagRefusal(miss, skill, hook);
       return { found: false };
     }
-    emitNFR10("Refusing", miss.why, withNote(miss.how), skill, hook);
+    emitNFR10("Refusing", firstCause?.why ?? miss.why, withNote(miss.how), skill, hook);
     return { found: false };
   }
   emitNFR10(
     "Refusing",
-    first.denied
+    firstCause !== undefined
+      ? firstCause.why
+      : first.denied
       ? `every ${skill} Skill tool_use in this session ended in an error or a ` +
           `denial, so none of them is evidence that the skill ran.`
       : `required ${skill} Skill tool_use not found in current session.`,
@@ -1568,14 +1702,75 @@ function receiptGrade(target?: EvidenceTarget): (sc: SkillCallScan) => EvidenceM
  */
 const NO_RUN_HERE: ReadonlySet<string> = new Set(["no-receipt", "wrong-subject", "not-vouched"]);
 
+/** Whether a placed call points at a graded checkout, by its command or by what its result prints. */
+function pointsHere(call: PlacedCall, target: EvidenceTarget): boolean {
+  return call.where === "here" || target.printedHere?.(call.result) === true;
+}
+
 /**
- * STE-975 — whether a miss leaves the claim lines and the merge door open. The
- * reason alone cannot say it: a receipt deleted or overwritten after its
+ * With a Skill call: whether the miss speaks of a receipt or run of this
+ * checkout, so it is not one that means "no run here". `not-vouched` speaks of
+ * one: the store holds a receipt, whatever checkout the other runs were for.
+ */
+const missSpeaksOfRun = (miss: EvidenceMiss | null, s: SkillCallScan): boolean =>
+  s.found &&
+  miss !== null &&
+  (miss.tampered === true || miss.reason === undefined || miss.reason === "not-vouched" || !NO_RUN_HERE.has(miss.reason));
+
+/** Why the last placed call that points here did not count, as a sentence to add to a refusal; empty with none. */
+function uncountedRunNote(s: SkillCallScan, target: EvidenceTarget, miss: EvidenceMiss | null): string {
+  const here = s.placed.filter((c) => pointsHere(c, target));
+  const verdict = (c: PlacedCall): string | null => (c.state === "answered" ? (target.outcomeVerdict?.(c.command) ?? null) : null);
+  const printed = (c: PlacedCall): boolean => target.printedHere?.(c.result) === true;
+  // A passing outcome explains nothing while another call is there to name.
+  const call = here.filter((c) => verdict(c) !== "pass" || printed(c)).at(-1) ?? here.at(-1);
+  if (call === undefined) {
+    return missSpeaksOfRun(miss, s)
+      ? " A /tdd run may have been for this checkout: its store holds a receipt of this session that no call the hook can see accounts for."
+      : "";
+  }
+  const said = verdict(call);
+  const unplaced = call.where === "here" ? (target.whyNotPlaced?.(call.command) ?? null) : null;
+  const reason =
+    call.state === "pending"
+      ? "its receipt or outcome call has no result yet"
+      : call.state === "errored"
+        ? "its receipt or outcome call ended in an error"
+        : said !== null && said !== "pass"
+          ? `its outcome call says ${said}`
+          : printed(call)
+            ? call.where === "unseen"
+              ? "a command printed its receipt, but no /tdd receipt call can be read in that command"
+              : "its receipt does not vouch for this commit"
+            : unplaced === "gone"
+              ? "its target no longer exists"
+            : unplaced === "unread" && call.result.includes("dpt-receipt:")
+              ? "its target can't be read from the command"
+            : said === "pass"
+              ? "its outcome call says pass, but no receipt of the run counts"
+              : "its result has no receipt line that can be read";
+  return ` A /tdd run may have been for this checkout: ${reason}.`;
+}
+
+/**
+ * STE-975 — whether a session with no run that counted leaves the claim lines
+ * and the merge door open. The miss reason alone cannot say it: a receipt deleted or overwritten after its
  * announcement also reads as a missing one, and so does a run that is pending,
  * failed or printed no single receipt line. So no announcement may name this
  * checkout, and every run without one must have been for another checkout.
+ *
+ * A target with `placeCalls` needs no Skill call to be answered: no receipt or
+ * outcome call may point here by its command, and no Bash result may print a
+ * receipt of this checkout. With a Skill call the miss must also mean "no run
+ * here", which catches a receipt in the store that no result shows.
  */
-function noRunHere(miss: EvidenceMiss, s: SkillCallScan, target: EvidenceTarget): boolean {
+function noRunHere(miss: EvidenceMiss | null, s: SkillCallScan, target: EvidenceTarget): boolean {
+  if (target.placeCalls !== undefined) {
+    return !missSpeaksOfRun(miss, s) && !s.placed.some((call) => pointsHere(call, target));
+  }
+  // Without `placeCalls`: open with no Skill call, else read the miss.
+  if (!s.found) return true;
+  if (miss === null) return false;
   const place = target.placeAnnouncement;
   if (place === undefined || miss.tampered === true) return false;
   if (miss.reason === undefined || !NO_RUN_HERE.has(miss.reason)) return false;
@@ -1591,6 +1786,8 @@ export interface DoorOneAnswer {
   ran: boolean;
   /** No run for this checkout: the claim lines and the merge door may decide. */
   linesOpen: boolean;
+  /** The arguments of every Skill call for the skill. */
+  args: string[];
   first: SkillCallScan;
   waited: ReturnType<typeof waitOutReceiptLag> | null;
 }
@@ -1618,9 +1815,11 @@ export function answerDoorOne(
     ? waitOutReceiptLag(first, () => scanSkillCalls(skill, payload, target), grade, target)
     : null;
   const miss = waited === null ? grade(first) : waited.miss;
+  const ran = waited !== null && waited.miss === null;
   return {
-    ran: waited !== null && waited.miss === null,
-    linesOpen: !first.found || (miss !== null && noRunHere(miss, waited?.scan ?? first, target)),
+    ran,
+    linesOpen: !ran && noRunHere(miss, waited?.scan ?? first, target),
+    args: (waited?.scan ?? first).args ?? [],
     first,
     waited,
   };
@@ -1683,11 +1882,11 @@ export function requireTddEvidence(
     : null);
   const repoMiss = waited?.miss ?? null;
   if (waited !== null && repoMiss === null) return permitDoorOne(waited.scan);
-  if (repoMiss !== null && waited?.lagging === true) {
-    // STE-655 — the same lag refusal `requireSkillToolUse` gives.
-    emitReceiptLagRefusal(repoMiss, skill, hook);
-    return { found: false };
-  }
+  // With the lines shut by a run that did not count, both refusals say why.
+  const note =
+    answered?.linesOpen === false && target?.placeCalls !== undefined
+      ? uncountedRunNote(waited?.scan ?? doorOne, target, repoMiss)
+      : "";
   // STE-614 NF-2 — the remedy hands back the EXACT form the door now accepts,
   // repository and all. The `<paths>` placeholder stays literal: it is the one
   // part the operator has to replace, and it is also what keeps the guard's own
@@ -1701,15 +1900,27 @@ export function requireTddEvidence(
   const lineRoute =
     `record the red result in this session as a line reading \`${proofForm}\` ` +
     `naming every staged test path it covers.${remedyNote ? ` ${remedyNote}` : ""}`;
+  // Both ways on, once a run that did not count shut the lines: the receipt call
+  // needs the root itself, because a variable or a relative path places nothing.
+  const root = target?.proof?.targetRoot ?? target?.roots[0];
+  const rootNote = note === "" || root === undefined ? "" : ` In its receipt call, write the checkout root out: ${root}.`;
+  const redBefore = ` Or, for an audit-driven fix with no FR, run the staged tests against the pre-change bytes and ${lineRoute}`;
+  if (repoMiss !== null && waited?.lagging === true) {
+    // STE-655 — the same lag refusal `requireSkillToolUse` gives.
+    emitReceiptLagRefusal(repoMiss, skill, hook, note, note === "" ? "" : `${rootNote}${redBefore}`);
+    return { found: false };
+  }
   if (repoMiss !== null) {
     // STE-975 — with no run for this checkout the line doors are open, so the
     // one refusal names them beside the receipt remedy.
+    // A run that did not count leaves the red-before line as a way on, beside /tdd.
+    const runHere = note === "" || repoMiss.how.includes(`/${skill}`) ? "" : ` Or run /${skill} here.`;
     emitNFR10(
       "Refusing",
-      repoMiss.why,
-      answered?.linesOpen === false
+      `${repoMiss.why}${note}`,
+      answered?.linesOpen === false && note === ""
         ? repoMiss.how
-        : `${repoMiss.how} Or, for an audit-driven fix with no FR, run the staged tests against the pre-change bytes and ${lineRoute}`,
+        : `${repoMiss.how}${runHere}${rootNote}${redBefore}`,
       skill,
       hook,
     );
@@ -1733,8 +1944,8 @@ export function requireTddEvidence(
       `${them} was found in this session`;
   emitNFR10(
     "Refusing",
-    `no TDD evidence for ${subject}: ${doorOneState}.`,
-    `run /${skill}; or, for an audit-driven fix with no FR, run those ` +
+    `no TDD evidence for ${subject}: ${doorOneState}.${note}`,
+    `run /${skill}${note === "" ? "" : ` here, with the checkout root written out in its receipt call (${root})`}; or, for an audit-driven fix with no FR, run those ` +
       `tests against the pre-change bytes and ${lineRoute}` +
       chainedCallNote(payload.tool_input?.command),
     skill,

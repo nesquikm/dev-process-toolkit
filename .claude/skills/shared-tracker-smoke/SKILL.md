@@ -7,6 +7,8 @@ disable-model-invocation: true
 
 # /shared-tracker-smoke
 
+The Linear leg needs the older server, whose tool names are snake_case.
+
 Two repositories, `../dpt-shared-<tracker>-a` (A) and `../dpt-shared-<tracker>-b` (B), are bound to one real tracker container. Each shared-tracker scenario of the registry (`adapters/_shared/src/shared_tracker_scenarios.ts`) that applies live is run as one or more `claude -p` children, serially, one scenario marker per child. A program, `adapters/_shared/src/shared_tracker_live_grader.ts`, then turns the ledgered sessions' transcripts into an evidence bundle and grades it. The grader reads tool_use / tool_result pairs, receipts and git state only; it never reads assistant text, so nothing a child says can pass or fail the run.
 
 **This is a project-local skill.** It lives in `.claude/skills/` of the dev-process-toolkit repository, not in the plugin, and `disable-model-invocation: true` means only a person typing `/shared-tracker-smoke` starts it. The live proof it produces is graded by the release gate, not by this document.

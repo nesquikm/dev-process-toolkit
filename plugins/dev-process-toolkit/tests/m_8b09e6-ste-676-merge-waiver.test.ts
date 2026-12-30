@@ -870,10 +870,12 @@ describe("AC-STE-676.10 — head reader is a shared module; the hook keeps its s
     expect(src).toMatch(/from\s+["'](?:\.\.\/)+adapters\/_shared\/src\/merge_provenance(?:\.ts)?["']/);
   });
 
-  test("the hook makes no direct file read and keeps exactly one process.exit(1)", () => {
+  test("the hook makes no direct file read and keeps exactly one endHook(1), with no process.exit(1)", () => {
     const src = readFileSync(HOOK_TS, "utf-8");
     for (const re of FS_READ_RES) expect(src).not.toMatch(re);
-    expect(count(src, "process.exit(1)")).toBe(1);
+    // Code only: a comment may name either call.
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+    expect({ endHook: count(code, "endHook(1)"), exit: count(code, "process.exit(1)") }).toEqual({ endHook: 1, exit: 0 });
   });
 });
 

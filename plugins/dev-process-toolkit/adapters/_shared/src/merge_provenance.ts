@@ -7,7 +7,8 @@
 // only what the merge itself changed. Every git failure, and any head that does
 // not resolve to a commit, gives NO waiver — the reader fails closed.
 
-import { existsSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { runLocalGit } from "./local_git_limit";
 
@@ -244,11 +245,46 @@ export function parseMergeTreeNames(out: string, code: number): { tree: string; 
   return { tree, conflicted };
 }
 
-/** STE-934 — `git write-tree` of the index; null on a git failure (an unmerged index included). */
+/**
+ * STE-934 — `git write-tree` of the index; null on a git failure (an unmerged
+ * index included). git reads a private copy of the index in the git directory,
+ * so a held `index.lock` does not matter, and a split index still finds its
+ * shared file there.
+ */
 export async function stagedTree(repoRoot: string): Promise<string | null> {
-  const out = await git(["write-tree"], repoRoot);
-  const tree = out?.trim() ?? "";
-  return SHA_RE.test(tree) ? tree : null;
+  const paths = await git(["rev-parse", "--path-format=absolute", "--git-dir", "--git-path", "index"], repoRoot);
+  const [gitDir, index, ...rest] = paths?.split("\n").filter(Boolean) ?? [];
+  if (gitDir === undefined || index === undefined || rest.length > 0) return null;
+  const copy = join(gitDir, `dpt-index-${randomUUID()}`);
+  try {
+    if (!copyIndex(index, copy)) return null;
+    const run = runLocalGit(["write-tree"], undefined, repoRoot, { GIT_INDEX_FILE: copy });
+    const tree = run.ok ? run.stdout.toString().trim() : "";
+    return SHA_RE.test(tree) ? tree : null;
+  } finally {
+    for (const file of [copy, `${copy}.lock`]) {
+      try {
+        rmSync(file, { force: true });
+      } catch {
+        // A file that stays behind changes no answer.
+      }
+    }
+  }
+}
+
+/**
+ * Copy `index` to the new file `copy`, readable by the user alone. The index is
+ * read in one call, so a git process that replaces it meanwhile does no harm.
+ * A missing index leaves no copy, which git reads as an empty index. False when
+ * the index could not be read or the copy not written.
+ */
+function copyIndex(index: string, copy: string): boolean {
+  try {
+    writeFileSync(copy, readFileSync(index), { flag: "wx", mode: 0o600 });
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" && !existsSync(index);
+  }
 }
 
 /**

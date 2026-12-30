@@ -6,14 +6,13 @@
 // two `set`, two `because`, one `add .gitignore:` and the `digest=` line.
 //
 // Positive rows: the live lone-call shape (no line for the running apply), the
-// batch shape (its own line with no tool_result), and the sentence-only answer
-// form. Every refusal row exits 1 in NFR-10 shape with the tree byte-identical,
+// batch shape (its own line with no tool_result). An answer without data applies
+// nothing. Every refusal row exits 1 in NFR-10 shape with the tree byte-identical,
 // so a row that stops before the approval verifies writes no receipt.
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 
 import {
   APPLY_LABEL,
@@ -136,14 +135,17 @@ describe("AC-STE-728.10 apply writes on a verified approval", () => {
     expect(wrote(c)).toBe(true);
   });
 
-  test("the sentence-only answer form — apply writes", async () => {
+  test("an answer without data applies nothing, and the refusal says so", async () => {
     const c = await base("ac10-sentence");
+    const before = snapshot(c.root);
     const r = runWith(c, (t) => {
       realPropose(c)(t);
       t.ask(questionFor(c.lines), APPLY_LABEL, { form: "sentence" });
     });
-    expect(r.status).toBe(0);
-    expect(wrote(c)).toBe(true);
+    expectRefusal(r);
+    expect(r.stderr).toMatch(/\bdata\b/i);
+    expect(snapshot(c.root)).toEqual(before);
+    expect(retroApplyReceipts(c.root, SESSION)).toHaveLength(0);
   });
 });
 
@@ -373,9 +375,9 @@ describe("AC-STE-728.10 an approval from another root", () => {
   });
 });
 
-// ---------------------------------------------------------------- askAnswerTo
+// ------------------------------------------------------- the shared reader
 
-describe("AC-STE-728.10 askAnswerTo parity with the hook's answerTo record shapes", () => {
+describe("AC-STE-728.10 the answer apply reads is the shared reader's", () => {
   const question = questionFor(["set tracking.token_stats.enabled: true", "digest=sha256:" + "0".repeat(64)]);
   const questions = askQuestions(question);
   const block = (content: unknown) => ({ type: "tool_result", tool_use_id: "toolu_SYNTH728_P", content });
@@ -385,37 +387,44 @@ describe("AC-STE-728.10 askAnswerTo parity with the hook's answerTo record shape
     message: { role: "user", content: [b] },
     ...extra,
   });
+  const asking = {
+    type: "assistant",
+    message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_SYNTH728_P", name: "AskUserQuestion", input: { questions } }] },
+  };
+  /** The one call of the question, as the shared reader reads it with `result`. */
+  async function read(result: unknown) {
+    const { askedCalls } = (await import("../adapters/_shared/src/operator_answer")) as any;
+    const calls = askedCalls([asking, result]);
+    expect(calls).toHaveLength(1);
+    return { unanswered: calls[0].unanswered as string | null, answer: calls[0].answer(question).answer as string | null };
+  }
+  const carried = (b: unknown) => record(b, { toolUseResult: { questions, answers: { [question]: APPLY_LABEL } } });
 
   test("the carried form (toolUseResult.answers) returns the selected label", async () => {
-    const { askAnswerTo } = await proposalMod();
-    const b = block(harnessSentence(question, APPLY_LABEL));
-    expect(askAnswerTo(record(b, { toolUseResult: { questions, answers: { [question]: APPLY_LABEL } } }), b, question)).toBe(APPLY_LABEL);
+    expect(await read(carried(block(harnessSentence(question, APPLY_LABEL))))).toEqual({ unanswered: null, answer: APPLY_LABEL });
   });
 
   test("the carried form wins over the sentence when both are present", async () => {
-    const { askAnswerTo } = await proposalMod();
-    const b = block(harnessSentence(question, LEAVE_LABEL));
-    expect(askAnswerTo(record(b, { toolUseResult: { questions, answers: { [question]: APPLY_LABEL } } }), b, question)).toBe(APPLY_LABEL);
+    expect(await read(carried(block(harnessSentence(question, LEAVE_LABEL))))).toEqual({ unanswered: null, answer: APPLY_LABEL });
   });
 
-  test("the sentence-only form (string content) returns the selected label", async () => {
-    const { askAnswerTo } = await proposalMod();
-    const b = block(harnessSentence(question, APPLY_LABEL));
-    expect(askAnswerTo(record(b), b, question)).toBe(APPLY_LABEL);
+  test("a result without data (string content) is unanswered", async () => {
+    const r = await read(record(block(harnessSentence(question, APPLY_LABEL))));
+    expect(r.answer).toBeNull();
+    expect(typeof r.unanswered).toBe("string");
   });
 
-  test("the sentence-only form (text-block content) returns the selected label", async () => {
-    const { askAnswerTo } = await proposalMod();
-    const b = block([{ type: "text", text: harnessSentence(question, LEAVE_LABEL) }]);
-    expect(askAnswerTo(record(b), b, question)).toBe(LEAVE_LABEL);
+  test("a result without data (text blocks) is unanswered", async () => {
+    const r = await read(record(block([{ type: "text", text: harnessSentence(question, LEAVE_LABEL) }])));
+    expect(r.answer).toBeNull();
+    expect(typeof r.unanswered).toBe("string");
   });
 
   test("null for a record that answers a different question, in either form", async () => {
-    const { askAnswerTo } = await proposalMod();
     const other = "Something else?";
     const b = block(harnessSentence(other, APPLY_LABEL));
-    expect(askAnswerTo(record(b, { toolUseResult: { questions: askQuestions(other), answers: { [other]: APPLY_LABEL } } }), b, question)).toBeNull();
-    expect(askAnswerTo(record(b), b, question)).toBeNull();
+    expect((await read(record(b, { toolUseResult: { questions: askQuestions(other), answers: { [other]: APPLY_LABEL } } }))).answer).toBeNull();
+    expect((await read(record(b))).answer).toBeNull();
   });
 });
 
@@ -456,21 +465,11 @@ describe("AC-STE-728.10 one consent rule", () => {
     expect(src()).not.toMatch(/function\s+(perQuestionConsent|consentVerdict|typedAdopts)\b/);
   });
 
-  test("askAnswerTo carries a Twin: comment naming answerTo in pre-tracker-write-gate.ts", () => {
-    expect(src()).toMatch(/Twin:.*answerTo.*pre-tracker-write-gate\.ts|Twin:.*pre-tracker-write-gate\.ts.*answerTo/);
-  });
-
-  test("the hook's answerTo is not edited (identical to the merge-base with main)", () => {
-    const repo = join(import.meta.dir, "..", "..", "..");
-    const mb = spawnSync("git", ["merge-base", "HEAD", "main"], { cwd: repo, encoding: "utf-8" }).stdout.trim();
-    expect(mb).toMatch(/^[0-9a-f]{40}$/);
-    const rel = "plugins/dev-process-toolkit/templates/hooks/_lib/hooks/pre-tracker-write-gate.ts";
-    const old = spawnSync("git", ["show", `${mb}:${rel}`], { cwd: repo, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 }).stdout;
-    const fn = (text: string) => {
-      const at = text.indexOf("function answerTo(");
-      return at < 0 ? null : text.slice(at, text.indexOf("\n}\n", at));
-    };
-    expect(fn(old)).not.toBeNull();
-    expect(fn(readFileSync(join(repo, rel), "utf-8"))).toBe(fn(old));
+  test("the gate and retro import the shared reader, and neither defines one", () => {
+    const gate = readFileSync(join(import.meta.dir, "..", "templates", "hooks", "_lib", "hooks", "pre-tracker-write-gate.ts"), "utf-8");
+    for (const [name, text] of [["gate", gate], ["retro", src()]] as const) {
+      expect(text, name).toMatch(/import\s*\{[^}]*\baskedCalls\b[^}]*\}\s*from\s*["'][./\w]*\/operator_answer(?:\.ts)?["']/);
+      expect(text, name).not.toMatch(/function\s+(answerTo|askAnswerTo|askedCalls)\b/);
+    }
   });
 });

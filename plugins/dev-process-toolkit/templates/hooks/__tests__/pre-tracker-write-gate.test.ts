@@ -137,13 +137,14 @@ function createPayload(cwd: string, transcript: string): string {
 }
 
 describe("STE-607 — pre-tracker-write-gate.sh: the shim", () => {
-  test("is a 2-line `exec bun run` wrapper around _lib/hooks/pre-tracker-write-gate.ts", () => {
+  test("is a 2-line wrapper that gives the launcher `bun run` of _lib/hooks/pre-tracker-write-gate.ts", () => {
     expect(existsSync(SHIM_PATH)).toBe(true);
     const body = readFileSync(SHIM_PATH, "utf-8");
     const trimmed = body.endsWith("\n") ? body.slice(0, -1) : body;
     expect(trimmed.split("\n").length).toBeLessThanOrEqual(3);
     expect(body).toContain(
-      `exec bun run "\${CLAUDE_PLUGIN_ROOT}/templates/hooks/_lib/hooks/${HOOK}.ts"`,
+      `exec "$BASH" "\${CLAUDE_PLUGIN_ROOT}/templates/hooks/process/_launch-blocking.sh" tracker ` +
+        `bun run "\${CLAUDE_PLUGIN_ROOT}/templates/hooks/_lib/hooks/${HOOK}.ts"\n`,
     );
   });
 });

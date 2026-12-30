@@ -344,7 +344,7 @@ describe("the fixture tells a killed gate from one that answered", () => {
   test("a child that did not exit by itself is named in its stderr", () => {
     const bin = join(fx.scratch, "killed-bun");
     mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, "bun"), "#!/bin/bash\nkill -9 $$\n", { mode: 0o755 });
+    writeFileSync(join(bin, "bash"), "#!/bin/bash\nkill -9 $$\n", { mode: 0o755 });
     const s = session();
     const r = runGate({ sessionId: s.log.id, transcript: s.log.file, cwd: s.root, toolName: "mcp__linear__UpdateIssue", input: {}, env: { PATH: `${bin}:/usr/bin:/bin` } });
     expect(r.code).toBe(-1);
