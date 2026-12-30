@@ -181,7 +181,10 @@ test("an error of our own in the lens step: one visible line, then the gate evid
   const plugin = pluginOf(mutatedSrc("best_practices_lens_gate.ts", marked("hook-open"), assign("(() => { throw new Error(\"boom\"); })()")));
   const r = tryCommit(root, { plugin });
   expect(r.code).not.toBe(2);
-  expect(`${r.out}${r.err}`.split("\n").filter((l) => l.includes("boom"))).toHaveLength(1);
+  // STE-982: one line for the operator on stderr, and the same line once in the JSON's `systemMessage`.
+  const boom = (text: string) => text.split("\n").filter((l) => l.includes("boom"));
+  expect(boom(r.err)).toHaveLength(1);
+  expect(boom(JSON.parse(r.out).systemMessage)).toEqual(boom(r.err));
   expect(hook(GATE, root, "git commit -m x", transcript(), plugin).code).toBe(2);
 }, T);
 

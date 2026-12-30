@@ -5,7 +5,8 @@
 //   - a rename specs/plan/<p>.md  → specs/plan/archive/<p>.md
 //   - a modification of specs/requirements.md
 
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { normalizeFrontmatterSource } from "./frontmatter";
@@ -238,15 +239,22 @@ function hasUngradableContent(diff: string): boolean {
   return BINARY_MARKER.test(diff) || /\r(?!\n)/.test(diff);
 }
 
+/** One line of git's name-status list: a change before its diff is read. */
+type ChangeEntry = Pick<ArchiveChange, "status" | "path" | "oldPath">;
+
+/** Whether status and paths alone allow the change; its diff is graded only then. */
+function isAllowedEntry(c: ChangeEntry): boolean {
+  if (c.status.startsWith("R")) return c.oldPath !== undefined && isArchiveRename(c.oldPath, c.path);
+  return c.status === "M" && c.path === REQUIREMENTS;
+}
+
 function isAllowedChange(c: ArchiveChange): boolean {
-  if (c.unreadable || hasUngradableContent(c.diff)) return false;
+  if (c.unreadable || hasUngradableContent(c.diff) || !isAllowedEntry(c)) return false;
   if (c.status.startsWith("R")) {
     if (c.status !== "R100" && !HAS_HUNK.test(c.diff)) return false;
-    return (
-      c.oldPath !== undefined && isArchiveRename(c.oldPath, c.path) && isAllowedRenameBody(c.diff, c.path.startsWith("specs/plan/archive/"))
-    );
+    return isAllowedRenameBody(c.diff, c.path.startsWith("specs/plan/archive/"));
   }
-  return c.status === "M" && c.path === REQUIREMENTS && HAS_HUNK.test(c.diff) && isAllowedRequirementsDiff(c.diff);
+  return HAS_HUNK.test(c.diff) && isAllowedRequirementsDiff(c.diff);
 }
 
 export function isArchiveOnly(changes: readonly ArchiveChange[]): boolean {
@@ -285,26 +293,42 @@ const saysUnset = (r: LocalGit): boolean => r.exitCode === 1 && r.stdout.length 
 // `Binary files … differ` line, which the classifier rejects outright.
 const DIFF_FLAGS = ["diff", "-M", "--unified=1000000", "--no-color", "--no-textconv", "--no-ext-diff"];
 
-/** The change set `git diff <range>` reports, rename detection forced on. */
-function readChanges(root: string, range: string[]): ArchiveChange[] {
+/** The files `git diff <range>` names, rename detection forced on. */
+function readEntries(root: string, range: string[]): ChangeEntry[] {
   const flags = [...DIFF_FLAGS, ...range];
   const raw = gitOut(root, [...flags, "--name-status", "-z"]);
   if (raw === null) return [];
   const parts = raw.split("\0").filter((p) => p !== "");
-  const changes: ArchiveChange[] = [];
+  const entries: ChangeEntry[] = [];
   for (let i = 0; i < parts.length; ) {
     const status = parts[i++]!;
     const isPair = status.startsWith("R") || status.startsWith("C");
     const oldPath = isPair ? parts[i++] : undefined;
     const path = parts[i++]!;
-    const paths = oldPath === undefined ? [path] : [oldPath, path];
-    const read = gitOut(root, [...flags, "--", ...paths]);
-    const diff = read ?? "";
-    const change: ArchiveChange = oldPath === undefined ? { status, path, diff } : { status, path, oldPath, diff };
-    if (read === null) change.unreadable = true;
-    changes.push(change);
+    entries.push(oldPath === undefined ? { status, path } : { status, path, oldPath });
   }
-  return changes;
+  return entries;
+}
+
+/** The entry with its diff, or marked unreadable. */
+function withDiff(root: string, range: string[], entry: ChangeEntry): ArchiveChange {
+  const paths = entry.oldPath === undefined ? [entry.path] : [entry.oldPath, entry.path];
+  const read = gitOut(root, [...DIFF_FLAGS, ...range, "--", ...paths]);
+  const change: ArchiveChange = { ...entry, diff: read ?? "" };
+  if (read === null) change.unreadable = true;
+  return change;
+}
+
+/** The change set `git diff <range>` reports, one diff per file. */
+function readChanges(root: string, range: string[]): ArchiveChange[] {
+  return readEntries(root, range).map((e) => withDiff(root, range, e));
+}
+
+/** `isArchiveOnly` of a range; no diff is read unless every entry could be an archive move. */
+function isRangeArchiveOnly(root: string, range: string[]): boolean {
+  const entries = readEntries(root, range);
+  if (!entries.every(isAllowedEntry)) return false;
+  return isArchiveOnly(entries.map((e) => withDiff(root, range, e)));
 }
 
 export function readStagedChanges(root: string): ArchiveChange[] {
@@ -316,10 +340,15 @@ export function readStagedChanges(root: string): ArchiveChange[] {
 // Git reader: the BRANCH change set — merge-base(base, HEAD)..HEAD — so commits
 // the base gained after the branch point are not counted against the branch.
 
-export function readBranchChanges(root: string, base: string): ArchiveChange[] {
+/** The range from the branch point to HEAD; null when there is no merge base. */
+function branchRange(root: string, base: string): string[] | null {
   const mergeBase = gitOut(root, ["merge-base", base, "HEAD"])?.trim();
-  if (!mergeBase) return [];
-  return readChanges(root, [mergeBase, "HEAD"]);
+  return mergeBase ? [mergeBase, "HEAD"] : null;
+}
+
+export function readBranchChanges(root: string, base: string): ArchiveChange[] {
+  const range = branchRange(root, base);
+  return range === null ? [] : readChanges(root, range);
 }
 
 /**
@@ -349,7 +378,8 @@ export function resolvePrBaseRef(root: string, base: string | null): string | nu
 /** True when the branch's change set against the PR base is non-empty and archive-only. */
 export function isBranchArchiveOnly(root: string, base: string | null): boolean {
   const ref = resolvePrBaseRef(root, base);
-  return ref !== null && isArchiveOnly(readBranchChanges(root, ref));
+  const range = ref === null ? null : branchRange(root, ref);
+  return range !== null && isRangeArchiveOnly(root, range);
 }
 
 /** Bound on the one network call this module makes; well under any hook budget. */
@@ -394,33 +424,135 @@ function lsRemoteOut(root: string, remote: string, ref: string): string | null {
   }
 }
 
+// ---------------------------------------------------------------- AC-STE-982.10
+//
+// Is a remote this very repository? git resolves the address; two repositories
+// are the same when their git common directories have one real path.
+
+/** Variables that would point git somewhere other than the directory it is asked about. */
+const NO_REDIRECT: Record<string, undefined> = {
+  GIT_DIR: undefined,
+  GIT_COMMON_DIR: undefined,
+  GIT_WORK_TREE: undefined,
+  GIT_OBJECT_DIRECTORY: undefined,
+  GIT_INDEX_FILE: undefined,
+};
+
+/** git's one-line answer without its closing newline; other white space belongs to the path. */
+const chomp = (out: string): string => out.replace(/\n$/, "");
+
+/** The real path of the git common directory of the repository `where` selects; null when unreadable. */
+function commonDir(where: string[]): string | null {
+  const r = runLocalGit([...where, "rev-parse", "--path-format=absolute", "--git-common-dir"], undefined, undefined, NO_REDIRECT);
+  if (!r.ok) return null;
+  try {
+    return realpathSync.native(chomp(r.stdout.toString()));
+  } catch {
+    return null;
+  }
+}
+
+/** Percent-decoding as git applies it to a URL: `%XX` bytes, except `%00`. */
+function urlDecode(text: string): string {
+  return text.replace(/(?:%(?!00)[0-9A-Fa-f]{2})+/g, (run) => Buffer.from(run.replaceAll("%", ""), "hex").toString());
+}
+
 /**
- * STE-974 AC.13 — the checked-out branch's name when its configured remote is
- * `.`: it tracks a local branch, so nothing says what is pushed. Null otherwise.
+ * The local path a resolved address names, or null for another transport. git
+ * opens the path of a `file://` address whatever host it names.
  */
-export function branchTrackingLocal(root: string): string | null {
+function localPath(url: string): string | null {
+  const scheme = /^([A-Za-z0-9][A-Za-z0-9+.-]*):\/\//.exec(url);
+  if (scheme) {
+    if (scheme[1] !== "file") return null;
+    const rest = urlDecode(url.slice(scheme[0].length));
+    const slash = rest.indexOf("/");
+    return slash < 0 ? null : rest.slice(slash);
+  }
+  // A colon before the first slash means another transport.
+  return /^[^/]*:/.test(url) ? null : url;
+}
+
+/** `~` and `~<this user>` name the home directory, as git expands them. */
+function expandHome(path: string): string {
+  const m = /^~([^/]*)/.exec(path);
+  if (!m || (m[1] !== "" && m[1] !== userInfo().username)) return path;
+  return (process.env.HOME || homedir()) + path.slice(m[0].length);
+}
+
+/** The common directory of the repository git opens for `path`; null when there is none to read. */
+function commonDirAt(path: string): string | null {
+  const base = path.replace(/(?<=.)\/+$/, "");
+  // git's own order. The names are concatenated, so `..` after a symlink is left to the file system.
+  for (const suffix of ["/.git", "", ".git/.git", ".git"]) {
+    const candidate = base + suffix;
+    try {
+      if (statSync(candidate).isFile()) {
+        const link = /^gitdir: (.+?)\r?\n?$/.exec(readFileSync(candidate, "utf8"));
+        if (!link) return null;
+        const target = isAbsolute(link[1]!) ? link[1]! : `${dirname(candidate)}/${link[1]}`;
+        return commonDir([`--git-dir=${target}`]);
+      }
+    } catch {
+      continue;
+    }
+    const found = commonDir([`--git-dir=${candidate}`]);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** Whether `remote` is the checkout's own repository; null when git cannot say. */
+function isThisRepository(root: string, remote: string): boolean | null {
+  if (remote === ".") return true;
+  const own = commonDir(["-C", root]);
+  if (own === null) return null;
+  const url = gitRead(root, ["ls-remote", "--get-url", "--end-of-options", remote]);
+  if (!url.ok) return null;
+  const path = localPath(chomp(url.stdout.toString()));
+  if (path === null) return false;
+  const local = expandHome(path);
+  // git reads a relative address from the top of the checkout.
+  const top = chomp(gitOut(root, ["rev-parse", "--show-toplevel"]) ?? "") || root;
+  return commonDirAt(isAbsolute(local) ? local : `${top}/${local}`) === own;
+}
+
+/** The checked-out branch and its remote (`origin` when unset); null when detached or unreadable. */
+function branchAndRemote(root: string): { branch: string; remote: string } | null {
   const branch = gitOut(root, ["symbolic-ref", "-q", "--short", "HEAD"])?.trim();
   if (!branch) return null;
-  return gitOut(root, ["config", "--get", `branch.${branch}.remote`])?.trim() === "." ? branch : null;
+  const configured = gitRead(root, ["config", "--get", `branch.${branch}.remote`]);
+  if (!configured.ok && !saysUnset(configured)) return null;
+  return { branch, remote: configured.stdout.toString().trim() || "origin" };
+}
+
+/**
+ * STE-974 AC.13 — the checked-out branch's name when its remote is `.` or
+ * another address of this repository (AC-STE-982.10): nothing then says what is
+ * pushed. Null otherwise.
+ */
+export function branchTrackingLocal(root: string): string | null {
+  const on = branchAndRemote(root);
+  return on !== null && isThisRepository(root, on.remote) === true ? on.branch : null;
 }
 
 /**
  * AC-STE-702.1/.3 — true when the branch the pull request opens holds exactly
  * the graded commit: HEAD is on a branch `<b>`, and `git ls-remote <remote>
  * refs/heads/<b>` (the remote from `branch.<b>.remote`, else `origin`) names
- * HEAD's sha. A detached HEAD, a missing remote branch, a different sha, a
- * failed ls-remote or the remote `.` all read as false.
+ * HEAD's sha. A detached HEAD, a missing remote branch, a different sha or a
+ * failed ls-remote all read as false. So does a remote that is this repository
+ * (`.`, or an address whose git common directory is this one, AC-STE-982.10),
+ * and one that git cannot compare with it.
  */
 export function isRemoteHeadEqualToHead(root: string): boolean {
-  const branch = gitOut(root, ["symbolic-ref", "-q", "--short", "HEAD"])?.trim();
-  if (!branch) return false;
+  const on = branchAndRemote(root);
+  if (on === null) return false;
+  const { branch, remote } = on;
   const head = gitOut(root, ["rev-parse", "--verify", "-q", "HEAD^{commit}"])?.trim();
   if (!head) return false;
-  const configured = gitRead(root, ["config", "--get", `branch.${branch}.remote`]);
-  if (!configured.ok && !saysUnset(configured)) return false;
-  const remote = configured.stdout.toString().trim() || "origin";
-  // STE-974 AC.13 — `.` is this repository: ls-remote would compare the branch with itself.
-  if (remote === "." || remote.startsWith("-")) return false;
+  // STE-974 AC.13 — against this repository, ls-remote would compare the branch with itself.
+  if (remote.startsWith("-") || isThisRepository(root, remote) !== false) return false;
   const out = lsRemoteOut(root, remote, `refs/heads/${branch}`);
   if (out === null) return false;
   const lines = out.split("\n").filter((l) => l.trim() !== "");
@@ -431,7 +563,7 @@ export function isRemoteHeadEqualToHead(root: string): boolean {
 
 /** True when the checkout's staged set is non-empty and archive-only. */
 export function isStagedArchiveOnly(root: string): boolean {
-  return isArchiveOnly(readStagedChanges(root));
+  return isRangeArchiveOnly(root, ["--cached"]);
 }
 
 /**

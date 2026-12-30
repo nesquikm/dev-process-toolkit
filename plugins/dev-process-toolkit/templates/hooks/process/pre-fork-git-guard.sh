@@ -1,2 +1,2 @@
 #!/usr/bin/env bash
-exec bun run "${CLAUDE_PLUGIN_ROOT}/templates/hooks/_lib/hooks/pre-fork-git-guard.ts"
+exec "$BASH" "${CLAUDE_PLUGIN_ROOT}/templates/hooks/process/_launch-blocking.sh" fork bun run "${CLAUDE_PLUGIN_ROOT}/templates/hooks/_lib/hooks/pre-fork-git-guard.ts"

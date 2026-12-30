@@ -19,6 +19,7 @@ import { milestoneIdFromEpicKey } from "../adapters/_shared/src/milestone_token"
 import { RECEIPT_ANNOUNCEMENT_PREFIX, announceReceipt, writeReceipt, type ReceiptInput } from "../adapters/_shared/src/tracker_receipts";
 import { commitAll, git } from "./_span_fixture";
 import { BE_TAG, FE_TAG, boundFr, declareJira, declareLinear } from "./_orphan_pages";
+import { expectOnlyNote } from "./_one_note";
 import { writeFr, writePlan } from "./_sibling_state_fixture";
 import { buildPassingBundle, clone, materialize, serverPrefix, type BundleSession, type LiveBundle, type ToolCall } from "./_live_bundle_fixtures";
 import {
@@ -510,13 +511,15 @@ describe("AC-STE-866.3 — the off-switch speaks for a wrapped write as for a di
   const foreign: Input = { issueIdOrKey: FOREIGN, fields: { summary: "S" } };
   test("CONTROL — the direct foreign edit is permitted, loudly", async () => {
     const r = await drive("editJiraIssue", { cloudId: CLOUD, ...foreign }, w.be, new Transcript(), OFF);
-    expectPermit(r);
+    expect(r.exitCode, show(r)).toBe(0);
+    expectOnlyNote(r);
     expect(r.stderr).toContain(SAYS);
   });
   for (const [title, input] of [["a wrapped foreign edit", wrap("editJiraIssue", foreign)], ["an unknown operation", wrap("frobnicate", {})]] as Array<[string, Input]>) {
     test(`${title} is permitted, loudly, in a declared repository`, async () => {
       const r = await drive(WRITE, input, w.be, new Transcript(), OFF);
-      expectPermit(r);
+      expect(r.exitCode, show(r)).toBe(0);
+      expectOnlyNote(r);
       expect(r.stderr).toContain(SAYS);
     });
     test(`${title} stays silent in an undeclared repository`, async () => {

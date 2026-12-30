@@ -73,6 +73,12 @@ export interface CommitTarget {
   /** Non-null exactly when `repoRoot` is null: what could not be determined. */
   unresolved: string | null;
   /**
+   * STE-990 — the word that stands where the git command should be, when it is
+   * a variable or another expansion (`git $CMD`); null otherwise, also when the
+   * command writes a commit that was read. Text only.
+   */
+  unreadWord: string | null;
+  /**
    * EVERY checkout the command was RESOLVED to write to (STE-614 AC.9): the
    * one-element `[repoRoot]` when there is one, every distinct root when the
    * command commits to several, and empty when the target is unresolved.
@@ -185,6 +191,8 @@ interface CommitOccurrence {
   fromIndex: boolean;
   /** Whether it is a plain `git commit` (AC-STE-733.1). */
   plain: boolean;
+  /** STE-990 — the unexpanded word in the place of the git command, if that is why it could not be read. */
+  unreadWord?: string;
 }
 
 /** Global options that take the next word as their value. */
@@ -715,6 +723,7 @@ const NO_COMMIT: CommitTarget = {
   shape: "none",
   repoRoot: null,
   unresolved: null,
+  unreadWord: null,
   repoRoots: [],
   unplaced: false,
   candidateRoots: [],
@@ -808,8 +817,8 @@ function collectOccurrences(
     if (root !== null) candidates.push(root);
   };
   /** A commit whose subcommand could not be read, standing unplaced behind `word`. */
-  const unreadCommit = (shape: CommitOccurrence["shape"], word: string): void => {
-    occurrences.push({ shape, dir: null, word, subcommand: null, fromIndex: false, plain: false });
+  const unreadCommit = (shape: CommitOccurrence["shape"], word: string, unreadWord?: string): void => {
+    occurrences.push({ shape, dir: null, word, subcommand: null, fromIndex: false, plain: false, unreadWord });
   };
 
   for (const invocation of invocations) {
@@ -826,6 +835,15 @@ function collectOccurrences(
     // AC-STE-601.10 — an alias is resolved before the subcommand is classified.
     const expanded = expandAlias(invocation.argv[0] as string, parsed, cwd, roots, aliases, depth, invocation.assignments);
     const alias = expanded.reading;
+    if (alias.kind === "unreadable" && isUnexpanded(alias.name)) {
+      // STE-990 — a variable or another expansion is no alias: name the word.
+      unreadCommit(
+        shapeOf(cwd.moved, parsed.dashCs),
+        `the word \`${alias.name}\`, which stands where a git command should be`,
+        alias.name,
+      );
+      continue;
+    }
     if (alias.kind === "unreadable" || alias.kind === "deep") {
       unreadCommit(
         shapeOf(cwd.moved, parsed.dashCs),
@@ -985,6 +1003,7 @@ function verdict(
     shape: first.shape,
     repoRoot,
     unresolved,
+    unreadWord: occurrences.every((o) => o.unreadWord !== undefined) ? (first.unreadWord ?? null) : null,
     repoRoots,
     unplaced,
     candidateRoots,

@@ -24,7 +24,9 @@
 // could write to.
 
 import {
+  collectReminder,
   emitNFR10,
+  endHook,
   harnessAbsent,
   oneLine,
   parseHookPayload,
@@ -45,7 +47,7 @@ import { isSpecOnlyAfterAdding, isStagedArchiveOnly, isStagedSpecOnly, isWorking
 /** An NFR-10 `Reminder:`, then exit 1: visible and non-blocking (the sibling /tdd hook's idiom). */
 function remind(sentence: string, remedy: string): never {
   emitNFR10("Reminder", sentence, remedy, "dev-process-toolkit:gate-check", "pre-commit-gate-check");
-  process.exit(1);
+  endHook(1);
 }
 
 const stdin = await Bun.stdin.text();
@@ -55,7 +57,7 @@ const payload = parseHookPayload(stdin);
 // other verdict: empty or unparseable stdin, or a `transcript_path` naming a
 // file that is not there.
 if (!payload || harnessAbsent(payload)) {
-  process.exit(0);
+  endHook(0);
 }
 // The SAME front door the sibling /tdd hook uses, so "is this a commit?" cannot
 // be answered one way here and another way there.
@@ -75,7 +77,7 @@ if (!target.isCommit) {
       "run /dev-process-toolkit:gate-check yourself if this changes what you are about to ship.",
     );
   }
-  process.exit(0);
+  endHook(0);
 }
 // AC-STE-700.4 — a commit placed in exactly one checkout whose staged set is
 // archive-only (FR/plan moves into archive/, traceability rows) needs no
@@ -89,7 +91,7 @@ if (
   isWorkingTreeClean(target.repoRoots[0]!) &&
   isStagedArchiveOnly(target.repoRoots[0]!)
 ) {
-  process.exit(0);
+  endHook(0);
 }
 // AC-STE-733.1 — a spec-only commit needs no gate-check evidence either: every
 // staged path is a spec file (`isSpecPath`), so there is no code for the gate to
@@ -103,7 +105,7 @@ if (
   isWorkingTreeClean(target.repoRoots[0]!) &&
   isStagedSpecOnly(target.repoRoots[0]!)
 ) {
-  process.exit(0);
+  endHook(0);
 }
 // AC-STE-741.1 — the same pass for `git add <spec paths> && git commit`: the
 // add names literal existing spec files, the staged set plus them is
@@ -116,7 +118,7 @@ if (
   target.addThenCommit !== null &&
   isSpecOnlyAfterAdding(target.repoRoots[0]!, target.addThenCommit.dir, target.addThenCommit.paths, target.addThenCommit.verb)
 ) {
-  process.exit(0);
+  endHook(0);
 }
 // STE-614 AC.9 — WHERE this commit writes, described for the one rule to grade.
 // `repoRoots` carries the checkouts a PLACED commit writes to: one, or every one
@@ -145,18 +147,31 @@ try {
   if (answer !== null) {
     process.stderr.write(answer.text);
     if (answer.refuse) process.exit(2);
+    collectReminder(answer.text);
     lensFailed = true;
   }
 } catch (error) {
   lensFailed = true;
   const said = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`Reminder: the check for open best-practices findings did not run: ${oneLine(said)}\n`);
+  const line = `Reminder: the check for open best-practices findings did not run: ${oneLine(said)}\n`;
+  process.stderr.write(line);
+  collectReminder(line);
 }
 const { found } = requireSkillToolUse(
   "dev-process-toolkit:gate-check",
   "pre-commit-gate-check",
   payload,
   evidence,
+  undefined,
+  // STE-990 — the hook can't tell what git runs, and that comes before any missing gate run.
+  target.unreadWord === null
+    ? undefined
+    : {
+        why:
+          `the word \`${target.unreadWord}\` stands where a git command should be, so the hook can't ` +
+          `tell whether this command writes a commit. It is graded as one, and the gate evidence for that is not complete.`,
+        how: "write the git command out. If it writes a commit, then",
+      },
 );
 if (!found) {
   // AC-STE-601.11 — an unplaced commit (`GIT_DIR=<B>/.git git commit`) still
@@ -177,9 +192,10 @@ if (!found) {
 if (target.unplaced) {
   remind(
     `${oneLine(target.unresolved ?? "the commit's target repository is unplaced")}.`,
-    "re-run the command naming the checkout it commits to, and run " +
+    (target.unreadWord === null ? "" : "write the git command out: ") +
+      "re-run the command naming the checkout it commits to, and run " +
       "/dev-process-toolkit:gate-check for that checkout if the gate has not seen it.",
   );
 }
 // Exit 1 for the same reason: the line about the failed lens step has to be seen.
-process.exit(lensFailed ? 1 : 0);
+endHook(lensFailed ? 1 : 0);

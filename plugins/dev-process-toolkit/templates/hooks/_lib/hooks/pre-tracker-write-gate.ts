@@ -23,7 +23,7 @@
 
 import { readFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { emitNFR10, firstCopies, parseHookPayload, readTranscriptLines, RECEIPT_RESULT_WAIT_MS, type HookPayload } from "../session.ts";
+import { collectReminder, emitNFR10, endHook, firstCopies, parseHookPayload, readTranscriptLines, RECEIPT_RESULT_WAIT_MS, type HookPayload } from "../session.ts";
 import {
   readWorkspaceBinding,
   type WorkspaceAdapterKey,
@@ -570,7 +570,7 @@ export function identifyTrackerCall(payload: HookPayload, ids: LinearIds = NO_ID
 // Exit codes and the one refusal shape
 // ---------------------------------------------------------------------------
 
-/** 0 permits silently, 2 refuses. */
+/** 0 permits, with a note at most, 2 refuses. */
 type ExitCode = 0 | 2;
 
 /** Every refusal goes through here: one NFR-10 `Refusing` block on stderr, exit 2. */
@@ -3733,10 +3733,15 @@ export function run(stdin: string): ExitCode {
   if (call.sentAs !== undefined) call = identifyTrackerCall(payload, linearIds(parseLines(transcript ?? []))) ?? call;
   // STE-693 — the user switched the gate off for themselves: permit, loudly.
   const gateSetting = trackerWriteGateSetting();
+  // STE-989 — on stderr as before, and for the operator and the agent when the call passes.
+  const tell = (text: string): void => {
+    process.stderr.write(text);
+    collectReminder(text);
+  };
   const speaks =
     (gateSetting.ignored !== null || gateSetting.effective === "off") && declaredTargetBinds(payload, call);
   if (gateSetting.ignored !== null && speaks) {
-    process.stderr.write(
+    tell(
       `${HOOK_NAME}: ignoring unrecognised tracker_write_gate value ${JSON.stringify(gateSetting.ignored)} — enforcing (accepted: enforce, off)\n`,
     );
   }
@@ -3746,14 +3751,14 @@ export function run(stdin: string): ExitCode {
       : null;
   if (forgedRoute !== null && speaks) {
     // AC-STE-693.5 — a repo file the model can write names the variable: enforce.
-    process.stderr.write(
+    tell(
       `${HOOK_NAME}: tracker_write_gate off ignored — ${forgedRoute} names it in its env block, or cannot be read, and is a file the model can write; enforcing\n`,
     );
   }
   if (gateSetting.effective === "off" && forgedRoute === null) {
     const keys = subjectKeys(call);
     if (speaks) {
-      process.stderr.write(
+      tell(
         `${HOOK_NAME}: tracker write gate off for this user — ${sentAs(call)} permitted unchecked` +
           `${keys.length > 0 ? ` (keys not checked: ${keys.join(", ")})` : ""}\n`,
       );
@@ -3817,10 +3822,9 @@ export function run(stdin: string): ExitCode {
 }
 
 /**
- * The entry's exit code. An exception inside the gate refuses (exit 2) naming
- * it: Claude Code treats any exit but 2 — a crash's exit 1 included — as
- * non-blocking, so a gate that threw would let the very write it exists to
- * check go through (fail-open).
+ * The entry's exit code. An exception inside the gate refuses (exit 2) and
+ * names the error. Any other crash is caught by the launcher, which sees no
+ * proof that the hook ended on purpose.
  */
 export function exitCodeFor(stdin: string, gate: (stdin: string) => ExitCode = run): ExitCode {
   try {
@@ -3837,5 +3841,6 @@ export function exitCodeFor(stdin: string, gate: (stdin: string) => ExitCode = r
 if (import.meta.main) {
   const code = exitCodeFor(await Bun.stdin.text());
   // 0 permit, 2 refusal — every refuse(…) above.
+  if (code === 0) endHook(code);
   process.exit(code satisfies 0 | 2);
 }

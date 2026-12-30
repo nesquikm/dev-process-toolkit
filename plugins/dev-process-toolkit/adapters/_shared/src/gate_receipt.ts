@@ -25,7 +25,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { receiptsDir } from "./dpt_paths";
+import { receiptsDir, receiptsRoot } from "./dpt_paths";
 import { nfr10Message } from "./dpt_version";
 import { trustedRootSpellings } from "./front_door_identity";
 import { argv0Is, bunInvocation, NON_PLAIN_CONSTRUCTS, nonPlainConstruct, OWN_PLUGIN_ROOT /* the plugin this front door ships in — the reuse key's `plugin` names its version, not CLAUDE_PLUGIN_ROOT's */, pluginRootVarAt, readInvocations, realpathOr, shellInvocations, simpleCommandWords, trimShellBlanks } from "./shell_invocations";
@@ -33,7 +33,7 @@ import { checkoutRootOnDisk } from "./commit_target_repo";
 import { runLocalGit } from "./local_git_limit";
 import { isToolkitManaged } from "./toolkit_managed";
 import { dptGitignorePath, writeDptGitignore } from "./setup/dpt_gitignore";
-import { announceReceipt, oneLine, readSessionReceipts, receiptDigest, writeReceipt } from "./tracker_receipts";
+import { announceReceipt, oneLine, parseReceiptAnnouncement, readSessionReceipts, receiptDigest, writeReceipt } from "./tracker_receipts";
 
 /**
  * The gates that mint a receipt, by bare skill name.
@@ -236,6 +236,45 @@ export function gateReceiptNearMiss(command: string, subject?: string): string |
   return null;
 }
 
+/** How a combination's reason starts: the note prints such a reason as it stands. */
+const COMBINATION = "the combination of ";
+/** Ends a printed reason when the output of the receipt call itself goes through a pipe. */
+const PIPED = "+piped";
+
+/**
+ * STE-990 — the reason a refusal prints. A receipt call has three parts: what
+ * comes before it, its target, and what comes after it. When one of them alone
+ * is refused, that part is the reason; when each alone is accepted, their
+ * combination is; else the reason is what `gateReceiptNearMiss` names. Text
+ * only: every question goes to the reader that decides, `announcesGateReceipt`.
+ */
+function printedNearMiss(command: string, subject: string): string | null {
+  const reason = gateReceiptNearMiss(command, subject);
+  if (reason === null) return null;
+  const piped = /gate_receipt\.ts"?\s[^;&|\r\n]*(?:2>&1\s*)?\|(?!\|)/.test(command) ? PIPED : "";
+  // What stands before `bun`, the call up to its target, the target, and the rest.
+  const call =
+    /^((?:[\s\S]*?[\s;&|(])?)(bun\s+(?:run\s+)?(?:"[^"]*gate_receipt[^"]*"|[^\s"';&|<>()]*gate_receipt[^\s"';&|<>()]*)\s+([\w:-]+)\s+)("[^"]*"|'[^']*'|[^\s"';&|<>()]+)([\s\S]*)$/.exec(command);
+  if (call === null) return reason + piped;
+  const [, prefix, head, gate, target, end] = call as unknown as [string, string, string, string, string, string];
+  const own = `bun run "${OWN_FRONT_DOOR}" ${gate} `;
+  const before = `${prefix}${head}`;
+  const refused = [`${before}/`, `${own}${target}`, `${own}/${end}`].filter((c) => !announcesGateReceipt(c));
+  if (refused.length > 0) return (gateReceiptNearMiss(refused[0]!, subject) ?? reason) + piped;
+  const parts = {
+    before: prefix.trim() !== "" ? "the command before the call" : null,
+    target: target.includes("$") ? "a `$` variable as the target" : null,
+    end: /[\r\n]/.test(end) ? "a line break after the call" : end.includes("|") ? "a pipe after the call" : end !== "" ? "a redirection after the call" : null,
+  };
+  // A part without which the call is still refused has no share in it.
+  if (!announcesGateReceipt(`${before}/${end}`)) parts.target = null;
+  else if (!announcesGateReceipt(`${own}${target}${end}`)) parts.before = null;
+  else if (!announcesGateReceipt(`${before}${target}`)) parts.end = null;
+  const named = Object.values(parts).filter((part) => part !== null);
+  if (named.length < 2) return reason + piped;
+  return `${COMBINATION}${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}${piped}`;
+}
+
 /** STE-937 / STE-951 — the text with each whole `$PWD` / `${PWD}` word, quoted or not, read past as a literal word. */
 function withoutPwdTarget(text: string): string {
   return text.replace(/(^|\s)(?:"\$(?:\{PWD\}|PWD)"|\$(?:\{PWD\}|PWD))(?=$|[\s;&|)])/g, "$1x");
@@ -426,9 +465,11 @@ const UNVOUCHED_REASONS: ReadonlySet<string> = new Set([
 ]);
 
 /** The sentence an unvouched refusal adds for the front-door calls it saw but could not read. */
-function nonPlainNote(subject: string, constructs: readonly string[] | undefined): string {
+function nonPlainNote(subject: string, root: string, constructs: readonly string[] | undefined): string {
   if (constructs === undefined || constructs.length === 0) return "";
-  const names = [...new Set(constructs)].map(
+  const reasons = [...new Set(constructs.map((c) => (c.endsWith(PIPED) ? c.slice(0, -PIPED.length) : c)))];
+  const combinations = reasons.filter((c) => c.startsWith(COMBINATION));
+  const names = reasons.filter((c) => !c.startsWith(COMBINATION)).map(
     (c) =>
       (NON_PLAIN_CONSTRUCTS as Record<string, string>)[c] ??
       (CD_PREFIX_REASONS as Record<string, string>)[c] ??
@@ -437,8 +478,14 @@ function nonPlainNote(subject: string, constructs: readonly string[] | undefined
   );
   return (
     ` A Bash call in this session ran the ${subject} front door in a non-plain form, so its output was not read. ` +
-    `What made it non-plain: ${names.join(", ")}. Only a plain call is counted: the front door in a Bash call of its own, ` +
-    `with a literal checkout path.`
+    (names.length > 0 ? `What made it non-plain: ${names.join(", ")}. ` : "") +
+    combinations.map((c) => `In one call, ${c} is not accepted, although each part alone is. `).join("") +
+    `Only a plain call is counted: the front door in a Bash call of its own, ` +
+    `with a literal checkout path.` +
+    (combinations.length > 0 ? ` Write the call with \`${subject.split(":").pop()} ${/\s/.test(root) ? `"${root}"` : root}\` and nothing before or after it.` : "") +
+    (constructs.some((c) => c.endsWith(PIPED))
+      ? ` Without the pipe, print the output whole: a cut can drop the receipt line.`
+      : "")
   );
 }
 
@@ -858,6 +905,76 @@ function joinContinuations(command: string): string {
 export function runsGateOutcome(command: string): boolean {
   const run = spelledBunInvocation(joinContinuations(command));
   return run !== null && isFrontDoor(run.module) && run.args[0] === "outcome";
+}
+
+/** Whether a word holds an expansion (`$…`, a backtick), so its value cannot be read. */
+const mayExpand = (word: string): boolean => /[$`]/.test(word);
+
+/**
+ * Whether a word's last path segment names the front door: with or without
+ * `.ts`, in any letter case, or as a glob that matches it. A glob needs four
+ * literal characters, so `*` alone names nothing.
+ */
+function wordNamesDoor(word: string): boolean {
+  const door = basename(OWN_FRONT_DOOR);
+  const last = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
+  const names = [door, door.replace(/\.ts$/, "")];
+  if (names.includes(last)) return true;
+  if (!/[*?[]/.test(last) || last.replace(/\[[^\]]*\]|[*?]/g, "").length < 4) return false;
+  try {
+    return names.some((n) => new Bun.Glob(last).match(n));
+  } catch {
+    return false;
+  }
+}
+
+/** Programs that only print or search the words they are given, so a call among those words is not run. */
+const TEXT_PROGRAMS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg", "git", "cat", "ls", "sed", "awk"]);
+
+/**
+ * One entry per /tdd receipt call (`<door> tdd <dir>`) and outcome call
+ * (`<door> outcome tdd <dir> <verdict>`) the command runs, in order. `target`
+ * is the directory argument when it is written as a literal absolute path, else
+ * null. An outcome call also carries `verdict`: its verdict word when it is
+ * written literally (letters, digits, hyphens), else null. A command that
+ * cannot be read, and may hold such a call, gives one null entry.
+ */
+export function tddCallTargets(command: string): { target: string | null; verdict?: string | null }[] {
+  const stem = basename(OWN_FRONT_DOOR).replace(/\.ts$/, "");
+  const unread = (): { target: string | null }[] =>
+    command.toLowerCase().includes(stem) && /\btdd\b/.test(command) ? [{ target: null }] : [];
+  let invocations: ReturnType<typeof shellInvocations>;
+  try {
+    invocations = shellInvocations(command, process.cwd());
+  } catch {
+    return unread();
+  }
+  if (invocations.some((i) => i.nestingExceeded)) return unread();
+  const found: { target: string | null; verdict?: string | null }[] = [];
+  for (const { argv, wrappers } of invocations) {
+    if (TEXT_PROGRAMS.has(basename(argv[0] ?? ""))) continue;
+    // The door may sit behind any options and their values, so every word is tried.
+    for (const [at, w] of argv.entries()) {
+      const namesDoor = wordNamesDoor(w);
+      // A word built by an expansion may name the front door.
+      if (!namesDoor && !mayExpand(w)) continue;
+      const first = argv[at + 1] === "outcome" ? at + 2 : at + 1;
+      const gate = argv[first];
+      // A gate word built by an expansion may be `tdd`.
+      // `xargs` adds words that are not in the command.
+      if (gate !== "tdd") {
+        if (namesDoor && (gate === undefined ? wrappers.some((x) => basename(x) === "xargs") : mayExpand(gate))) found.push({ target: null });
+        continue;
+      }
+      const dir = argv[first + 1];
+      const word = argv[first + 2];
+      found.push({
+        target: dir !== undefined && dir.startsWith("/") && !mayExpand(dir) ? dir : null,
+        ...(first === at + 2 ? { verdict: word !== undefined && /^[A-Za-z0-9-]+$/.test(word) ? word : null } : {}),
+      });
+    }
+  }
+  return found;
 }
 
 /**
@@ -2638,7 +2755,8 @@ const MISS_PROSE: Readonly<
     UNVOUCHED(w) +
     `a command in this session was read as a run of the ${w.subject} receipt ` +
     `front door, and its output carried no announcement at all, so nothing in ` +
-    `the transcript binds a receipt to it, ${NOTHING_SHOWS}`,
+    `the transcript binds a receipt to it, ${NOTHING_SHOWS}` +
+    ` If that output went through a pipe, print the output whole: a cut can drop the receipt line.`,
 
   // A command WAS read as a front-door run and the CALL came back errored —
   // ESC during the mint, or one of the front door's five named exit-1
@@ -2761,7 +2879,7 @@ export function gateReceiptMiss(
         ? `this action writes to ${root}, and `
         : `this action writes to ${root}, a toolkit-managed checkout, and `) +
       MISS_PROSE[evidence.reason as keyof typeof MISS_PROSE](words) +
-      (UNVOUCHED_REASONS.has(evidence.reason) ? nonPlainNote(subject, vouch?.nonPlain) : ""),
+      (UNVOUCHED_REASONS.has(evidence.reason) ? nonPlainNote(subject, root, vouch?.nonPlain) : ""),
     how:
       evidence.reason === "announcement-door-stamp"
         ? (evidence.stampDetail?.includes(UNTRUSTED_DOOR_MARK)
@@ -2981,6 +3099,22 @@ export interface GateEvidenceTarget {
    * another checkout or another gate. `unknown`: a target that cannot be read.
    */
   placeRun?(command: string, cwd?: string): RunPlace;
+  /**
+   * /tdd only. Where the command's receipt and outcome calls point: `none`: it
+   * has no such call. `elsewhere`: every call names an existing path in a
+   * checkout that is not graded. `here`: every other case.
+   */
+  placeCalls?(command: string): "none" | "elsewhere" | "here";
+  /**
+   * /tdd only. Why a command with `placeCalls` "here" is not placed: a target is
+   * `unread`, or every such target is `gone` (its path no longer exists). Null
+   * when a target does lie in a graded checkout.
+   */
+  whyNotPlaced?(command: string): "unread" | "gone" | null;
+  /** /tdd only. Whether `text` prints a receipt stored in a graded checkout, for any session; another gate's receipt is none. */
+  printedHere?(text: string): boolean;
+  /** /tdd only. The literal verdict of the last outcome call in the command that is not placed elsewhere, else null. */
+  outcomeVerdict?(command: string): string | null;
 }
 
 /** See `GateEvidenceTarget.placeRun`. */
@@ -3019,14 +3153,53 @@ export function gateEvidenceTarget(
       : where.roots,
   );
   const peerRoots = uniqueRoots([...roots, ...(own === null ? [] : [own])]);
+  const gradedRoots = (): Set<string> => new Set(roots.map(realOrSelf));
+  /** Whether a call's target is an existing path in a checkout that is not graded. */
+  const liesElsewhere = (target: string | null): boolean => {
+    if (target === null || !existsSync(target)) return false;
+    const root = checkoutRootOrOnDisk(realOrSelf(target));
+    return root !== null && !gradedRoots().has(realOrSelf(root));
+  };
+  /** Whether a receipt file can be read and records another gate; a missing or broken file may be anything. */
+  const namesOtherGate = (path: string): boolean => {
+    try {
+      const recorded = JSON.parse(readFileSync(path, "utf-8"))?.subject;
+      return typeof recorded === "string" && recorded !== subject;
+    } catch {
+      return false;
+    }
+  };
+  const tddPlacing: Pick<GateEvidenceTarget, "placeCalls" | "whyNotPlaced" | "printedHere" | "outcomeVerdict"> = {
+    whyNotPlaced: (command) => {
+      const targets = tddCallTargets(command).map((c) => c.target).filter((t) => !liesElsewhere(t));
+      if (targets.length === 0 || targets.some((t) => t !== null && existsSync(t))) return null;
+      return targets.includes(null) ? "unread" : "gone";
+    },
+    outcomeVerdict: (command) =>
+      tddCallTargets(command).filter((c) => typeof c.verdict === "string" && !liesElsewhere(c.target)).at(-1)?.verdict ?? null,
+    placeCalls: (command) => {
+      const calls = tddCallTargets(command);
+      if (calls.length === 0) return "none";
+      return calls.every((c) => liesElsewhere(c.target)) ? "elsewhere" : "here";
+    },
+    printedHere: (text) => {
+      const stores = new Set([...gradedRoots()].map((r) => realOrSelf(receiptsRoot(r))));
+      return text.split("\n").some((line) => {
+        const printed = parseReceiptAnnouncement(line.trimStart());
+        // <store>/<session>/<file>
+        return printed !== null && stores.has(realOrSelf(dirname(dirname(resolve(printed.path))))) && !namesOtherGate(printed.path);
+      });
+    },
+  };
   return {
+    ...(subject === gateSubject("tdd") ? tddPlacing : {}),
     roots,
     receiptLeg: gateReceiptLeg(subject, sessionId, peerRoots),
     receiptNotes: gateReceiptNoteLeg(subject, sessionId, peerRoots),
     // STE-971: an untrusted door's run is read too, so its stamp can be refused by name.
     announcesReceipts: (command) => announcesGateReceipt(command) || announcesUntrustedDoor(command),
     // Scoped like `announcesOutcomes`: another gate's non-plain call never explains this gate's refusal.
-    nearMiss: (command) => gateReceiptNearMiss(command, subject),
+    nearMiss: (command) => printedNearMiss(command, subject),
     // Scoped like `mentionsOutcomes`: another gate's outcome call is never this gate's pending or unreadable one.
     announcesOutcomes: (command) => runsGateOutcome(command) && namesGateOutcomeFor(command, subject),
     outcomePrefix: GATE_OUTCOME_ANNOUNCEMENT_PREFIX,

@@ -33,7 +33,9 @@
 // hence tdd-required).
 
 import {
+  collectReminder,
   emitNFR10,
+  endHook,
   findRedBeforeProof,
   harnessAbsent,
   parseHookPayload,
@@ -68,6 +70,7 @@ import {
 import { mergeDoorClasses, stagedPathsNoRenames, stagedTree, uncoveredOperation, waivedMergePaths, worktreeDivergence } from "../../../../adapters/_shared/src/merge_provenance.ts";
 import { receiptDigest } from "../../../../adapters/_shared/src/tracker_receipts.ts";
 import { isSpecPath } from "../../../../adapters/_shared/src/archive_only_change.ts";
+import { commitRefs, trackerIdsIn } from "../../../../adapters/_shared/src/commit_message_refs.ts";
 
 // ---------------------------------------------------------------------------
 // Pure classifier — exported for unit tests (AC-STE-295.1).
@@ -390,7 +393,7 @@ if (import.meta.main) {
   // advisory `Reminder:` legs below all exit 1, which is stderr shown to an
   // operator; with no harness there is no operator and no session to grade.
   if (!payload || harnessAbsent(payload)) {
-    process.exit(0);
+    endHook(0);
   }
   // STE-597 — recognise the commit in all three shapes (bare, `cd`-prefixed,
   // `-C`) and resolve the tree it WRITES TO. The retired `/^git commit\b/`
@@ -398,7 +401,7 @@ if (import.meta.main) {
   // front door as the sibling gate-check hook, deliberately.
   const target = resolveCommitTargetFromPayload(payload);
   if (!target.isCommit) {
-    process.exit(0);
+    endHook(0);
   }
 
   /**
@@ -410,7 +413,7 @@ if (import.meta.main) {
   function remind(sentence: string, remedy: string): never {
     askTimeout();
     emitNFR10("Reminder", sentence, remedy, "dev-process-toolkit:tdd", "pre-commit-tdd-orchestrator");
-    process.exit(1);
+    endHook(1);
   }
 
   if (target.repoRoot === null) {
@@ -421,8 +424,10 @@ if (import.meta.main) {
     remind(
       `${target.unresolved}, so the /tdd guard could not tell whether this ` +
         `commit stages a source file and its test.`,
-      "run the commit with a literal directory (for example `git -C " +
-        "/path/to/repo commit`), or run /dev-process-toolkit:tdd yourself when " +
+      (target.unreadWord !== null
+        ? "write the git command out"
+        : "run the commit with a literal directory (for example `git -C /path/to/repo commit`)") +
+        ", or run /dev-process-toolkit:tdd yourself when " +
         "this commit carries an FR.",
     );
   }
@@ -444,7 +449,7 @@ if (import.meta.main) {
         sessionRoot: checkoutRootOnDisk(payload!.cwd ?? process.cwd()),
       }),
     );
-    if (found) process.exit(0);
+    if (found) endHook(0);
     emitNFR10(
       "Refusing",
       `${timedOut} (it took longer than the limit), so the /tdd guard could not grade this commit.`,
@@ -526,7 +531,7 @@ if (import.meta.main) {
   }
   askTimeout();
   if (verdict !== "tdd-required") {
-    process.exit(0);
+    endHook(0);
   }
 
   // STE-360 — subtract exempt placeholders from the tdd-required set. If
@@ -541,7 +546,7 @@ if (import.meta.main) {
   const exemptFlags = await Promise.all(required.map((p) => isExemptPlaceholder(p, repoRoot)));
   askTimeout();
   if (required.length > 0 && exemptFlags.every(Boolean)) {
-    process.exit(0);
+    endHook(0);
   }
 
   // STE-676 — a merge commit is graded on its own changes. A required path whose
@@ -603,6 +608,24 @@ if (import.meta.main) {
     proof: { targetRoot: doorRoot, sessionRoot: doorSessionRoot, excludePaths: deletedGraded },
   };
   const tddAnswer = answerDoorOne("dev-process-toolkit:tdd", payload, tddTarget, graded);
+  // STE-989 — a commit about to pass whose `Refs:` footer names tickets, while no
+  // ticket a /tdd call of this session named stands in its message. It never
+  // changes the verdict.
+  // Returns whether it gave the reminder.
+  const remindOtherTicket = (): boolean => {
+    const ran = trackerIdsIn(tddAnswer.args.join("\n"));
+    if (ran.length === 0) return false;
+    const refs = commitRefs(payload.tool_input?.command ?? "", payload.cwd ?? process.cwd(), ran);
+    if (refs.length === 0) return false;
+    emitNFR10(
+      "Reminder",
+      `the Refs: footer of this commit names ${refs.join(", ")}, but the /tdd calls of this session named ${ran.join(", ")}.`,
+      `check the footer; if the work for ${refs.join(", ")} has not been through /dev-process-toolkit:tdd, run it.`,
+      "dev-process-toolkit:tdd",
+      "pre-commit-tdd-orchestrator",
+    );
+    return true;
+  };
   const linesShut = !tddAnswer.linesOpen;
   const doors = graded.length > 0 && !linesShut
     ? await gradeTestChangeDoors(payload, repoRoot, entry!, graded, { targetRoot: doorRoot, sessionRoot: doorSessionRoot }, stagedStatus)
@@ -613,6 +636,9 @@ if (import.meta.main) {
     linesShut ||
     findRedBeforeProof(payload, graded, { targetRoot: doorRoot, sessionRoot: doorSessionRoot, excludePaths: deletedGraded }).found ||
     doorsCoverAll;
+  // STE-982 — set when the merge door asked for the staged tree and got no
+  // answer, so a refusal below names that as its cause.
+  let treeUnread = false;
   if (graded.length > 0 && payload.session_id && !todaysDoorOpen()) {
     // Production code is what the stack calls source. Docs, a changelog or
     // config edited outside the conflicts are not guarded here.
@@ -622,6 +648,12 @@ if (import.meta.main) {
     const all = plainStaged === null ? null : await mergeDoorClasses(repoRoot, [...unexempt, ...production]);
     const classes = all === null ? null : new Map([...all].filter(([p]) => unexempt.includes(p)));
     const tree = classes === null ? null : await stagedTree(repoRoot);
+    if (classes !== null && tree === null) {
+      // Open conflicts are git's answer, not a failed read: an unmerged index
+      // has no tree to write.
+      const unmerged = await gitOut(["ls-files", "-u", "-z"], repoRoot);
+      treeUnread = !(unmerged.exitCode === 0 && unmerged.stdout !== "");
+    }
     if (classes !== null && tree !== null) {
       const root = doorRoot;
       // Only a receipt whose digest a gate-check front-door run announced,
@@ -746,7 +778,12 @@ if (import.meta.main) {
           );
           process.exit(2);
         }
-        process.stderr.write([...classes].map(([p, c]) => `  ${p}: ${c}\n`).join(""));
+        askTimeout();
+        // The reminder below speaks of this list, so both readers get it.
+        const classed = [...classes].map(([p, c]) => `  ${p}: ${c}\n`).join("");
+        process.stderr.write(classed);
+        collectReminder(classed);
+        remindOtherTicket();
         remind(
           `the /tdd guard let this merge commit through in ${repoRoot} on a gate receipt for tree ${tree}${outcomesRecorded ? "" : " (the pass was not recorded: tracking.gate_outcomes is off)"}; each graded path is classed above.`,
           "nothing to do for a merge of shipped work; a hand-made merge can forge this evidence.",
@@ -787,6 +824,8 @@ if (import.meta.main) {
       const groups = (["red-before", "wiring", "retired", "mutation"] as const)
         .filter((d) => doors.byDoor[d].length > 0)
         .map((d) => `${d}: ${doors.byDoor[d].join(", ")}`);
+      askTimeout();
+      remindOtherTicket();
       remind(
         `the /tdd guard let this commit through in ${repoRoot} on recorded test-change claims (${groups.join("; ")}).`,
         "nothing to do when every claim is true; each line rests on self-discipline, so a test whose behaviour changed still needs red-before evidence.",
@@ -796,6 +835,25 @@ if (import.meta.main) {
   }
 
   askTimeout();
+  // STE-982 — the same verdict, worded for its cause. The tree is asked for only
+  // while the line doors are open, so only a /tdd run for this checkout or a
+  // red-before line can still pass the commit.
+  if (
+    treeUnread &&
+    !tddAnswer.ran &&
+    !findRedBeforeProof(payload, evidenceFor, tddTarget.proof).found
+  ) {
+    askTimeout();
+    emitNFR10(
+      "Refusing",
+      `the staged tree of ${doorRoot} could not be read, so the /tdd guard could not grade this commit.`,
+      "try again: repeat the commit, and if it is refused this way once more, check that `git write-tree` works in this checkout.",
+      "dev-process-toolkit:tdd",
+      "pre-commit-tdd-orchestrator",
+    );
+    if (doors !== null && doors.refusals.length > 0) process.stderr.write(doors.refusals.join("\n") + "\n");
+    process.exit(2);
+  }
   const { found } = requireTddEvidence(
     "dev-process-toolkit:tdd",
     "pre-commit-tdd-orchestrator",
@@ -808,5 +866,6 @@ if (import.meta.main) {
   if (!found && doors !== null && doors.refusals.length > 0) process.stderr.write(doors.refusals.join("\n") + "\n");
   // The evidence check runs git too.
   askTimeout();
-  process.exit(found ? 0 : 2);
+  if (found) endHook(remindOtherTicket() ? 1 : 0);
+  process.exit(2);
 }
